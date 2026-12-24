@@ -16,6 +16,7 @@
 <p align="center">
   <a href="#features">Features</a> -
   <a href="#safety">Safety</a> -
+  <a href="#install">Install</a> -
   <a href="#usage">Usage</a> -
   <a href="#screenshots">Screenshots</a> -
   <a href="#building">Building</a>
@@ -47,6 +48,8 @@ Native C++17 / Win32 portable toolkit with a custom light/dark UI following the 
 - **Scheduled cleaning**: per-user Windows Task Scheduler tasks (no admin), daily / every N days / weekly / at logon / when idle, skip on battery, skip in fullscreen apps, rule snapshot from the current Clean selection, tray notification, `--auto-clean --profile "<name>" --quiet` headless mode.
 - **Startup manager**: HKCU/HKLM Run and RunOnce (64/32-bit views) and Startup folders, Task Manager style StartupApproved enable/disable, delete with registry backup, open file location, open registry key, admin-required flags.
 - **Uninstaller + leftovers**: searchable installed-programs table, vendor uninstaller run with a pre-uninstall trace snapshot, leftover scan (folders, files, shortcuts, registry keys), review with checkboxes, remove to Recycle Bin with registry backups. Standalone "Scan leftovers" without uninstalling.
+- **Installer & uninstaller**: `LightCleaner-v<version>-win64-setup.exe` installs for all users to `Program Files\LightCleaner` (administrator rights requested on Install), creates Desktop and Start Menu shortcuts, copies `Uninstall.exe` and registers the app in Windows Settings > Apps. The uninstaller removes files, shortcuts, the autostart entry and the uninstall entry, and can optionally remove settings, logs and backups. Portable zip remains available.
+- **Shortcuts**: first launch offers to create Desktop and Start Menu shortcuts (once; if they already exist, for example after an update, nothing is asked and both are refreshed to the current exe). A Settings > Application row creates/removes them at any time.
 - **Exclusions**: user `PATH|...` and `REG|...` lines plus read-only Winapp2 rule exclusions.
 - **Settings**: Session Guard, Recycle Bin mode, registry backups, show undetected entries, tray behaviour, start with Windows, log retention, rule database imports, about/attribution.
 - **Fast**: native Win32, virtualized lists, worker-pool scanner, no web runtime, single exe (~5 MB). `--analyze --json <path>` dry-run for automation.
@@ -54,6 +57,16 @@ Native C++17 / Win32 portable toolkit with a custom light/dark UI following the 
 ## Safety
 
 LightCleaner is built around one rule: **never sign the user out**. Cookies, local storage, saved logins and app session data are classified `session`, start unchecked, require an explicit confirmation to enable manually and are stripped from every schedule and headless auto-clean. See `plan.md` (sections 4 and 12) for the full model.
+
+## Install
+
+1. Download `LightCleaner-v<version>-win64-setup.exe` from [Releases](https://github.com/LightSuite/LightCleaner/releases/latest) and run it. Windows asks for administrator rights to install for all users.
+2. It installs to `Program Files\LightCleaner`, creates Desktop and Start Menu shortcuts and adds an uninstall entry in Windows Settings > Apps.
+3. Uninstall from Windows Settings > Apps or `Uninstall.exe` in the install folder. It removes the program, shortcuts, autostart entry and uninstall entry; tick the option to also remove settings, logs and backups.
+
+![LightCleaner Setup](docs/screenshots/installer.png)
+
+Portable: `LightCleaner-v<version>-win64.zip` is the standalone exe; no installer needed. Run it from any folder; data stays in `%APPDATA%\LightCleaner`.
 
 ## Usage
 
@@ -76,7 +89,7 @@ Requires MinGW-w64 `g++` and `windres` (UCRT64 toolchain) in `PATH`.
 scripts\build.bat
 ```
 
-Builds `build\LightCleaner.exe` and `build\LightCleaner-tests.exe`, runs the tests and prints `TEST_OK <n> checks` and `BUILD_OK`.
+Builds `build\LightCleaner.exe`, `build\LightCleanerSetup.exe` (installer/uninstaller with the app embedded), and `build\LightCleaner-tests.exe`, runs the tests and prints `TEST_OK <n> checks` and `BUILD_OK`.
 
 - `scripts\release-local.ps1 [-BackupDir <dir>]` packages `dist\LightCleaner-v<version>-win64.zip` + `.sha256`.
 - `scripts\check-winapp2.ps1 [-Update]` reports whether the upstream Winapp2.ini is newer than the bundled snapshot, or replaces `data\winapp2.ini`.

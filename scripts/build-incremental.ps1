@@ -175,3 +175,53 @@ if ($testOnlySources.Count -gt 0 -and (Test-NeedsLink $testExe $testObjects @())
 } elseif ($testOnlySources.Count -gt 0) {
     Write-Host 'tests up to date'
 }
+
+# ---- Setup / uninstaller (embeds build\LightCleaner.exe as RCDATA 501) ----
+$setupSrc = 'src\setup\setup.cpp'
+$setupObj = Get-ObjPath $setupSrc
+$setupCompiled = $false
+if (Test-NeedsRebuild $setupSrc $setupObj) {
+    Write-Host "  CXX $setupSrc"
+    $dep = $setupObj -replace '\.o$', '.d'
+    $argList = @($cxxflags) + @('-MMD', '-MP', '-MF', $dep, '-c', $setupSrc, '-o', $setupObj)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'g++'
+    $psi.Arguments = (($argList | ForEach-Object { Quote-Arg $_ }) -join ' ')
+    $psi.UseShellExecute = $false
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $proc.WaitForExit()
+    if ($proc.ExitCode -ne 0) {
+        Write-Host "error: compile failed: $setupSrc"
+        exit 1
+    }
+    $setupCompiled = $true
+}
+$setupRes = 'build\LightCleanerSetup.res'
+$setupResInputs = @('resources\LightCleanerSetup.rc', 'resources\lightcleaner.ico', 'src\setup\setup.manifest',
+                    'src\app_version.h', 'build\LightCleaner.exe')
+$setupResStale = -not (Test-Path $setupRes)
+if (-not $setupResStale) {
+    $setupResTime = (Get-Item $setupRes).LastWriteTime
+    foreach ($inputPath in $setupResInputs) {
+        if ((Test-Path $inputPath) -and ((Get-Item $inputPath).LastWriteTime -gt $setupResTime)) {
+            $setupResStale = $true
+            break
+        }
+    }
+}
+if ($setupResStale) {
+    Write-Host '  RC resources\LightCleanerSetup.rc'
+    & windres -I src -I resources resources\LightCleanerSetup.rc -O coff -o $setupRes
+    if ($LASTEXITCODE -ne 0) { throw 'setup resource compile failed' }
+}
+$setupUiObjs = @('src\ui\theme.cpp', 'src\ui\text.cpp', 'src\ui\gfx.cpp', 'src\ui\widgets.cpp',
+                 'src\ui\app_icon.cpp') | ForEach-Object { Get-ObjPath $_ }
+$setupExe = 'build\LightCleanerSetup.exe'
+if ($setupCompiled -or (Test-NeedsLink $setupExe (@($setupObj) + $setupUiObjs) @($setupRes))) {
+    Write-Host '  LINK build\LightCleanerSetup.exe'
+    & g++ @cxxflags -municode -mwindows "-specs=$root\scripts\no-default-manifest.specs" `
+        -static-libgcc -static-libstdc++ -o $setupExe $setupObj @setupUiObjs $setupRes @ldlibs
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+} else {
+    Write-Host 'setup up to date'
+}

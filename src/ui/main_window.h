@@ -72,6 +72,9 @@ public:
     HWND hwnd() const { return hwnd_; }
     void open_show();   // second-instance activation
     void request_auto_clean(const std::wstring& profile);
+    // First-run offer to create Desktop/Start Menu shortcuts; refreshes
+    // existing shortcuts silently (updates never ask again).
+    void maybe_offer_shortcuts();
 
     int s(int logical) const { return MulDiv(logical, dpi_, 96); }
 
@@ -171,6 +174,7 @@ public:
         RECT set_show_undetected{};
         RECT set_tray{};
         RECT set_autostart{};
+        RECT set_shortcuts{};
         RECT set_log_minus{};
         RECT set_log_plus{};
         RECT set_log_val{};

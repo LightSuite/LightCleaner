@@ -9,6 +9,7 @@
 #include "../app_version.h"
 #include "../core/session_guard.h"
 #include "../platform/process_state.h"
+#include "../platform/shell_integration.h"
 #include "../platform/storage.h"
 #include "../platform/task_scheduler.h"
 #include "../platform/util.h"
@@ -90,8 +91,30 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, std::wstring* 
     if (!start_minimized_) {
         ShowWindow(hwnd_, SW_SHOW);
         UpdateWindow(hwnd_);
+        maybe_offer_shortcuts();
     }
     return true;
+}
+
+void MainWindow::maybe_offer_shortcuts()
+{
+    const bool have_desktop = desktop_shortcut_exists();
+    const bool have_start = start_menu_shortcut_exists();
+    if (have_desktop && have_start) {
+        // Already created (for example by the installer or a previous run):
+        // refresh both targets to the current exe without asking again.
+        create_app_shortcuts();
+        return;
+    }
+    if (model_.settings.shortcuts_prompted)
+        return;
+    int r = dialog_message(hwnd_, theme_, dpi_, L"Create shortcuts",
+                           L"Create Desktop and Start Menu shortcuts for LightCleaner?",
+                           { L"Create shortcuts", L"Not now" }, -1, 0);
+    if (r == 0 && create_app_shortcuts())
+        set_status(L"Desktop and Start Menu shortcuts created.");
+    model_.settings.shortcuts_prompted = true;
+    persist_settings();
 }
 
 void MainWindow::destroy()
@@ -588,7 +611,7 @@ void MainWindow::relayout()
         const int card_gap = s(10);
         const int card_safety_h = head_h + 3 * row_h + s(10);
         const int card_cleaning_h = head_h + 2 * row_h + s(10);
-        const int card_apps_h = head_h + 2 * row_h + s(10);
+        const int card_apps_h = head_h + 3 * row_h + s(10);
         const int card_db_h = head_h + s(44) + 3 * s(34) + s(12);
         const int card_about_h = head_h + s(134);
         const int content_h = s(14) + card_safety_h + card_gap + card_cleaning_h + card_gap + card_apps_h +
@@ -631,6 +654,7 @@ void MainWindow::relayout()
         ry = lt_.set_card_apps.top + head_h;
         place_check(lt_.set_tray, ry);
         place_check(lt_.set_autostart, ry + row_h);
+        place_check(lt_.set_shortcuts, ry + 2 * row_h);
         y = lt_.set_card_apps.bottom + card_gap;
 
         lt_.set_card_db = RECT{ cx0, y, cx1, y + card_db_h };

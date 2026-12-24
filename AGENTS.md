@@ -10,8 +10,9 @@ flagged and skipped without admin). Custom-drawn Windows 11 style UI (DirectWrit
 
 | Command | Purpose |
 |---|---|
-| `scripts\build.bat` | Build `build\LightCleaner.exe` and `build\LightCleaner-tests.exe`, run tests (`TEST_OK`, `BUILD_OK`) |
+| `scripts\build.bat` | Build `build\LightCleaner.exe`, `build\LightCleanerSetup.exe` (installer/uninstaller) and `build\LightCleaner-tests.exe`, run tests (`TEST_OK`, `BUILD_OK`) |
 | `build\LightCleaner.exe` | Launch the app |
+| `build\LightCleanerSetup.exe` | Installer UI (`--uninstall` for uninstaller UI; QA flags `--unattended --dir <path> --no-system [--no-shortcuts]`) |
 | `build\LightCleaner.exe --minimized` | Start hidden in the tray (`--tray` alias) |
 | `build\LightCleaner.exe --auto-clean --profile "<name>" [--quiet]` | Headless scheduled clean |
 | `build\LightCleaner.exe --analyze [--profile "<name>"] --json <path>` | Dry-run scan to JSON |
@@ -64,6 +65,15 @@ flagged and skipped without admin). Custom-drawn Windows 11 style UI (DirectWrit
   - `uninstall.*` - installed programs enumeration, vendor uninstaller runner,
     trace snapshot, leftover scan/remove.
   - `notify.*` - tray balloon notification (also headless).
+  - `shell_integration.*` - Desktop/Start Menu `.lnk` creation/refresh/removal
+    (IShellLinkW + FOLDERID_Desktop/FOLDERID_Programs).
+- `src\setup\setup.cpp` + `resources\LightCleanerSetup.rc` + `src\setup\setup.manifest`
+  - self-contained installer/uninstaller; embeds `build\LightCleaner.exe` as
+    RCDATA 501; asInvoker manifest, self-elevates on Install/Uninstall; installs
+    to `%ProgramFiles%\LightCleaner`, copies itself as `Uninstall.exe`, writes
+    the HKLM Uninstall key, creates shortcuts, optional launch via explorer.exe;
+    uninstall runs cleanup from `%TEMP%\LightCleanerUninstall.exe` and
+    self-deletes.
 - `src\ui\` (custom-drawn Win32 UI):
   - `theme.*`, `text.*`, `gfx.*`, `ui_style.h`, `app_icon.*`, `tray.*`,
     `themed_menu.*`, `widgets.*`, `dialogs.*` - shared suite foundations, themed
@@ -105,6 +115,10 @@ flagged and skipped without admin). Custom-drawn Windows 11 style UI (DirectWrit
   Aggressive/Winapp3 rules in batch (group) toggles require a confirmation.
 - **Registry**: export `.reg` backup before any key/value delete (skip delete if
   backup fails and a backup dir was requested); HKLM skipped unless elevated.
+- Shortcuts: first interactive launch offers Create shortcuts / Not now once
+  (`shortcuts_prompted`); when both Desktop and Start Menu shortcuts already
+  exist they are refreshed silently (never prompt again on updates); Settings >
+  Application toggles them. Installer/Uninstaller remove them too.
 - No hardcoded user paths or drive letters; data under `%APPDATA%\LightCleaner`.
   The app, rules, tests and scripts must work for any Windows user: resolve
   everything through `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%`, `%WinDir%`, shell

@@ -5,6 +5,7 @@
 
 #include "../app_version.h"
 #include "../core/session_guard.h"
+#include "../platform/shell_integration.h"
 #include "../platform/startup.h"
 #include "../platform/storage.h"
 #include "../platform/util.h"
@@ -60,6 +61,17 @@ void MainWindow::settings_toggle_option(int which)
             set_status(target ? L"LightCleaner will start with Windows." : L"LightCleaner will not start with Windows.");
         } else {
             set_status(L"Could not update the startup entry: " + err);
+        }
+        break;
+    }
+    case 6: {
+        const bool have_both = desktop_shortcut_exists() && start_menu_shortcut_exists();
+        if (have_both) {
+            set_status(remove_app_shortcuts() ? L"Desktop and Start Menu shortcuts removed."
+                                              : L"Could not remove the shortcuts.");
+        } else {
+            set_status(create_app_shortcuts() ? L"Desktop and Start Menu shortcuts created."
+                                              : L"Could not create the shortcuts.");
         }
         break;
     }
@@ -212,6 +224,10 @@ void MainWindow::paint_settings(Canvas& c)
         row_divider(lt_.set_card_apps, lt_.set_tray);
         option_row(lt_.set_card_apps, lt_.set_autostart, L"Start with Windows",
                    L"Launch LightCleaner minimized in the tray at sign-in (current-user Run key).", st.autostart);
+        row_divider(lt_.set_card_apps, lt_.set_autostart);
+        option_row(lt_.set_card_apps, lt_.set_shortcuts, L"Desktop & Start Menu shortcuts",
+                   L"Create shortcuts for the current user pointing at this LightCleaner.exe (kept up to date on updates).",
+                   desktop_shortcut_exists() && start_menu_shortcut_exists());
     }
 
     // ---- Rule database ----------------------------------------------------
@@ -326,6 +342,10 @@ bool MainWindow::mouse_settings_down(POINT pt)
     }
     if (hit_row(lt_.set_card_apps, lt_.set_autostart)) {
         settings_toggle_option(5);
+        return true;
+    }
+    if (hit_row(lt_.set_card_apps, lt_.set_shortcuts)) {
+        settings_toggle_option(6);
         return true;
     }
     if (rect_contains(lt_.set_log_minus, pt)) {

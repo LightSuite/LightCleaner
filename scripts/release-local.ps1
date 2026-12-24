@@ -42,5 +42,15 @@ $Hash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
 $Sha = Join-Path $OutDir "LightCleaner-v$Version-win64.zip.sha256"
 Set-Content -Path $Sha -Value "$Hash  LightCleaner-v$Version-win64.zip" -Encoding ascii
 Remove-Item $Stage -Recurse -Force
+
+# Installer (self-contained setup + uninstaller).
+$SetupExe = Join-Path $OutDir "LightCleaner-v$Version-win64-setup.exe"
+Copy-Item (Join-Path $Root "build\LightCleanerSetup.exe") $SetupExe -Force
+$SetupHash = (Get-FileHash $SetupExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$SetupSha = Join-Path $OutDir "LightCleaner-v$Version-win64-setup.exe.sha256"
+Set-Content -Path $SetupSha -Value "$SetupHash  LightCleaner-v$Version-win64-setup.exe" -Encoding ascii
+
 Write-Output "packaged $Zip ($([math]::Round((Get-Item $Zip).Length / 1MB, 2)) MB)"
 Write-Output "sha256 $Hash"
+Write-Output "packaged $SetupExe ($([math]::Round((Get-Item $SetupExe).Length / 1MB, 2)) MB)"
+Write-Output "setup sha256 $SetupHash"

@@ -60,6 +60,7 @@ struct DialogState {
     std::wstring placeholder;
     std::vector<std::wstring> buttons;
     int danger_button = -1;
+    int primary_button = -1;
     bool prompt = false;
     bool has_placeholder = false;
     TextEdit edit;
@@ -163,8 +164,11 @@ void paint_dialog(DialogState& st, HDC target, int w, int h)
     place_buttons(st, c, w, h);
     for (size_t i = 0; i < st.buttons.size(); ++i) {
         RECT r = st.rc_buttons[i];
-        bool primary = st.prompt ? (static_cast<int>(i) == 0) : (static_cast<int>(i) == static_cast<int>(st.buttons.size()) - 1);
-        bool danger = static_cast<int>(i) == st.danger_button;
+        const int ii = static_cast<int>(i);
+        const int default_primary = static_cast<int>(st.buttons.size()) - 1;
+        bool primary = st.prompt ? (ii == 0)
+                                 : (ii == (st.primary_button >= 0 ? st.primary_button : default_primary));
+        bool danger = ii == st.danger_button && !primary;
         bool cancel = !primary && !danger;
         COLORREF fill = primary ? st.theme.accent : danger ? st.theme.bad : st.theme.control;
         COLORREF fg = (primary || danger) ? (primary ? st.theme.on_accent : RGB(255, 255, 255)) : st.theme.text;
@@ -245,7 +249,9 @@ LRESULT CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                 if (!st->edit.text.empty())
                     finish_dialog(*st, 0);
             } else {
-                finish_dialog(*st, static_cast<int>(st->buttons.size()) - 1);
+                const int def = st->primary_button >= 0 ? st->primary_button
+                                                        : static_cast<int>(st->buttons.size()) - 1;
+                finish_dialog(*st, def);
             }
             return 0;
         }
@@ -415,13 +421,14 @@ DialogState make_state(HWND owner, const Theme& theme, int dpi)
 
 int dialog_message(HWND owner, const Theme& theme, int dpi, const std::wstring& title,
                    const std::wstring& message, const std::vector<std::wstring>& buttons,
-                   int danger_button)
+                   int danger_button, int primary_button)
 {
     DialogState st = make_state(owner, theme, dpi);
     st.title = title;
     st.message = message;
     st.buttons = buttons.empty() ? std::vector<std::wstring>{ L"OK" } : buttons;
     st.danger_button = danger_button;
+    st.primary_button = primary_button;
     st.result = static_cast<int>(st.buttons.size()) - 1;
     // Copy the state into a heap object because the window stores a pointer.
     DialogState* heap = new DialogState(st);

@@ -28,6 +28,7 @@ struct AppSettings {
     bool autostart = false;
     bool keep_registry_backups = true;
     bool expert_mode = false; // false = Standard (app levels), true = Expert (all rules)
+    bool shortcuts_prompted = false; // first-run shortcut offer shown/answered
     int log_keep_days = 30;
     int last_page = 0;
 

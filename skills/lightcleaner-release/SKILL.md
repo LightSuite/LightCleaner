@@ -37,8 +37,19 @@ Only run when the user explicitly asks to push/tag/release.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release-local.ps1
 ```
 
-Outputs `dist\LightCleaner-v<version>-win64.zip` and `.sha256` (zip contains
-the exe, scripts, resources, data, docs/screenshots, src, README/LICENSE/SECURITY).
+Outputs `dist\LightCleaner-v<version>-win64.zip` + `.sha256` (zip contains the
+exe, scripts, resources, data, docs/screenshots, src, README/LICENSE/SECURITY)
+and `dist\LightCleaner-v<version>-win64-setup.exe` + `.sha256` (installer with
+the app embedded as RCDATA 501; uninstaller is the same exe copied as
+`Uninstall.exe`).
+
+QA the installer without UAC using unattended flags (sandbox dir, no HKLM):
+`LightCleanerSetup.exe --unattended --dir "<sandbox>\app" --no-system` (payload
+hash, `Uninstall.exe`, Desktop/Start shortcuts exist), re-run for the update
+case, then `"<sandbox>\app\Uninstall.exe" --uninstall --unattended --dir
+"<sandbox>\app" --no-system` and poll until the dir, temp copy and shortcuts
+are gone. Visual check: launch setup UI and `--uninstall` UI, PrintWindow
+capture class `LightCleaner.Setup`, close with WM_CLOSE.
 
 ## 4. Git and GitHub release
 
@@ -52,8 +63,9 @@ the exe, scripts, resources, data, docs/screenshots, src, README/LICENSE/SECURIT
   ```powershell
   git tag v<version>
   git push origin main --tags
-  gh release create v<version> dist\LightCleaner-v<version>-win64.zip dist\LightCleaner-v<version>-win64.zip.sha256 --prerelease --title "LightCleaner v<version> (prerelease)" --notes "<markdown>"
+  gh release create v<version> dist\LightCleaner-v<version>-win64.zip dist\LightCleaner-v<version>-win64.zip.sha256 dist\LightCleaner-v<version>-win64-setup.exe dist\LightCleaner-v<version>-win64-setup.exe.sha256 --prerelease --title "LightCleaner v<version> (prerelease)" --notes "<markdown>"
   ```
+  (omit `--prerelease` for a stable release; add `--latest` for stable).
 - Release notes: highlights (Standard/Expert, All apps global levels, Session
   Guard, bundled Winapp2.ini version, scheduler, startup manager, uninstaller
   leftovers), test result (`TEST_OK n checks`), known limitations (unsigned

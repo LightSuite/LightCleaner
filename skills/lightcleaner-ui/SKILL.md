@@ -113,6 +113,26 @@ Any UI change is incomplete until this gate passes.
   the wordmark, never glued to it), nav rows starting at `s(84)` on a 40 px
   pitch (hit-test uses the same `s(84)` base).
 
+## Installer, uninstaller and shortcuts UI (v1.1.0)
+
+- **Setup window** (`src/setup/setup.cpp`, class `LightCleaner.Setup`,
+  560x396 client): icon 44 px + `LightCleaner Setup` / `Version <ver> ·
+  Created by Daniel Khadour`, info line (install for all users / update in
+  place when the target exe exists), `INSTALL LOCATION` box, three checkboxes
+  (Desktop shortcut, Start Menu shortcut, Launch after installing), status
+  line (accent / bad), Cancel + accent `Install`/`Update`. Done state shows
+  `LightCleaner is installed.` + Finish. Uninstaller UI: title `Uninstall
+  LightCleaner`, one checkbox `Also remove settings, logs, backups and saved
+  selections`, Cancel + danger `Uninstall`. Shares theme/fonts/icon with the
+  app (light/dark follow the system).
+- **First-run shortcut prompt**: `dialog_message(..., {L"Create shortcuts",
+  L"Not now"}, -1, /*primary_button=*/0)` so Create shortcuts is the accent
+  button and Enter default, Not now is the rightmost cancel (Esc). Shown once
+  per profile (`shortcuts_prompted`) only when the shortcuts are missing; if
+  both exist they are refreshed silently on every launch (updates never ask).
+- **Settings > Application** has a third row `Desktop & Start Menu shortcuts`
+  (checked when both .lnk files exist, clicking toggles both).
+
 ## Mandatory Visual Gate
 
 1. Build: `cmd /c scripts\build.bat` -> `TEST_OK <n> checks`, `BUILD_OK`.

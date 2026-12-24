@@ -165,6 +165,40 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
   restoring user state - it also deletes the user's real clean logs. Delete
   only the exact QA artifacts created (specific filenames/timestamps).
 
+## Installer and shortcuts invariants (v1.1.0)
+
+- `src\setup\setup.cpp` is a single exe with two faces: installer (default)
+  and uninstaller (`--uninstall` or `--uninstall --unattended`). It embeds
+  `build\LightCleaner.exe` as RCDATA 501 (`resources\LightCleanerSetup.rc`
+  depends on the built app; build-incremental rebuilds the setup when the app
+  exe changes). Manifest stays `asInvoker`; Install/Uninstall self-elevate via
+  `ShellExecuteExW runas` carrying the user's checkbox flags (`--no-desktop`,
+  `--no-startmenu`, `--no-launch`, `--dir`, `--remove-data`) plus `--elevated`.
+- Install: `SHCreateDirectoryExW` for the target dir (not CreateDirectory:
+  parents may not exist), write payload to `<dir>\LightCleaner.exe`, copy self
+  to `<dir>\Uninstall.exe` (skip when already that path), create shortcuts
+  per options, close a running app first (`PostMessage(WM_APP_QUIT)`), write
+  HKLM Uninstall entry only when elevated and not `--no-system`, launch the
+  installed app at normal integrity through `explorer.exe "<exe>"`.
+- Uninstall: never delete the install dir from the running Uninstall.exe.
+  Always spawn the cleanup from `%TEMP%\LightCleanerUninstall.exe`
+  (`--uninstall-continue "<dir>" <0|1> [--no-system]`, wait=false) and exit.
+  The temp copy closes the app, removes Desktop + Start Menu shortcuts, the
+  HKCU Run value `LightCleaner`, the HKLM Uninstall key, the install dir and
+  optionally `%APPDATA%\LightCleaner`, then self-deletes via
+  `cmd.exe /c ping -n 2 127.0.0.1 >nul & del /f /q "<self>"` - remember the
+  command-line vector passed to CreateProcessW must be null-terminated (a
+  missing trailing L'\0' silently broke self-delete).
+- App shortcuts (`platform\shell_integration.*`): first interactive launch
+  (not `--minimized`) prompts once when shortcuts are missing
+  (`shortcuts_prompted` in config.ini); existing Desktop+Start Menu shortcuts
+  are refreshed silently to the current exe on every launch (update case).
+  Shortcut paths use FOLDERID_Desktop / FOLDERID_Programs (respects
+  redirections), never hardcoded profile paths.
+- QA flags: `--unattended --dir <sandbox> --no-system` install, re-run for
+  update, `Uninstall.exe --uninstall --unattended --dir <sandbox> --no-system`
+  to remove; poll for install dir + temp copy + shortcuts to disappear.
+
 ## Definition of Done
 
 - [ ] `scripts\build.bat`: `TEST_OK <n> checks` and `BUILD_OK`, no warnings.

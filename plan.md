@@ -731,6 +731,29 @@ LightCleaner/
     - dark theme visual pass (Standard, Expert, Settings) plus light theme;
     - CI green on GitHub Actions (windows-latest, MSYS2 UCRT64).
     Released as v1.0.0 and repository made public.
+19. Installer and shortcuts (2026-12-24, v1.1.0): `LightCleanerSetup.exe`
+    embeds `LightCleaner.exe` (RCDATA 501), has its own themed install /
+    uninstall UI (`src/setup/setup.cpp`, shares theme/text/gfx/widgets/icon),
+    self-elevates via `ShellExecuteExW runas` on Install/Uninstall (carrying
+    checkbox choices), installs to `%ProgramFiles%\LightCleaner`, copies itself
+    as `Uninstall.exe`, writes the HKLM Uninstall entry (DisplayName,
+    DisplayVersion, Publisher Daniel Khadour, DisplayIcon, InstallLocation,
+    UninstallString/QuietUninstallString, EstimatedSize, InstallDate,
+    URLInfoAbout, NoModify/NoRepair), creates Desktop + Start Menu shortcuts
+    and optionally launches the app at normal integrity via explorer.exe.
+    Uninstall copies itself to `%TEMP%\LightCleanerUninstall.exe`, closes a
+    running app (`WM_APP_QUIT`), deletes shortcuts, HKCU Run autostart entry,
+    HKLM uninstall key, install dir and (optionally) `%APPDATA%\LightCleaner`,
+    then self-deletes. Hidden QA flags: `--unattended`, `--dir <path>`,
+    `--no-system`, `--no-shortcuts`, `--no-desktop`, `--no-startmenu`,
+    `--no-launch`, `--remove-data`.
+    App shortcuts (`platform/shell_integration.*`): first interactive launch
+    offers Create shortcuts / Not now once (`shortcuts_prompted` persisted;
+    Enter creates, Esc cancels via `dialog_message` `primary_button`); existing
+    Desktop+Start Menu shortcuts are refreshed silently without prompting
+    (update case); Settings > Application has a third row to create/remove
+    them. Release-local packages `LightCleaner-v<ver>-win64-setup.exe` +
+    `.sha256` next to the portable zip.
 
 ## 13. Pending checklist (active)
 
