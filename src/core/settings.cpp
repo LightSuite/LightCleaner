@@ -124,6 +124,7 @@ std::wstring settings_to_ini(const AppSettings& s)
     append_kv(out, L"tray_on_close", s.tray_on_close);
     append_kv(out, L"autostart", s.autostart);
     append_kv(out, L"keep_registry_backups", s.keep_registry_backups);
+    append_kv(out, L"suppress_alerts", s.suppress_alerts);
     append_kv(out, L"expert_mode", s.expert_mode);
     append_kv(out, L"shortcuts_prompted", s.shortcuts_prompted);
     append_kv(out, L"log_keep_days", s.log_keep_days);
@@ -266,6 +267,8 @@ AppSettings settings_from_ini(const std::wstring& text, bool* ok)
                 parse_bool(value, s.autostart);
             } else if (key == L"keep_registry_backups") {
                 parse_bool(value, s.keep_registry_backups);
+            } else if (key == L"suppress_alerts") {
+                parse_bool(value, s.suppress_alerts);
             } else if (key == L"expert_mode") {
                 parse_bool(value, s.expert_mode);
             } else if (key == L"shortcuts_prompted") {

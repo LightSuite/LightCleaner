@@ -24,6 +24,33 @@ description: How to verify LightCleaner safely (build, tests, sandbox auto-clean
   disappears the shell silently does nothing - always check the script exists
   and prints `click x,y` before capturing.
 
+## Pre-clean static audit (after any rule/classifier/guard change)
+
+- Before letting the user run a real Standard/level-2 clean, statically audit
+  all level-2-eligible rules (Safe + Privacy, builtin + winapp2) for registry
+  keys under `HKCU/HKLM\Software\Microsoft\Windows`, `Software\Classes`,
+  `SYSTEM`, and for broad file targets under `%WinDir%`, `%ProgramData%`,
+  `%AppData%\Microsoft\Windows` and user known-folder roots.
+- Confirm none hit the protected shell/association set: `Explorer\FileExts`,
+  `Taskband`, `Streams`, `StartPage*`, `UFH`, `Shell Extensions\Cached`,
+  `BagMRU/Bags`, `Classes\MIME`, `Classes\.ext`, `Windows Subsystems` rule,
+  Edge/Chrome `Bookmark Favicons` (`favicons*`) / `Bookmark Backups`
+  (`Bookmarks.bak`). These must be blocked or Aggressive. Expected level-2
+  hits are histories/MRU/app caches/logs only.
+- `Windows Subsystems` (MIME) and browser bookmark favicons/backups must never
+  reappear in level 2; tests in `test_rules.cpp` assert both the block list and
+  Aggressive classification.
+- Reviewing a user clean log: CSV has only per-rule counters (no item paths).
+  Group failed/skipped by rule/software, verify the registry backup folder
+  (`%APPDATA%\LightCleaner\backups\registry\<timestamp>`) contains no shell/
+  association/MIME keys, and re-check associations with `AssocQueryString` plus
+  Explorer/sihost CPU. If a user-facing file was recycled by mistake (e.g.
+  Edge `Favicons`), close the app, restore it from the Recycle Bin into the
+  profile, and reopen the app.
+- Multi-button dialog QA: test the 3-button and 2-button dialogs for auto-width
+  (no clipped left button) and verify closing does not flash the window behind
+  it (owner restored before `DestroyWindow`).
+
 ## Sandbox auto-clean test (safe end-to-end)
 
 1. Create `%TEMP%\lc_sandbox\sub\keep.txt`, `a.tmp`, `sub\b.tmp`.

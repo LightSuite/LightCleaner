@@ -12,12 +12,22 @@ if ($VersionHeader -notmatch 'LIGHTCLEANER_VERSION_ANSI\s+"([^"]+)"') {
 $Version = $Matches[1]
 Write-Output "LightCleaner ${Version}: build + test + package"
 
+function Log-Step([string]$Message) {
+    Write-Host "[release $(Get-Date -Format HH:mm:ss)] $Message"
+}
+
+Log-Step "Stopping LightCleaner if running"
 Get-Process LightCleaner -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 300
 
-& cmd /c "`"$(Join-Path $Root 'scripts\build.bat')`""
-if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+$BuildLog = Join-Path $env:TEMP "LightCleaner-release-$Version-build.log"
+Log-Step "Building (full log: $BuildLog)"
+& (Join-Path $Root 'scripts\build.bat') 2>&1 | Tee-Object -FilePath $BuildLog
+$BuildExit = $LASTEXITCODE
+if ($BuildExit -ne 0) { throw "Build failed with exit code $BuildExit (see $BuildLog)" }
+Log-Step "Build OK"
 
+Log-Step "Staging portable package"
 $Stage = Join-Path $env:TEMP "LightCleaner-release-$Version"
 if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
 foreach ($Dir in @("scripts", "resources", "data", "docs\screenshots", "src")) {
@@ -37,6 +47,7 @@ $OutDir = if ($BackupDir) { $BackupDir } else { Join-Path $Root "dist" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $Zip = Join-Path $OutDir "LightCleaner-v$Version-win64.zip"
 if (Test-Path $Zip) { Remove-Item $Zip -Force }
+Log-Step "Creating zip"
 Compress-Archive -Path (Join-Path $Stage "*") -DestinationPath $Zip -CompressionLevel Optimal
 $Hash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
 $Sha = Join-Path $OutDir "LightCleaner-v$Version-win64.zip.sha256"
@@ -44,6 +55,7 @@ Set-Content -Path $Sha -Value "$Hash  LightCleaner-v$Version-win64.zip" -Encodin
 Remove-Item $Stage -Recurse -Force
 
 # Installer (self-contained setup + uninstaller).
+Log-Step "Packaging setup.exe"
 $SetupExe = Join-Path $OutDir "LightCleaner-v$Version-win64-setup.exe"
 Copy-Item (Join-Path $Root "build\LightCleanerSetup.exe") $SetupExe -Force
 $SetupHash = (Get-FileHash $SetupExe -Algorithm SHA256).Hash.ToLowerInvariant()

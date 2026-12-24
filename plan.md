@@ -63,7 +63,10 @@ A tiny, native Win32 system toolkit for the Light suite: the CCleaner + Enhancer
 - No "PC optimizer", no RAM cleaners, no registry "defrag", no fake speed
   claims.
 - No background service, no kernel driver, no UAC requirement at startup.
-- No process killing to unlock files (skip locked files and report them).
+- No automatic process killing to unlock files (skip locked files and report
+  them). Manual cleaning may ask once to close running apps whose targets are
+  selected, close them (graceful then terminate) and never reopens them;
+  schedules/`--auto-clean` never close apps.
 - No telemetry, ads, bundles or account system.
 - No software updater / driver updater.
 - No real-time protection / antivirus behavior.

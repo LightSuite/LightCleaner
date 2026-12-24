@@ -452,36 +452,40 @@ void MainWindow::relayout()
                                    lt_.footer_link.left - s(6), lt_.footer.bottom - s(8) };
         const int body_top = top;
         const int body_bottom = lt_.footer.top - s(8);
-        if (model_.settings.expert_mode) {
-            int total_w = cx1 - cx0 - s(8);
-            int tree_w = total_w * 60 / 100;
-            lt_.tree_card = RECT{ cx0, body_top, cx0 + tree_w, body_bottom };
-            lt_.tree_head = RECT{ lt_.tree_card.left, body_top, lt_.tree_card.right, body_top + s(30) };
-            lt_.tree_body = RECT{ lt_.tree_card.left + s(1), body_top + s(30), lt_.tree_card.right - s(1),
-                                  body_bottom - s(1) };
-            lt_.tree_scroll = RECT{ lt_.tree_body.right - s(14), lt_.tree_body.top + s(2),
-                                    lt_.tree_body.right - s(4), lt_.tree_body.bottom - s(4) };
-            lt_.details_card = RECT{ lt_.tree_card.right + s(8), body_top, cx1, body_bottom };
-            int d_h = body_bottom - body_top;
-            lt_.details_btn_view = RECT{ lt_.details_card.left + s(12), body_bottom - s(12) - s(30),
-                                         lt_.details_card.left + s(12) + s(96), body_bottom - s(12) };
-            lt_.details_btn_exclude = RECT{ lt_.details_btn_view.right + s(8), lt_.details_btn_view.top,
-                                            lt_.details_btn_view.right + s(8) + s(104), lt_.details_btn_view.bottom };
-            int items_top = body_top + d_h * 56 / 100;
-            lt_.details_items = RECT{ lt_.details_card.left + s(1), items_top, lt_.details_card.right - s(1),
-                                      lt_.details_btn_view.top - s(8) };
-            lt_.details_items_scroll = RECT{ lt_.details_items.right - s(14), lt_.details_items.top + s(2),
-                                             lt_.details_items.right - s(4), lt_.details_items.bottom - s(2) };
-        } else {
-            lt_.std_global_bar = RECT{ cx0, body_top, cx1, body_top + s(42) };
+        // Shared global level bar (Off / 1 Minimal / 2 Standard / 3 Full) in
+        // both Standard and Expert mode; Expert keeps the detailed tree below.
+        lt_.std_global_bar = RECT{ cx0, body_top, cx1, body_top + s(42) };
+        {
             int gw = s(92), ggap = s(4);
             int gx = cx1 - s(6) - (gw * 4 + ggap * 3);
             int gy = body_top + (s(42) - s(28)) / 2;
             for (int k = 0; k < 4; ++k)
                 lt_.std_global_pill[k] = RECT{ gx + k * (gw + ggap), gy, gx + k * (gw + ggap) + gw, gy + s(28) };
-            int list_top = body_top + s(42) + s(8);
-            lt_.std_list = RECT{ cx0, list_top, cx1, body_bottom };
-            lt_.std_scroll = RECT{ cx1 - s(16), list_top + s(4), cx1 - s(6), body_bottom - s(4) };
+        }
+        const int content_top = body_top + s(42) + s(8);
+        if (model_.settings.expert_mode) {
+            int total_w = cx1 - cx0 - s(8);
+            int tree_w = total_w * 60 / 100;
+            lt_.tree_card = RECT{ cx0, content_top, cx0 + tree_w, body_bottom };
+            lt_.tree_head = RECT{ lt_.tree_card.left, content_top, lt_.tree_card.right, content_top + s(30) };
+            lt_.tree_body = RECT{ lt_.tree_card.left + s(1), content_top + s(30), lt_.tree_card.right - s(1),
+                                  body_bottom - s(1) };
+            lt_.tree_scroll = RECT{ lt_.tree_body.right - s(14), lt_.tree_body.top + s(2),
+                                    lt_.tree_body.right - s(4), lt_.tree_body.bottom - s(4) };
+            lt_.details_card = RECT{ lt_.tree_card.right + s(8), content_top, cx1, body_bottom };
+            int d_h = body_bottom - content_top;
+            lt_.details_btn_view = RECT{ lt_.details_card.left + s(12), body_bottom - s(12) - s(30),
+                                         lt_.details_card.left + s(12) + s(96), body_bottom - s(12) };
+            lt_.details_btn_exclude = RECT{ lt_.details_btn_view.right + s(8), lt_.details_btn_view.top,
+                                            lt_.details_btn_view.right + s(8) + s(104), lt_.details_btn_view.bottom };
+            int items_top = content_top + d_h * 56 / 100;
+            lt_.details_items = RECT{ lt_.details_card.left + s(1), items_top, lt_.details_card.right - s(1),
+                                      lt_.details_btn_view.top - s(8) };
+            lt_.details_items_scroll = RECT{ lt_.details_items.right - s(14), lt_.details_items.top + s(2),
+                                             lt_.details_items.right - s(4), lt_.details_items.bottom - s(2) };
+        } else {
+            lt_.std_list = RECT{ cx0, content_top, cx1, body_bottom };
+            lt_.std_scroll = RECT{ cx1 - s(16), content_top + s(4), cx1 - s(6), body_bottom - s(4) };
         }
     } else if (page_ == PageSchedule) {
         lt_.sched_list_card = RECT{ cx0, top, cx0 + s(268), bottom };
@@ -609,7 +613,7 @@ void MainWindow::relayout()
         const int head_h = s(36);
         const int row_h = s(56);
         const int card_gap = s(10);
-        const int card_safety_h = head_h + 3 * row_h + s(10);
+        const int card_safety_h = head_h + 4 * row_h + s(10);
         const int card_cleaning_h = head_h + 2 * row_h + s(10);
         const int card_apps_h = head_h + 3 * row_h + s(10);
         const int card_db_h = head_h + s(44) + 3 * s(34) + s(12);
@@ -635,6 +639,7 @@ void MainWindow::relayout()
         place_check(lt_.set_session_guard, ry);
         place_check(lt_.set_recycle, ry + row_h);
         place_check(lt_.set_backups, ry + 2 * row_h);
+        place_check(lt_.set_suppress_alerts, ry + 3 * row_h);
         y = lt_.set_card_safety.bottom + card_gap;
 
         lt_.set_card_cleaning = RECT{ cx0, y, cx1, y + card_cleaning_h };

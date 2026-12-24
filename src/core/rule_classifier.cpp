@@ -290,6 +290,33 @@ bool aggressive_fingerprint_match(const std::wstring& path_expression)
         return true;
     if (contains_preferences_token(expr))
         return true;
+    static const wchar_t* const kShellStateTokens[] = {
+        L"\\classes\\mime\\database",
+        L"\\currentversion\\explorer\\fileexts",
+        L"\\currentversion\\explorer\\taskband",
+        L"\\currentversion\\explorer\\streams",
+        L"\\currentversion\\explorer\\startpage",
+        L"\\currentversion\\explorer\\comdlg32",
+        L"\\currentversion\\ufh",
+        L"\\currentversion\\shell extensions\\cached",
+        L"\\microsoft\\windows\\shell\\bags",
+        L"\\microsoft\\windows\\shell\\bagmru",
+        L"\\microsoft\\windows\\shellnoroam\\bags",
+        L"\\microsoft\\windows\\shellnoroam\\bagmru",
+        L"\\microsoftwindows.client.cbs_cw5n1h2txyewy\\localstate\\ebwebview",
+        L"\\microsoftwindows.client.cbs_cw5n1h2txyewy\\appdata",
+        L"\\shellexperiencehost_cw5n1h2txyewy\\localcache",
+        // Browser bookmark icons/backups are user-facing data, not caches;
+        // never part of Standard levels.
+        L"|favicons",
+        L"|bookmarks.bak",
+        L"bookmark favicons",
+        L"bookmark backups",
+    };
+    for (const wchar_t* token : kShellStateTokens) {
+        if (contains_text(expr, token))
+            return true;
+    }
     return expression_triggers_user_content(expr);
 }
 

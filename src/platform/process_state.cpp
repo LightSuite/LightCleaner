@@ -2,6 +2,7 @@
 #include "util.h"
 
 #include <cwchar>
+#include <tlhelp32.h>
 
 namespace {
 
@@ -71,4 +72,75 @@ bool system_on_battery()
 bool any_process_running(const std::wstring& exe_name)
 {
     return is_process_running(exe_name);
+}
+
+namespace {
+
+std::vector<DWORD> process_ids_for(const std::vector<std::wstring>& exe_names)
+{
+    std::vector<DWORD> pids;
+    if (exe_names.empty())
+        return pids;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return pids;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == GetCurrentProcessId())
+                continue;
+            for (const std::wstring& name : exe_names) {
+                if (_wcsicmp(pe.szExeFile, name.c_str()) == 0) {
+                    pids.push_back(pe.th32ProcessID);
+                    break;
+                }
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return pids;
+}
+
+struct CloseEnumCtx {
+    DWORD pid = 0;
+    int posted = 0;
+};
+
+BOOL CALLBACK close_enum_proc(HWND hwnd, LPARAM lparam)
+{
+    auto* ctx = reinterpret_cast<CloseEnumCtx*>(lparam);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == ctx->pid && IsWindowVisible(hwnd)) {
+        if (PostMessageW(hwnd, WM_CLOSE, 0, 0))
+            ++ctx->posted;
+    }
+    return TRUE;
+}
+
+} // namespace
+
+void close_running_processes(const std::vector<std::wstring>& exe_names, int wait_ms)
+{
+    std::vector<DWORD> pids = process_ids_for(exe_names);
+    if (pids.empty())
+        return;
+    for (DWORD pid : pids) {
+        CloseEnumCtx ctx{ pid, 0 };
+        EnumWindows(close_enum_proc, reinterpret_cast<LPARAM>(&ctx));
+    }
+    const int step = 100;
+    for (int waited = 0; waited < wait_ms && !pids.empty(); waited += step) {
+        Sleep(static_cast<DWORD>(step));
+        pids = process_ids_for(exe_names);
+    }
+    for (DWORD pid : pids) {
+        HANDLE proc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+        if (!proc)
+            continue;
+        TerminateProcess(proc, 1);
+        WaitForSingleObject(proc, 1000);
+        CloseHandle(proc);
+    }
 }

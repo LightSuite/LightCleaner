@@ -72,6 +72,9 @@ struct DialogState {
     UiFonts fonts;
     int dpi = 96;
     HWND hwnd = nullptr;
+    HWND owner = nullptr;
+    bool owner_was_enabled = false;
+    bool owner_restored = false;
     RECT rc_field{};
     std::vector<RECT> rc_buttons;
     RECT rc_body{};
@@ -81,6 +84,38 @@ struct DialogState {
 
     int s(int v) const { return MulDiv(v, dpi, 96); }
 };
+
+void restore_dialog_owner(DialogState& st)
+{
+    if (st.owner && st.owner_was_enabled && !st.owner_restored && IsWindow(st.owner)) {
+        st.owner_restored = true;
+        EnableWindow(st.owner, TRUE);
+        SetForegroundWindow(st.owner);
+    }
+}
+
+int measure_buttons_width(DialogState& st)
+{
+    if (st.buttons.empty())
+        return st.s(40);
+    Canvas c;
+    HDC screen = GetDC(nullptr);
+    int total = 0;
+    const int gap = st.s(8);
+    if (c.begin(screen, st.s(800), st.s(40), RGB(0, 0, 0), st.dpi)) {
+        for (size_t i = 0; i < st.buttons.size(); ++i) {
+            SIZE ts = c.text_size(st.fonts.button, st.buttons[i]);
+            total += std::max(st.s(104), static_cast<int>(ts.cx) + st.s(36));
+            if (i > 0)
+                total += gap;
+        }
+        c.discard();
+    } else {
+        total = static_cast<int>(st.buttons.size()) * st.s(104) + gap * (static_cast<int>(st.buttons.size()) - 1);
+    }
+    ReleaseDC(nullptr, screen);
+    return total + st.s(40);
+}
 
 void place_buttons(DialogState& st, Canvas& c, int client_w, int bottom)
 {
@@ -119,7 +154,7 @@ int measure_message_height(DialogState& st, int width)
 
 void compute_size(DialogState& st)
 {
-    st.width = st.s(st.prompt ? 460 : 440);
+    st.width = std::max(st.s(st.prompt ? 460 : 440), measure_buttons_width(st));
     int msg_h = measure_message_height(st, st.width);
     int h = st.s(20) + st.s(26) + st.s(8);
     if (!st.message.empty())
@@ -302,6 +337,9 @@ LRESULT CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         }
         return 0;
     case WM_CLOSE:
+        // Re-enable the owner before destroying so Windows activates it
+        // directly instead of flashing the window underneath.
+        restore_dialog_owner(*st);
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
@@ -365,15 +403,17 @@ int run_dialog(HWND owner, DialogState& st)
     register_dialog_class();
     compute_size(st);
     HWND hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, kDialogClass, st.title.c_str(),
-                                WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, st.width, st.height,
+                                WS_POPUP | WS_CLIPCHILDREN, 0, 0, st.width, st.height,
                                 owner, nullptr, GetModuleHandleW(nullptr), &st);
     if (!hwnd)
         return -1;
     apply_window_theme(hwnd, st.theme);
-    center_on_owner(hwnd, owner, st.width, st.height, st.dpi);
-    const bool owner_was_enabled = owner && IsWindowEnabled(owner);
-    if (owner)
+    st.owner = owner;
+    st.owner_was_enabled = owner && IsWindowEnabled(owner);
+    st.owner_restored = false;
+    if (st.owner_was_enabled)
         EnableWindow(owner, FALSE);
+    center_on_owner(hwnd, owner, st.width, st.height, st.dpi);
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
     st.caret_on = true;
@@ -396,12 +436,9 @@ int run_dialog(HWND owner, DialogState& st)
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    restore_dialog_owner(st);
     if (IsWindow(hwnd))
         DestroyWindow(hwnd);
-    if (owner && owner_was_enabled) {
-        EnableWindow(owner, TRUE);
-        SetForegroundWindow(owner);
-    }
     if (saw_quit)
         PostQuitMessage(static_cast<int>(quit_code));
     return st.result;

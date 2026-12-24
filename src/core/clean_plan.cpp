@@ -2,6 +2,7 @@
 
 #include "env_expand.h"
 
+#include <cwchar>
 #include <vector>
 
 namespace {
@@ -177,6 +178,78 @@ std::wstring replace_wildcards(const std::wstring& text)
     return out;
 }
 
+bool is_protected_shell_registry(const std::vector<std::wstring>& comps)
+{
+    // Live Explorer/Start Menu/Taskbar state and file associations. Deleting
+    // these while the shell is running corrupts in-memory state (Explorer and
+    // sihost can spin at 100% CPU) and loses UserChoice associations.
+    std::wstring path;
+    for (const std::wstring& comp : comps) {
+        if (!path.empty())
+            path.push_back(L'\\');
+        path += to_lower_ascii(comp);
+    }
+    static const wchar_t* const kPrefixes[] = {
+        L"software\\classes\\mime",
+        L"software\\microsoft\\windows\\currentversion\\explorer\\fileexts",
+        L"software\\microsoft\\windows\\currentversion\\explorer\\taskband",
+        L"software\\microsoft\\windows\\currentversion\\explorer\\streams",
+        L"software\\microsoft\\windows\\currentversion\\explorer\\startpage",
+        L"software\\microsoft\\windows\\currentversion\\explorer\\startpage2",
+        L"software\\microsoft\\windows\\currentversion\\ufh",
+        L"software\\microsoft\\windows\\currentversion\\shell extensions\\cached",
+        L"software\\classes\\local settings\\software\\microsoft\\windows\\shell\\bagmru",
+        L"software\\classes\\local settings\\software\\microsoft\\windows\\shell\\bags",
+        L"software\\classes\\wow6432node\\local settings\\software\\microsoft\\windows\\shell\\bagmru",
+        L"software\\classes\\wow6432node\\local settings\\software\\microsoft\\windows\\shell\\bags",
+        L"software\\microsoft\\windows\\shell\\bagmru",
+        L"software\\microsoft\\windows\\shell\\bags",
+        L"software\\microsoft\\windows\\shellnoroam\\bagmru",
+        L"software\\microsoft\\windows\\shellnoroam\\bags",
+    };
+    for (const wchar_t* prefix : kPrefixes) {
+        const size_t len = wcslen(prefix);
+        if (path.size() == len && path == prefix)
+            return true;
+        if (path.size() > len && path[len] == L'\\' && path.compare(0, len, prefix) == 0)
+            return true;
+    }
+    // Never delete per-user file-association classes (HKCU\Software\Classes\.ext).
+    if (comps.size() >= 3 && to_lower_ascii(comps[0]) == L"software" &&
+        to_lower_ascii(comps[1]) == L"classes" && !comps[2].empty() && comps[2][0] == L'.')
+        return true;
+    // Also protect the whole Explorer / Shell Extensions branches at the
+    // CurrentVersion depth so a broad whole-key rule cannot wipe them.
+    if (path == L"software\\microsoft\\windows\\currentversion\\explorer")
+        return true;
+    const wchar_t* shell_ext = L"software\\microsoft\\windows\\currentversion\\shell extensions";
+    const size_t shell_ext_len = wcslen(shell_ext);
+    if (path == shell_ext ||
+        (path.size() > shell_ext_len && path[shell_ext_len] == L'\\' &&
+         path.compare(0, shell_ext_len, shell_ext) == 0))
+        return true;
+    return false;
+}
+
+const std::vector<std::wstring>& protected_shell_file_subtrees()
+{
+    static const std::vector<std::wstring> roots = [] {
+        std::vector<std::wstring> out;
+        const wchar_t* exprs[] = {
+            L"%LocalAppData%\\Packages\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\LocalState\\EBWebview",
+            L"%LocalAppData%\\Packages\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\AppData",
+            L"%LocalAppData%\\Packages\\Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy\\LocalCache",
+        };
+        for (const wchar_t* expr : exprs) {
+            std::wstring r = add_root_from_expr(expr);
+            if (!r.empty())
+                out.push_back(r);
+        }
+        return out;
+    }();
+    return roots;
+}
+
 } // namespace
 
 std::wstring delete_target_block_reason(const std::wstring& path, bool allow_shallow, bool allow_system)
@@ -226,6 +299,10 @@ std::wstring delete_target_block_reason(const std::wstring& path, bool allow_sha
             if (comps.size() <= 3)
                 return L"user profile folder is protected";
         }
+        for (const std::wstring& subtree : protected_shell_file_subtrees()) {
+            if (path_is_within(lower, subtree) || path_is_within(subtree, lower))
+                return L"live Windows shell data is protected";
+        }
     }
 
     int min_depth = allow_shallow ? 1 : 2;
@@ -259,6 +336,8 @@ std::wstring registry_target_block_reason(const std::wstring& key_path)
                 return L"protected registry branch";
         }
     }
+    if (hive == L"HKCU" && is_protected_shell_registry(comps))
+        return L"live Windows shell state is protected";
     return std::wstring();
 }
 

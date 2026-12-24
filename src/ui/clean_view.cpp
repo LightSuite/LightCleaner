@@ -11,6 +11,7 @@
 #include "../core/format.h"
 #include "../core/report.h"
 #include "../core/session_guard.h"
+#include "../platform/process_state.h"
 #include "../platform/scan.h"
 #include "../platform/storage.h"
 #include "../platform/util.h"
@@ -30,6 +31,64 @@ std::wstring lower_str(const std::wstring& s)
 bool contains_ci(const std::wstring& hay_lower, const std::wstring& needle_lower)
 {
     return hay_lower.find(needle_lower) != std::wstring::npos;
+}
+
+struct AppProcess {
+    const wchar_t* exe;
+    const wchar_t* label;
+};
+
+bool rule_touches_path(const Rule& rule, const wchar_t* token)
+{
+    for (const FileKey& fk : rule.file_keys) {
+        std::wstring dir = to_lower_ascii(canonicalize_path(expand_env_vars(fk.dir)));
+        if (dir.find(token) != std::wstring::npos)
+            return true;
+    }
+    return false;
+}
+
+std::vector<AppProcess> app_processes_for_rule(const Rule& rule)
+{
+    std::vector<AppProcess> out;
+    auto add = [&](const wchar_t* exe, const wchar_t* label) {
+        for (const AppProcess& p : out)
+            if (_wcsicmp(p.exe, exe) == 0)
+                return;
+        out.push_back({ exe, label });
+    };
+    const std::wstring browser = browser_process_for_rule(rule);
+    if (!browser.empty()) {
+        static const AppProcess kBrowsers[] = {
+            { L"msedge.exe", L"Microsoft Edge" },
+            { L"chrome.exe", L"Google Chrome" },
+            { L"firefox.exe", L"Mozilla Firefox" },
+            { L"brave.exe", L"Brave" },
+            { L"opera.exe", L"Opera" },
+            { L"vivaldi.exe", L"Vivaldi" },
+        };
+        for (const AppProcess& b : kBrowsers) {
+            if (_wcsicmp(browser.c_str(), b.exe) == 0) {
+                add(b.exe, b.label);
+                break;
+            }
+        }
+    }
+    if (rule_touches_path(rule, L"\\discord"))
+        add(L"Discord.exe", L"Discord");
+    if (rule_touches_path(rule, L"\\steam\\"))
+        add(L"steam.exe", L"Steam");
+    if (rule_touches_path(rule, L"\\appdata\\roaming\\code\\"))
+        add(L"Code.exe", L"Visual Studio Code");
+    if (rule_touches_path(rule, L"\\spotify\\"))
+        add(L"Spotify.exe", L"Spotify");
+    if (rule_touches_path(rule, L"\\slack\\"))
+        add(L"slack.exe", L"Slack");
+    if (rule_touches_path(rule, L"\\telegram desktop\\"))
+        add(L"Telegram.exe", L"Telegram");
+    if (rule_touches_path(rule, L"\\obs-studio\\"))
+        add(L"obs64.exe", L"OBS Studio");
+    return out;
 }
 
 std::wstring joined_file_key(const Rule& rule, const FileKey& fk)
@@ -77,6 +136,7 @@ void MainWindow::build_expert_rows()
         std::map<std::wstring, std::pair<std::wstring, std::vector<size_t>>> groups;
     };
     std::map<std::wstring, Cat> cats;
+    std::vector<size_t> all_indices;
     for (size_t i = 0; i < model_.rules.size(); ++i) {
         const Rule& rule = model_.rules[i];
         if (!model_.settings.show_undetected && !rule.detected)
@@ -95,6 +155,7 @@ void MainWindow::build_expert_rows()
             if (!all)
                 continue;
         }
+        all_indices.push_back(i);
         const std::wstring& cat_name = rule.category.empty() ? L"Applications" : rule.category;
         const std::wstring& grp_name = rule.group.empty() ? cat_name : rule.group;
         Cat& cat = cats[cat_name];
@@ -114,6 +175,18 @@ void MainWindow::build_expert_rows()
             return oa < ob;
         return lower_str(a->name) < lower_str(b->name);
     });
+
+    // Master row: select/clear every rule currently listed (respecting the
+    // search filter and undetected visibility).
+    {
+        ExpertRow all_row;
+        all_row.kind = ExpertRow::Category;
+        all_row.label = L"All rules";
+        all_row.key = L"all";
+        all_row.depth = 0;
+        expert_rows_.push_back(all_row);
+        expert_key_rules_[L"all"] = all_indices;
+    }
 
     for (const Cat* cat : ordered) {
         std::wstring cat_key = L"c:" + lower_str(cat->name);
@@ -173,11 +246,18 @@ bool MainWindow::expert_group_checked(const std::wstring& key, size_t* on_count,
             if (idx >= model_.rules.size())
                 continue;
             const Rule& r = model_.rules[idx];
+            if (r.risk == RiskClass::Session)
+                session = true;
+            // Standard-eligible rules only: aggressive, Winapp3 and (while
+            // Session Guard is on) sign-out rules never block the group from
+            // showing as fully checked and are excluded from batch toggles.
+            if (r.risk == RiskClass::Aggressive || r.source == RuleSource::Winapp3)
+                continue;
+            if (r.risk == RiskClass::Session && model_.settings.session_guard)
+                continue;
             ++total;
             if (enabled_set_.count(r.id))
                 ++on;
-            if (r.risk == RiskClass::Session)
-                session = true;
         }
     }
     if (on_count)
@@ -294,6 +374,8 @@ unsigned long long MainWindow::selected_scan_bytes(size_t* selected_rules) const
 
 bool MainWindow::confirm_session_rules(const Rule& rule, const std::wstring& title_override)
 {
+    if (model_.settings.suppress_alerts)
+        return true;
     std::wstring msg = session_guard_warning_text(rule);
     msg += L"\n\n";
     msg += rule.display_name;
@@ -308,6 +390,8 @@ bool MainWindow::confirm_session_rules(const Rule& rule, const std::wstring& tit
 
 bool MainWindow::confirm_aggressive_rule(const Rule& rule)
 {
+    if (model_.settings.suppress_alerts)
+        return true;
     std::wstring msg = L"Aggressive rules can remove settings or user content that the app cannot rebuild.\n\n";
     msg += rule.display_name;
     if (!rule.warning.empty()) {
@@ -359,14 +443,18 @@ void MainWindow::set_rules_enabled(const std::vector<size_t>& indices, bool on, 
                 ++aggressive_count;
         }
         if (aggressive_count > 0) {
-            std::wstring msg = L"This selection includes " + std::to_wstring(aggressive_count) +
-                               L" aggressive rule(s) that can remove settings or user content the app cannot "
-                               L"rebuild.\n\nHow do you want to continue?";
-            int r = dialog_message(hwnd_, theme_, dpi_, L"Aggressive rules", msg,
-                                   { L"Include aggressive rules", L"Skip aggressive rules", L"Cancel" }, 0);
-            if (r == 2 || r < 0)
-                return;
-            skip_aggressive = (r == 1);
+            if (model_.settings.suppress_alerts) {
+                skip_aggressive = true; // never enable aggressive rules silently
+            } else {
+                std::wstring msg = L"This selection includes " + std::to_wstring(aggressive_count) +
+                                   L" aggressive rule(s) that can remove settings or user content the app cannot "
+                                   L"rebuild.\n\nHow do you want to continue?";
+                int r = dialog_message(hwnd_, theme_, dpi_, L"Aggressive rules", msg,
+                                       { L"Include aggressive rules", L"Skip aggressive rules", L"Cancel" }, 0);
+                if (r == 2 || r < 0)
+                    return;
+                skip_aggressive = (r == 1);
+            }
         }
     }
     bool changed = false;
@@ -426,7 +514,8 @@ void MainWindow::apply_group_level(size_t group_index, CleanLevel level)
         return;
     const AppGroup& group = std_groups_[group_index];
     LevelChange change = level_selection_for_group(group, model_.rules, level);
-    if (level == CleanLevel::Full && change.includes_session && model_.settings.session_guard) {
+    if (level == CleanLevel::Full && change.includes_session && model_.settings.session_guard &&
+        !model_.settings.suppress_alerts) {
         std::wstring msg = L"Full level for " + group.name +
                            L" includes cookies, site storage, saved logins and open sessions (" +
                            std::to_wstring(change.session_rule_count) +
@@ -483,7 +572,7 @@ void MainWindow::apply_global_level(CleanLevel level)
 {
     if (std_groups_.empty())
         return;
-    if (level == CleanLevel::Full && model_.settings.session_guard) {
+    if (level == CleanLevel::Full && model_.settings.session_guard && !model_.settings.suppress_alerts) {
         int session_rules = 0;
         int apps_with_session = 0;
         for (const AppGroup& g : std_groups_) {
@@ -661,6 +750,42 @@ void MainWindow::start_clean()
         return;
     }
 
+    // Manual cleaning: offer to close running apps that hold selected targets
+    // (schedules/auto-clean never close anything).
+    if (!schedule_mode) {
+        std::vector<AppProcess> apps;
+        for (const Job& job : jobs) {
+            for (const AppProcess& app : app_processes_for_rule(job.rule)) {
+                bool seen = false;
+                for (const AppProcess& existing : apps)
+                    if (_wcsicmp(existing.exe, app.exe) == 0)
+                        seen = true;
+                if (!seen && any_process_running(app.exe))
+                    apps.push_back(app);
+            }
+        }
+        if (!apps.empty()) {
+            std::wstring list;
+            std::vector<std::wstring> exes;
+            for (const AppProcess& app : apps) {
+                if (!list.empty())
+                    list += L"\n";
+                list += std::wstring(L"  \u2022 ") + app.label + L" (" + app.exe + L")";
+                exes.push_back(app.exe);
+            }
+            std::wstring msg = L"These apps are using files selected for cleaning:\n\n" + list +
+                               L"\n\nClose them now and continue cleaning? Unsaved work in them may be lost.";
+            int r = dialog_message(hwnd_, theme_, dpi_, L"Close running apps", msg,
+                                   { L"Close apps and clean", L"Cancel" }, -1, 0);
+            if (r != 0) {
+                set_status(L"Cleaning cancelled. Close the apps or run Analyze again.");
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return;
+            }
+            close_running_processes(exes);
+        }
+    }
+
     std::wstring backup_dir;
     if (model_.settings.keep_registry_backups)
         backup_dir = make_backup_dir(model_.settings.log_keep_days);
@@ -806,33 +931,41 @@ void MainWindow::paint_segments(Canvas& c, RECT a, RECT b, bool expert)
     paint_segmented(c, { a, b }, { L"Standard", L"Expert" }, expert ? 1 : 0, mouse_);
 }
 
+void MainWindow::paint_global_level_bar(Canvas& c, bool expert)
+{
+    // Global level bar: apply one level to every app at once. In Expert mode
+    // it sits above the detailed tree so both workflows are available.
+    const RECT bar = lt_.std_global_bar;
+    c.boxed(bar.left, bar.top, bar.right, bar.bottom, s(8), theme_.card, theme_.border);
+    c.text(fonts_.body_strong, expert ? L"Levels" : L"All apps",
+           RECT{ bar.left + s(18), bar.top, bar.left + s(100), bar.bottom },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
+    int glvl = global_std_level();
+    std::wstring hint;
+    if (glvl >= 0)
+        hint = L"Everything at level: " + std::wstring(clean_level_name(static_cast<CleanLevel>(glvl)));
+    else
+        hint = expert ? L"Custom selection \u00B7 click one to apply to all apps, or tick rules below"
+                      : L"Custom per-app selection \u00B7 click one to apply to all apps";
+    c.text(fonts_.small, hint, RECT{ bar.left + s(104), bar.top, lt_.std_global_pill[0].left - s(12), bar.bottom },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+    std::vector<std::wstring> labels = { L"Off", L"1 Minimal", L"2 Standard", L"3 Full" };
+    for (int k = 0; k < 4; ++k) {
+        RECT pr = lt_.std_global_pill[k];
+        bool is_active = (glvl == k);
+        bool hov = rect_contains(pr, mouse_);
+        COLORREF fill = is_active ? theme_.accent : (hov ? theme_.hover : theme_.bg);
+        COLORREF edge = is_active ? theme_.accent : theme_.border;
+        COLORREF fg = is_active ? theme_.on_accent : (hov ? theme_.text : theme_.text2);
+        c.boxed(pr.left, pr.top, pr.right, pr.bottom, s(6), fill, edge);
+        c.text(is_active ? fonts_.small_strong : fonts_.small, labels[static_cast<size_t>(k)],
+               inset_rect(pr, s(3), 0), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
+    }
+}
+
 void MainWindow::paint_clean_standard(Canvas& c)
 {
-    // Global level bar: apply one level to every featured app at once.
-    {
-        const RECT bar = lt_.std_global_bar;
-        c.boxed(bar.left, bar.top, bar.right, bar.bottom, s(8), theme_.card, theme_.border);
-        c.text(fonts_.body_strong, L"All apps", RECT{ bar.left + s(18), bar.top, bar.left + s(100), bar.bottom },
-               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
-        int glvl = global_std_level();
-        std::wstring hint = glvl >= 0
-                                ? (L"Everything at level: " + std::wstring(clean_level_name(static_cast<CleanLevel>(glvl))))
-                                : L"Custom per-app selection \u00B7 click one to apply to all apps";
-        c.text(fonts_.small, hint, RECT{ bar.left + s(104), bar.top, lt_.std_global_pill[0].left - s(12), bar.bottom },
-               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
-        std::vector<std::wstring> labels = { L"Off", L"1 Minimal", L"2 Standard", L"3 Full" };
-        for (int k = 0; k < 4; ++k) {
-            RECT pr = lt_.std_global_pill[k];
-            bool is_active = (glvl == k);
-            bool hov = rect_contains(pr, mouse_);
-            COLORREF fill = is_active ? theme_.accent : (hov ? theme_.hover : theme_.bg);
-            COLORREF edge = is_active ? theme_.accent : theme_.border;
-            COLORREF fg = is_active ? theme_.on_accent : (hov ? theme_.text : theme_.text2);
-            c.boxed(pr.left, pr.top, pr.right, pr.bottom, s(6), fill, edge);
-            c.text(is_active ? fonts_.small_strong : fonts_.small, labels[static_cast<size_t>(k)],
-                   inset_rect(pr, s(3), 0), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
-        }
-    }
+    paint_global_level_bar(c, false);
     RECT card = lt_.std_list;
     c.boxed(card.left, card.top, card.right, card.bottom, s(8), theme_.card, theme_.border);
     if (std_flat_.empty()) {
@@ -984,6 +1117,7 @@ void MainWindow::paint_clean_standard(Canvas& c)
 void MainWindow::paint_clean_expert(Canvas& c)
 {
     recompute_effective_totals();
+    paint_global_level_bar(c, true);
     const RECT card = lt_.tree_card;
     c.boxed(card.left, card.top, card.right, card.bottom, s(8), theme_.card, theme_.border);
 
@@ -1017,11 +1151,13 @@ void MainWindow::paint_clean_expert(Canvas& c)
         const bool hover = rect_contains(r, mouse_);
         if (row.kind == ExpertRow::Category) {
             c.round_fill(r.left + s(4), r.top + s(1), r.right - s(18), r.bottom - s(1), s(5), style_header_bg(theme_));
-            auto it = expanded_.find(row.key);
-            bool exp = search_edit_.text.empty() ? (it == expanded_.end() ? true : it->second) : true;
-            c.text(fonts_.icons_small, exp ? glyph::kChevronDown : glyph::kChevronRight,
-                   RECT{ card.left + s(10), r.top, card.left + s(28), r.bottom },
-                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
+            if (row.key != L"all") {
+                auto it = expanded_.find(row.key);
+                bool exp = search_edit_.text.empty() ? (it == expanded_.end() ? true : it->second) : true;
+                c.text(fonts_.icons_small, exp ? glyph::kChevronDown : glyph::kChevronRight,
+                       RECT{ card.left + s(10), r.top, card.left + s(28), r.bottom },
+                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
+            }
             size_t on = 0, total = 0;
             bool hs = false;
             expert_group_checked(row.key, &on, &total, &hs);
@@ -1409,6 +1545,17 @@ bool MainWindow::mouse_clean_down(POINT pt, bool ctrl, bool shift)
     // Click outside a text field removes focus.
     focus_ = FocusNone;
 
+    // Global level bar works in both Standard and Expert mode.
+    if (rect_contains(lt_.std_global_bar, pt)) {
+        for (int k = 0; k < 4; ++k) {
+            if (rect_contains(lt_.std_global_pill[k], pt)) {
+                apply_global_level(static_cast<CleanLevel>(k));
+                return true;
+            }
+        }
+        return true;
+    }
+
     if (model_.settings.expert_mode) {
         // Scrollbar drag?
         RECT scroll_zone{ lt_.tree_card.right - s(22), lt_.tree_body.top, lt_.tree_card.right, lt_.tree_body.bottom };
@@ -1484,16 +1631,6 @@ bool MainWindow::mouse_clean_down(POINT pt, bool ctrl, bool shift)
     }
 
     // Standard mode.
-    // Global level bar: one click applies the level to every featured app.
-    if (rect_contains(lt_.std_global_bar, pt)) {
-        for (int k = 0; k < 4; ++k) {
-            if (rect_contains(lt_.std_global_pill[k], pt)) {
-                apply_global_level(static_cast<CleanLevel>(k));
-                return true;
-            }
-        }
-        return true;
-    }
     // Scrollbar drag.
     if (rect_contains(lt_.std_scroll, pt)) {
         int total_h = 0;
@@ -1682,7 +1819,7 @@ bool MainWindow::on_expert_click(POINT pt, bool ctrl, bool shift)
         RECT box = expert_check_rect(i);
         bool in_check = rect_contains(box, pt);
         bool in_chevron = false;
-        if (row.kind == ExpertRow::Category)
+        if (row.kind == ExpertRow::Category && row.key != L"all")
             in_chevron = pt.x >= lt_.tree_card.left + s(6) && pt.x <= lt_.tree_card.left + s(30);
         else if (row.kind == ExpertRow::Group)
             in_chevron = pt.x >= lt_.tree_card.left + s(20) && pt.x <= lt_.tree_card.left + s(44);
@@ -1698,36 +1835,34 @@ bool MainWindow::on_expert_click(POINT pt, bool ctrl, bool shift)
             items_scroll_ = 0;
             return true;
         }
-        if (in_check) {
+        if (in_check || row.key == L"all") {
             // Collect every rule under this category/group (expanded or not).
             std::vector<size_t> idxs;
-            bool has_session = false;
+            std::vector<size_t> eligible;
             auto kit = expert_key_rules_.find(row.key);
             if (kit != expert_key_rules_.end()) {
                 for (size_t idx : kit->second) {
                     if (idx >= model_.rules.size())
                         continue;
                     idxs.push_back(idx);
-                    if (model_.rules[idx].risk == RiskClass::Session)
-                        has_session = true;
+                    const Rule& r = model_.rules[idx];
+                    // Batch selection follows Standard defaults: aggressive,
+                    // Winapp3 and sign-out rules are excluded without prompts.
+                    if (r.risk == RiskClass::Aggressive || r.source == RuleSource::Winapp3)
+                        continue;
+                    if (r.risk == RiskClass::Session && model_.settings.session_guard)
+                        continue;
+                    eligible.push_back(idx);
                 }
             }
             size_t on = 0;
-            for (size_t idx : idxs)
+            for (size_t idx : eligible)
                 if (enabled_set_.count(model_.rules[idx].id))
                     ++on;
-            bool target_on = on < idxs.size();
-            if (target_on && has_session && model_.settings.session_guard) {
-                int r = dialog_message(hwnd_, theme_, dpi_, L"Signs you out",
-                                       L"Some rules here can sign you out of websites or apps and delete cookies or "
-                                       L"saved logins.\n\nInclude those sign-in rules too?",
-                                       { L"Include all", L"Skip sign-out rules", L"Cancel" }, 0);
-                if (r == 2 || r < 0)
-                    return true;
-                set_rules_enabled(idxs, true, r == 1);
-            } else {
-                set_rules_enabled(idxs, target_on, false);
-            }
+            if (on < eligible.size())
+                set_rules_enabled(eligible, true, false);
+            else
+                set_rules_enabled(idxs, false, false);
             return true;
         }
         if (in_chevron) {

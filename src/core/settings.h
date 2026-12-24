@@ -27,6 +27,7 @@ struct AppSettings {
     bool tray_on_close = true;
     bool autostart = false;
     bool keep_registry_backups = true;
+    bool suppress_alerts = false; // skip confirmation/alert popups for rule & level changes
     bool expert_mode = false; // false = Standard (app levels), true = Expert (all rules)
     bool shortcuts_prompted = false; // first-run shortcut offer shown/answered
     int log_keep_days = 30;

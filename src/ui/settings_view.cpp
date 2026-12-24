@@ -75,6 +75,11 @@ void MainWindow::settings_toggle_option(int which)
         }
         break;
     }
+    case 7:
+        st.suppress_alerts = !st.suppress_alerts;
+        set_status(st.suppress_alerts ? L"Alert popups are suppressed."
+                                      : L"Alert popups are shown.");
+        break;
     default:
         break;
     }
@@ -194,6 +199,10 @@ void MainWindow::paint_settings(Canvas& c)
         row_divider(lt_.set_card_safety, lt_.set_recycle);
         option_row(lt_.set_card_safety, lt_.set_backups, L"Registry backups",
                    L"Export a .reg backup before every registry key or value delete.", st.keep_registry_backups);
+        row_divider(lt_.set_card_safety, lt_.set_backups);
+        option_row(lt_.set_card_safety, lt_.set_suppress_alerts, L"Suppress alert popups",
+                   L"Apply levels, select-all and aggressive/session rules without confirmation dialogs.",
+                   st.suppress_alerts);
     }
 
     // ---- Cleaning rules ---------------------------------------------------
@@ -330,6 +339,10 @@ bool MainWindow::mouse_settings_down(POINT pt)
     }
     if (hit_row(lt_.set_card_safety, lt_.set_backups)) {
         settings_toggle_option(2);
+        return true;
+    }
+    if (hit_row(lt_.set_card_safety, lt_.set_suppress_alerts)) {
+        settings_toggle_option(7);
         return true;
     }
     if (hit_row(lt_.set_card_cleaning, lt_.set_show_undetected)) {

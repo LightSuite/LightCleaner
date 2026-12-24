@@ -19,6 +19,19 @@ Only run when the user explicitly asks to push/tag/release.
   and notice (`data\WINAPP2-NOTICE.txt`) are current.
 - Skills under `skills/` reflect the latest audit lessons (update them for
   every new finding before tagging).
+- **Pre-tag safety audit**: statically re-check level-2-eligible rules after
+  Winapp2/classifier changes (shell/association/MIME/browser favicon/bookmark
+  targets must be blocked or Aggressive; see `lightcleaner-qa`). New browser
+  user-facing data (`favicons*`, `Bookmarks.bak`, bookmark/sync DBs) must not
+  be in Standard levels. Confirm BOTH `src\app.manifest` and
+  `src\setup\setup.manifest` versions match `src\app_version.h` (`<version>.0`)
+  before packaging — both are separate literals and have drifted before
+  (`app.manifest` was stuck at 0.1.0.0, `setup.manifest` at 1.1.0.0).
+- Release notes should call out safety changes: live-shell/MIME/association
+  guards, bookmark favicon/backup exclusions, Expert Levels bar + All rules
+  checkbox, Suppress alert popups option, manual close-running-apps prompt
+  (close only, no reopen; schedules never close apps), and the item-level log
+  limitation (CSV counters only).
 
 ## 2. Version and checks
 

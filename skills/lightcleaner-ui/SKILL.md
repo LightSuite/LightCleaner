@@ -30,6 +30,19 @@ Any UI change is incomplete until this gate passes.
 - Never use `MessageBoxW` for normal prompts. Use `dialog_message` /
   `dialog_prompt` (themed borderless windows, button widths auto-sized to the
   label, Esc/Enter = the rightmost/cancel button).
+- **Dialog width fits all buttons**: `compute_size` takes
+  `max(base, measure_buttons_width(st))`; a 3-button dialog such as
+  `Include aggressive rules / Skip aggressive rules / Cancel` must never clip
+  the left button. Keep `measure_buttons_width` in sync with `place_buttons`.
+- **No popup flash**: create the dialog hidden, disable the owner, center+show
+  it, then focus; on close re-enable the owner and return foreground BEFORE
+  `DestroyWindow`. Same rule as the main window popup lifecycle. `WM_CLOSE`
+  must restore the owner itself for Alt+F4 paths.
+- **Close running apps prompt**: 2 buttons (`Close apps and clean` primary /
+  `Cancel`, danger_button = -1); lists one bullet per running app
+  (`label (exe)`); only shown from manual `start_clean()` when selected rules
+  target a running app; never from schedules; apps are only closed, not
+  reopened.
 - The per-app Options window is a themed modal window (`app_options.cpp`); the
   main window is disabled while it is open and re-enabled on close.
 - Tray menu uses `show_themed_menu` + `themed_menu_handle_message`.
@@ -41,12 +54,14 @@ Any UI change is incomplete until this gate passes.
   above the app list; rows are 58 px with name, description, size column,
   level pills and `Options`. Level 3 and global Full ask Session Guard
   confirmation; `Custom` badge for subsets that match no level.
-- Expert mode: tree header columns `Rule` and `Size · items`; category and
-  group rows have chevron + tri-state checkbox + `on / total` counts computed
-  from `expert_key_rules_` (independent of expansion); rule rows show risk
-  badges right-aligned before the size column; details pane shows title,
-  badges, metadata, description/warning, TARGETS, items preview and
-  View items / Exclude buttons.
+- Expert mode: the same global level bar (`Levels` + Off / 1 Minimal /
+  2 Standard / 3 Full) sits above the tree and details cards so users can
+  choose a level or fine-tune individual rules; tree header columns `Rule` and
+  `Size · items`; category and group rows have chevron + tri-state checkbox +
+  `on / total` counts computed from `expert_key_rules_` (independent of
+  expansion); rule rows show risk badges right-aligned before the size column;
+  details pane shows title, badges, metadata, description/warning, TARGETS,
+  items preview and View items / Exclude buttons.
 
 ### Text, spacing, colors
 - 4/8/12/16 logical px spacing through `s()`; >= 8 px between controls; card
@@ -86,6 +101,15 @@ Any UI change is incomplete until this gate passes.
 - **Global All apps bar**: shows the common level, or `Custom per-app
   selection`; `global_std_level()` compares exact enabled sets per app so
   session-only apps at level 2 do not spoof "mixed".
+- **Expert mode Levels bar and All rules row**: the same `Levels` bar
+  (Off / 1 Minimal / 2 Standard / 3 Full) sits above tree and details.
+  The tree begins with an `ALL RULES` category-like row (no chevron) whose
+  checkbox toggles all standard-eligible rules; category/group checkboxes use
+  the same selectable-only counts and clear every rule on the second click.
+  Batch toggles never show aggressive/sign-out dialogs.
+- **Settings > Privacy & Safety** includes `Suppress alert popups`
+  (`suppress_alerts`, default off): skips rule/level confirmation dialogs but
+  never the close-apps prompt or schedule Session Guard.
 - **Settings is a card stack, not a flat list** (Windows 11 Settings style):
   scrollable viewport (`lt_.set_card`) with cards `PRIVACY & SAFETY`,
   `CLEANING RULES`, `APPLICATION`, `RULE DATABASE`, `ABOUT`; each option row

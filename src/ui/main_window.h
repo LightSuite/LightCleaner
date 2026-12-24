@@ -171,6 +171,7 @@ public:
         RECT set_session_guard{};
         RECT set_recycle{};
         RECT set_backups{};
+        RECT set_suppress_alerts{};
         RECT set_show_undetected{};
         RECT set_tray{};
         RECT set_autostart{};
@@ -245,6 +246,7 @@ public:
 
     // ---- clean page + scan/clean engine (clean_view.cpp)
     void paint_clean(Canvas& c);
+    void paint_global_level_bar(Canvas& c, bool expert);
     void paint_clean_standard(Canvas& c);
     void paint_clean_expert(Canvas& c);
     void paint_clean_footer(Canvas& c);

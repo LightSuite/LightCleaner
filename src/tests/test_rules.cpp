@@ -599,6 +599,41 @@ void test_classifier()
     CHECK(aggressive_fingerprint_match(L"%USERPROFILE%\\Documents|*|RECURSE"));
     CHECK(aggressive_fingerprint_match(L"%USERPROFILE%\\Desktop|*"));
     CHECK(!aggressive_fingerprint_match(L"%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache|*|RECURSE"));
+    CHECK(aggressive_fingerprint_match(
+        L"reg:hkcu\\software\\microsoft\\windows\\currentversion\\explorer\\fileexts"));
+    CHECK(aggressive_fingerprint_match(
+        L"reg:hkcu\\software\\microsoft\\windows\\currentversion\\shell extensions\\cached"));
+    CHECK(aggressive_fingerprint_match(
+        L"reg:hkcu\\software\\microsoft\\windows\\currentversion\\explorer\\taskband|favoriteschanges"));
+    CHECK(aggressive_fingerprint_match(
+        L"reg:hkcu\\software\\microsoft\\windows\\currentversion\\explorer\\streams"));
+    CHECK(aggressive_fingerprint_match(
+        L"reg:hkcu\\software\\microsoft\\windows\\currentversion\\explorer\\startpage2|programscache"));
+    CHECK(aggressive_fingerprint_match(
+        L"reg:hkcu\\software\\microsoft\\windows\\currentversion\\ufh\\shc"));
+    CHECK(aggressive_fingerprint_match(
+        L"reg:hkcu\\software\\classes\\local settings\\software\\microsoft\\windows\\shell\\bagmru"));
+    CHECK(aggressive_fingerprint_match(
+        L"reg:hkcu\\software\\microsoft\\windows\\currentversion\\explorer\\comdlg32"));
+    CHECK(aggressive_fingerprint_match(
+        L"%LOCALAPPDATA%\\Packages\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\LocalState\\EBWebview|*|RECURSE"));
+    CHECK(aggressive_fingerprint_match(
+        L"reg:hkcu\\software\\classes\\mime\\database\\content type"));
+    CHECK(classify_ini(L"[Windows Subsystems *]\r\n"
+                       L"RegKey1=HKCU\\Software\\Classes\\MIME\\Database\\Content Type\r\n") ==
+          RiskClass::Aggressive);
+    CHECK(classify_ini(L"[Microsoft Edge Bookmark Favicons *]\r\n"
+                       L"FileKey1=%LocalAppData%\\Microsoft\\Edge*\\User Data\\*|favicons*\r\n") ==
+          RiskClass::Aggressive);
+    CHECK(classify_ini(L"[Microsoft Edge Bookmark Backups *]\r\n"
+                       L"FileKey1=%LocalAppData%\\Microsoft\\Edge*\\User Data\\*|Bookmarks.bak\r\n") ==
+          RiskClass::Aggressive);
+    CHECK(classify_ini(L"[Google Chrome Bookmark Favicons *]\r\n"
+                       L"FileKey1=%LocalAppData%\\Google\\Chrome*\\User Data\\*|favicons*\r\n") ==
+          RiskClass::Aggressive);
+    CHECK(classify_ini(L"[Windows Shell *]\r\n"
+                       L"RegKey1=HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\r\n") ==
+          RiskClass::Aggressive);
 
     std::vector<Rule> rules;
     int invalid = 0;
@@ -740,6 +775,18 @@ void test_clean_plan()
     CHECK(delete_target_block_reason(L"%SystemDrive%\\Temp", true, false).empty());
     CHECK(delete_target_block_reason(L"%ProgramFiles%\\Steam\\logs", false, false).empty());
     CHECK(delete_target_block_reason(L"%LOCALAPPDATA%\\Temp\\a\\..\\LightCleanerTestDir", false, false).empty());
+    CHECK(!delete_target_block_reason(
+              L"%LOCALAPPDATA%\\Packages\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\LocalState\\EBWebview\\Default\\Cache",
+              false, false)
+              .empty());
+    CHECK(!delete_target_block_reason(
+              L"%LOCALAPPDATA%\\Packages\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\AppData\\Local\\Foo",
+              false, false)
+              .empty());
+    CHECK(!delete_target_block_reason(
+              L"%LOCALAPPDATA%\\Packages\\Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy\\LocalCache\\Foo",
+              false, false)
+              .empty());
 
     CHECK(!registry_target_block_reason(L"").empty());
     CHECK(!registry_target_block_reason(L"HKCU").empty());
@@ -749,6 +796,48 @@ void test_clean_plan()
     CHECK(registry_target_block_reason(L"HKCU\\Software\\Vendor").empty());
     CHECK(registry_target_block_reason(L"HKEY_CURRENT_USER\\Software\\Vendor").empty());
     CHECK(registry_target_block_reason(L"HKLM\\Software\\Vendor\\App").empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.mp3\\UserChoice")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Cached")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Streams\\Desktop")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartPage2")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\UFH\\SHC")
+              .empty());
+    CHECK(registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\ComDlg32")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Classes\\MIME\\Database\\Content Type")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Classes\\.mp3\\OpenWithProgids")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU")
+              .empty());
+    CHECK(!registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\ShellNoRoam\\Bags")
+              .empty());
+    CHECK(registry_target_block_reason(
+              L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FeatureUsage\\AppLaunch")
+              .empty());
 
     Rule r = make_rule(L"winapp2:test", L"Test", RiskClass::Privacy, RuleSource::Winapp2);
     r.file_keys.push_back(FileKey{L"%TEMP%\\Foo", { L"*" }, true, false, L"%TEMP%\\Foo|*|RECURSE"});

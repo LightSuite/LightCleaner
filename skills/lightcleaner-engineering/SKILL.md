@@ -29,7 +29,11 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
   runs in the scanner before anything is listed. Roots, known folder tops,
   shallow paths, unresolved tokens and traversal are rejected.
 - Never follow reparse points while scanning/deleting; skip system files unless
-  the rule has `AllowSystem`; skip locked files without terminating processes.
+  the rule has `AllowSystem`; skip locked files. Manual cleaning may prompt once
+  to close running apps whose targets are selected (`AppProcess` mapping in
+  clean_view.cpp + `close_running_processes`: WM_CLOSE, wait, terminate), only
+  after explicit confirmation and never in schedules / `--auto-clean`; locked
+  files are still skipped and reported. Apps are not reopened afterwards.
 - Registry deletions require a successful `.reg` export first when a backup
   directory is supplied; HKLM/HKCR/HKU operations are skipped when not elevated.
 - No admin requirement, no telemetry, no runtime network access, no download or
@@ -88,6 +92,18 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
 - **Registry guard**: depth < 2 blocked, plus depth-2 protected branches under
   `Software` (`Classes`, `Policies`, `Microsoft`, `WOW6432Node`, `Clients`,
   `RegisteredApplications`, `Windows NT`).
+- **Live Windows shell state is protected (v1.1.x incident)**: deleting
+  `HKCU\...\CurrentVersion\Explorer\FileExts`, `Taskband`, `Streams`,
+  `StartPage*`, `UFH\SHC`, `Shell Extensions\Cached` or the `BagMRU`/`Bags`
+  trees while Explorer/Start Menu/sihost are running left Explorer and sihost
+  spinning at >100% CPU and lost UserChoice associations. `clean_plan.cpp`
+  hard-blocks those registry prefixes and live shell package data
+  (`MicrosoftWindows.Client.CBS_*\LocalState\EBWebview`, `AppData`,
+  `ShellExperienceHost_*\LocalCache`), and `rule_classifier.cpp` marks rules
+  touching them (including external `ComDlg32` rules) Aggressive so Standard
+  levels never select them. Builtin `windows.recent` keeps its `OpenSavePidlMRU`
+  target. Never delete live shell state from a running shell; keep these
+  guards and their tests.
 - **StartupApproved lives in the entry's hive**: HKLM Run -> `HKLM\...\Explorer\
   StartupApproved\Run`, WOW6432 Run -> `...\Run32`, HKLM RunOnce ->
   `...\RunOnce`, all-users Startup folder -> `HKLM\...\StartupApproved\
@@ -123,6 +139,56 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
   (`evaluate_all_detections`); `AppModel` must not evaluate again.
 - **UTF-8 JSON**: convert `std::string` UTF-8 to `std::wstring` with
   `MultiByteToWideChar`, never with the byte-range constructor.
+
+## Lessons from the v1.1.x live-shell and Standard-default audit (hard rules)
+
+- **Live Windows shell/association state is never deletable from levels**:
+  `clean_plan.cpp` blocks `HKCU\Software\Classes\MIME\Database\Content Type`
+  (MIME/association mapping), every `HKCU\Software\Classes\.ext` per-user
+  association class, `Explorer\FileExts/Taskband/Streams/StartPage*/ComDlg32`,
+  `UFH`, `Shell Extensions\Cached`, `BagMRU/Bags` and live shell package data
+  (`MicrosoftWindows.Client.CBS_*\LocalState\EBWebview`, `AppData`,
+  `ShellExperienceHost_*\LocalCache`). `rule_classifier.cpp` marks rules
+  touching them **Aggressive** so Standard levels 1-3 never run them. Deleting
+  them while Explorer/Start Menu/sihost are live caused Explorer/sihost >100%
+  CPU spinning and lost file associations (incident fixed and tested).
+- **Browser user-facing data is not a cache**: `Bookmark Favicons`
+  (`favicons*`) and `Bookmark Backups` (`Bookmarks.bak`) for Edge/Chrome are
+  classified Aggressive and excluded from every level. Standard may clean
+  browser cache/history/telemetry only; never bookmark icons/backups or other
+  user-facing browser DBs. If a user-facing file is ever recycled by mistake,
+  it is recoverable from the Recycle Bin (`recycle_user_data=1` for Privacy
+  rules): close the app, restore the file to the profile, reopen.
+- **Batch checkboxes follow Standard defaults silently**: in Expert mode the
+  master `All rules` row and every category/group checkbox select only
+  Standard-eligible rules (exclude Aggressive, Winapp3, and Session rules while
+  Session Guard is on). Never prompt for aggressive/session rules from a
+  batch toggle. Counts and checkbox state in `expert_group_checked` are
+  computed from selectable rules only; clicking a fully selected group clears
+  every rule in it (second click always unselects, including previously
+  manually enabled aggressive rules). Single-rule checkboxes keep the
+  confirmation dialog.
+- **`suppress_alerts` setting**: default off; when on it skips confirmation
+  dialogs for single aggressive/session rule toggles, Full level confirmation
+  and Level 1/2/3 clicks. Batch toggles still exclude aggressive/session
+  silently (never enable aggressive silently). Schedules/`--auto-clean` keep
+  Session Guard stripping. The close-running-apps prompt is never suppressed
+  (closing apps can lose unsaved work and requires explicit confirmation).
+- **Manual close-apps prompt (only close, never reopen)**: `start_clean()`
+  detects running apps whose selected rules target their data
+  (`AppProcess` mapping in `clean_view.cpp`: Edge/Chrome/Firefox/Brave/Opera/
+  Vivaldi, Discord, Steam, VS Code, Spotify, Slack, Telegram, OBS), shows one
+  confirmation listing them, then `close_running_processes` sends `WM_CLOSE`,
+  waits 1.8 s and terminates remaining PIDs. Manual cleaning only; schedules
+  and `--auto-clean` never close apps; nothing is reopened afterwards.
+- **Clean log limitation (suggestion for next iteration)**: `clean-*.csv`
+  stores only per-rule counters (`cleaned/skipped/failed`), not the failed/
+  skipped item paths or reasons. Reports can only group by rule/software; the
+  exact files are not recoverable from the CSV. A future item-level log
+  (path + reason for failed/skipped) would make support feedback precise.
+  Without elevation, `%WinDir%`/`%ProgramFiles%`/`%ProgramData%` targets are
+  skipped by design (e.g. Steam logs/dumps under Program Files) — document
+  that in feedback instead of treating it as failure.
 
 ## Lessons from the 28.5 GB clean report (correctness + perceived speed)
 
