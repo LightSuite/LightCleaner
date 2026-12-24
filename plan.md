@@ -715,6 +715,22 @@ LightCleaner/
     Recycle Bin). Selection changes debounce (650 ms) into one visible Analyze
     run instead of silent per-rule scans; clean progress shows live item counts
     and repaints while busy.
+18. v1.0.0 readiness gate (2026-12-24, all verified with sandbox data only,
+    user config backed up and restored by exact hash):
+    - interactive Clean (two overlapping rules, one Safe + one Privacy):
+      3 files cleaned once, 12 B, second rule not double-reported, keep file
+      intact, CSV log + "Open log/Dismiss" footer summary;
+    - real Task Scheduler trigger while the app was closed: task created in
+      the UI, fired at the scheduled minute, headless clean ran (3 files,
+      12 B, CSV written, LastTaskResult=0);
+    - full Uninstaller flow with a fake HKCU Uninstall entry: vendor cmd
+      uninstaller removed app.dat, leftover scan preselected the remaining
+      folder + uninstall registry key, "Remove selected" removed both
+      (folder recycled, key exported as leftover-<id>.reg backup), program
+      list refreshed;
+    - dark theme visual pass (Standard, Expert, Settings) plus light theme;
+    - CI green on GitHub Actions (windows-latest, MSYS2 UCRT64).
+    Released as v1.0.0 and repository made public.
 
 ## 13. Pending checklist (active)
 

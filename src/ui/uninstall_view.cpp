@@ -265,6 +265,9 @@ void MainWindow::on_uninstall_task(int task_id)
         uninst_status_ = L"Removed " + format_count(rep.cleaned) + L" item(s), " + format_bytes(rep.bytes) +
                          (rep.skipped ? L" \u00B7 " + std::to_wstring(rep.skipped) + L" skipped" : L"") +
                          (rep.failed ? L" \u00B7 " + std::to_wstring(rep.failed) + L" failed" : L"") + L".";
+        // Refresh the installed-programs list so a program entry removed as a
+        // leftover disappears from the table right away.
+        uninstall_refresh();
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
 }
