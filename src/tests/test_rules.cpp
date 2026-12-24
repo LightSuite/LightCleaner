@@ -631,6 +631,19 @@ void test_classifier()
     CHECK(classify_ini(L"[Google Chrome Bookmark Favicons *]\r\n"
                        L"FileKey1=%LocalAppData%\\Google\\Chrome*\\User Data\\*|favicons*\r\n") ==
           RiskClass::Aggressive);
+    // Any browser/engine rule touching favicons or bookmarks is Aggressive.
+    CHECK(classify_ini(L"[Mozilla Firefox Bookmark Favicons *]\r\n"
+                       L"FileKey1=%AppData%\\Mozilla\\Firefox\\Profiles\\*|favicons*\r\n") ==
+          RiskClass::Aggressive);
+    CHECK(classify_ini(L"[Sleipnir Bookmark Backups *]\r\n"
+                       L"FileKey1=%AppData%\\Fenrir Inc\\Sleipnir5\\setting\\client|favorite*.bak\r\n") ==
+          RiskClass::Aggressive);
+    CHECK(classify_ini(L"[Dooble *]\r\n"
+                       L"FileKey1=%SystemDrive%\\Dooble\\*\\.dooble|favicons.fb;history.db\r\n") ==
+          RiskClass::Aggressive);
+    CHECK(classify_ini(L"[Some WebView App *]\r\n"
+                       L"FileKey1=%LocalAppData%\\SomeApp\\EBWebView\\Default|History;Bookmarks.bak;favicons*\r\n") ==
+          RiskClass::Aggressive);
     CHECK(classify_ini(L"[Windows Shell *]\r\n"
                        L"RegKey1=HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\r\n") ==
           RiskClass::Aggressive);

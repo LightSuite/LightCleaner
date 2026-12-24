@@ -121,6 +121,41 @@ BOOL CALLBACK close_enum_proc(HWND hwnd, LPARAM lparam)
 
 } // namespace
 
+int memory_usage_percent()
+{
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof(ms);
+    if (!GlobalMemoryStatusEx(&ms))
+        return 0;
+    return static_cast<int>(ms.dwMemoryLoad);
+}
+
+int release_working_sets()
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return 0;
+    int trimmed = 0;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    const DWORD self = GetCurrentProcessId();
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == 0 || pe.th32ProcessID == 4 || pe.th32ProcessID == self)
+                continue;
+            HANDLE proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA, FALSE,
+                                      pe.th32ProcessID);
+            if (!proc)
+                continue;
+            if (SetProcessWorkingSetSize(proc, static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1)))
+                ++trimmed;
+            CloseHandle(proc);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return trimmed;
+}
+
 void close_running_processes(const std::vector<std::wstring>& exe_names, int wait_ms)
 {
     std::vector<DWORD> pids = process_ids_for(exe_names);

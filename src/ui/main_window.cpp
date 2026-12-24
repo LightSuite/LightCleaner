@@ -1,12 +1,15 @@
 #include "main_window.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cwchar>
+#include <functional>
 #include <thread>
 
 #include <windowsx.h>
 
 #include "../app_version.h"
+#include "../core/format.h"
 #include "../core/session_guard.h"
 #include "../platform/process_state.h"
 #include "../platform/shell_integration.h"
@@ -18,9 +21,9 @@
 
 namespace {
 
-const wchar_t* kNavLabels[] = { L"Clean", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
-const wchar_t* kNavGlyphs[] = { L"\uE74D", L"\uE823", L"\uE7E8", L"\uE71D", L"\uE711", L"\uE713" };
-const wchar_t* kPageTitles[] = { L"Clean", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
+const wchar_t* kNavLabels[] = { L"Clean", L"Boost", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
+const wchar_t* kNavGlyphs[] = { L"\uE74D", L"\uE945", L"\uE823", L"\uE7E8", L"\uE71D", L"\uE711", L"\uE713" };
+const wchar_t* kPageTitles[] = { L"Clean", L"Boost", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
 const wchar_t* kPageSubtitlesStandard[] = {
     L"Pick a cleaning level per app. Nothing that signs you out is included below level 3.",
 };
@@ -29,12 +32,387 @@ const wchar_t* kPageSubtitlesExpert[] = {
 };
 const wchar_t* kOtherSubtitles[] = {
     L"",
+    L"Free up resources to help your PC run faster: temporary files and memory.",
     L"Automatic cleaning through Windows Task Scheduler. Runs even when the app is closed.",
     L"Programs that start with Windows. Disable first; delete only when you are sure.",
     L"Uninstall programs and remove leftover files, folders, shortcuts and registry keys.",
     L"Paths and registry keys that cleaning must never touch.",
     L"Safety, bundled database and application preferences.",
 };
+
+// ---- custom tray flyout (PC Manager style) --------------------------------
+constexpr wchar_t kTrayMenuClass[] = L"LightCleaner.TrayMenu";
+
+struct TrayRow {
+    int id = 0;
+    bool separator = false;
+    std::wstring label;
+    const wchar_t* glyph = L"";
+};
+
+struct TrayPopupState {
+    HWND hwnd = nullptr;
+    Theme theme;
+    UiFonts fonts;
+    int dpi = 96;
+    int width = 0;
+    int height = 0;
+    std::vector<TrayRow> rows;
+    std::wstring boost_status;
+    std::wstring temp_text;
+    int mem_pct = 0;
+    int hover = -1;
+    bool done = false;
+    int chosen = 0;
+    bool boost_requested = false;
+    std::function<void()> on_boost;
+    std::function<bool()> boost_busy;
+    std::function<std::wstring()> boost_result;
+    std::function<std::wstring()> temp_text_fn;
+    RECT rc_card{};
+    RECT rc_boost{};
+    std::vector<RECT> rc_rows;
+
+    int s(int v) const { return MulDiv(v, dpi, 96); }
+};
+
+void tray_start_boost(TrayPopupState& st)
+{
+    if (st.boost_requested)
+        return;
+    st.boost_requested = true;
+    st.boost_status = L"Boosting...";
+    if (st.on_boost)
+        st.on_boost();
+    if (st.hwnd)
+        SetTimer(st.hwnd, 1, 120, nullptr);
+}
+
+int tray_hit(const TrayPopupState& st, POINT pt)
+{
+    if (rect_contains(st.rc_boost, pt))
+        return 4;
+    for (size_t i = 0; i < st.rc_rows.size(); ++i) {
+        if (!st.rows[i].separator && rect_contains(st.rc_rows[i], pt))
+            return st.rows[i].id;
+    }
+    return -1;
+}
+
+void tray_layout(TrayPopupState& st)
+{
+    const int s = st.s(1);
+    (void)s;
+    const int pad = st.s(14);
+    st.width = st.s(324);
+    int y = pad;
+    y += st.s(40) + st.s(12);
+    st.rc_card = RECT{ pad, y, st.width - pad, y + st.s(148) };
+    const int cpad = st.s(12);
+    st.rc_boost = RECT{ st.rc_card.left + cpad, st.rc_card.bottom - cpad - st.s(34),
+                        st.rc_card.right - cpad, st.rc_card.bottom - cpad };
+    y = st.rc_card.bottom + st.s(10);
+    st.rc_rows.clear();
+    for (const TrayRow& row : st.rows) {
+        const int h = row.separator ? st.s(9) : st.s(38);
+        st.rc_rows.push_back(RECT{ pad - st.s(4), y, st.width - pad + st.s(4), y + h });
+        y += h;
+    }
+    st.height = y + st.s(10);
+}
+
+void paint_tray_menu(TrayPopupState& st, HDC target, int w, int h)
+{
+    Canvas c;
+    if (!c.begin(target, w, h, st.theme.card, st.dpi))
+        return;
+    const int pad = st.s(14);
+    auto S = [&](int v) { return c.s(v); };
+    c.ring(0, 0, w, h, S(12), 1, st.theme.border, st.theme.card);
+
+    // Header: accent tile + app name/version.
+    const int hdr_y = pad;
+    const int tile = S(32);
+    c.round_fill(pad, hdr_y, pad + tile, hdr_y + tile, S(8), st.theme.accent);
+    c.text(st.fonts.icons, L"\uE945", RECT{ pad, hdr_y, pad + tile, hdr_y + tile },
+           DT_CENTER, st.theme.on_accent);
+    c.text(st.fonts.body_strong, L"LightCleaner",
+           RECT{ pad + tile + S(10), hdr_y, w - pad, hdr_y + S(18) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, st.theme.text);
+    c.text(st.fonts.small, L"v" LIGHTCLEANER_VERSION_WIDE,
+           RECT{ pad + tile + S(10), hdr_y + S(17), w - pad, hdr_y + S(33) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, st.theme.text2);
+
+    // PC boost card.
+    const RECT card = st.rc_card;
+    c.boxed(card.left, card.top, card.right, card.bottom, S(8), st.theme.bg, st.theme.border);
+    const int cx0 = card.left + S(12), cx1 = card.right - S(12);
+    int y = card.top + S(10);
+    c.text(st.fonts.icons_small, L"\uE945", RECT{ cx0, y, cx0 + S(18), y + S(20) },
+           DT_CENTER, st.theme.accent);
+    c.text(st.fonts.body_strong, L"PC boost", RECT{ cx0 + S(22), y, cx1, y + S(20) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, st.theme.text);
+    y += S(21);
+    const std::wstring info = st.boost_requested
+                                  ? L"Boosting... cleaning temp files and freeing memory"
+                                  : (!st.boost_status.empty()
+                                         ? st.boost_status
+                                         : std::wstring(L"Free up resources to help your PC run faster."));
+    c.text(st.fonts.small, info, RECT{ cx0, y, cx1, y + S(16) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+           (st.boost_requested || !st.boost_status.empty()) ? st.theme.accent : st.theme.text2);
+    y += S(16) + S(7);
+    const int col_gap = S(14);
+    const int col_w = (cx1 - cx0 - col_gap) / 2;
+    auto metric = [&](int x, const std::wstring& value, const std::wstring& label, double frac) {
+        const int bar_w = S(5), bar_h = S(32);
+        c.round_fill(x, y, x + bar_w, y + bar_h, bar_w / 2,
+                     blend_color(st.theme.bg, st.theme.border, 0.7));
+        const int fh = std::clamp(static_cast<int>(std::lround(bar_h * frac)), 0, bar_h);
+        if (fh > 0)
+            c.round_fill(x, y + bar_h - fh, x + bar_w, y + bar_h, bar_w / 2, st.theme.accent);
+        const int tx = x + bar_w + S(8);
+        c.text(st.fonts.body_strong, value, RECT{ tx, y - S(2), x + col_w, y + S(16) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, st.theme.text);
+        c.text(st.fonts.small, label, RECT{ tx, y + S(15), x + col_w, y + S(32) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, st.theme.text2);
+    };
+    metric(cx0, std::to_wstring(st.mem_pct) + L"%", L"Memory usage", st.mem_pct / 100.0);
+    metric(cx0 + col_w + col_gap, st.temp_text, L"Temporary files",
+           st.boost_requested ? 0.35 : (st.temp_text != L"0 B" ? 0.9 : 0.0));
+    const bool boost_hot = st.hover == 4 && !st.boost_requested;
+    const COLORREF bfill = boost_hot ? style_accent_hover(st.theme) : st.theme.accent;
+    c.round_fill(st.rc_boost.left, st.rc_boost.top, st.rc_boost.right, st.rc_boost.bottom, S(6),
+                 bfill);
+    c.text(st.fonts.button, st.boost_requested ? L"Boosting..." : L"Boost", st.rc_boost,
+           DT_CENTER, st.theme.on_accent);
+
+    // Rows.
+    for (size_t i = 0; i < st.rows.size(); ++i) {
+        const TrayRow& row = st.rows[i];
+        const RECT r = st.rc_rows[i];
+        if (row.separator) {
+            const int sy = (r.top + r.bottom) / 2;
+            c.fill_rect(pad, sy, w - pad, sy + 1, st.theme.border);
+            continue;
+        }
+        const bool hot = st.hover == row.id;
+        if (hot)
+            c.round_fill(r.left, r.top + S(1), r.right, r.bottom - S(1), S(6),
+                         row.id == 3 ? blend_color(st.theme.card, st.theme.bad, 0.14)
+                                     : style_hover_card(st.theme));
+        if (row.glyph && *row.glyph)
+            c.text(st.fonts.icons_small, row.glyph,
+                   RECT{ r.left + S(10), r.top, r.left + S(34), r.bottom }, DT_CENTER,
+                   row.id == 3 && hot ? st.theme.bad : st.theme.text2);
+        c.text(st.fonts.body, row.label,
+               RECT{ r.left + S(40), r.top, r.right - S(10), r.bottom },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+               row.id == 3 && hot ? st.theme.bad : st.theme.text);
+    }
+    c.end(0, 0);
+}
+
+LRESULT CALLBACK tray_menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    TrayPopupState* st = reinterpret_cast<TrayPopupState*>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (msg == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
+        st = static_cast<TrayPopupState*>(cs->lpCreateParams);
+        st->hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+        return TRUE;
+    }
+    if (!st)
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    switch (msg) {
+    case WM_NCHITTEST:
+        // Always a client hit: the flyout has no resize borders or system
+        // frame, so the OS must never show a sizing cursor over it.
+        return HTCLIENT;
+    case WM_SETCURSOR:
+        // Force the arrow for every part of the flyout: never inherit a
+        // resize/size-all or busy cursor from the owner or hit test.
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+        return TRUE;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        paint_tray_menu(*st, dc, rc.right - rc.left, rc.bottom - rc.top);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+        POINT pt{ static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam)) };
+        const int hit = tray_hit(*st, pt);
+        if (hit != st->hover) {
+            st->hover = hit;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        POINT pt{ static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam)) };
+        RECT cr{};
+        GetClientRect(hwnd, &cr);
+        const int hit = rect_contains(cr, pt) ? tray_hit(*st, pt) : -1;
+        if (hit == 4) {
+            tray_start_boost(*st);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (hit > 0) {
+            st->chosen = hit;
+            st->done = true;
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        } else if (!rect_contains(cr, pt)) {
+            st->done = true;
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+        return 0;
+    }
+    case WM_TIMER:
+        if (wparam == 1) {
+            st->mem_pct = memory_usage_percent();
+            if (st->temp_text_fn)
+                st->temp_text = st->temp_text_fn();
+            if (st->boost_requested) {
+                const bool busy = st->boost_busy ? st->boost_busy() : false;
+                if (!busy) {
+                    st->boost_requested = false;
+                    if (st->boost_result)
+                        st->boost_status = st->boost_result();
+                    KillTimer(hwnd, 1);
+                }
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_KEYDOWN:
+        if (wparam == VK_ESCAPE) {
+            st->done = true;
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        } else if (wparam == VK_RETURN) {
+            tray_start_boost(*st);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_CLOSE:
+        ReleaseCapture();
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        KillTimer(hwnd, 1);
+        st->done = true;
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+void register_tray_menu_class()
+{
+    static bool registered = false;
+    if (registered)
+        return;
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = tray_menu_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kTrayMenuClass;
+    RegisterClassExW(&wc);
+    registered = true;
+}
+
+int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, int dpi,
+                          POINT screen_pt, const std::vector<std::wstring>& profiles,
+                          const std::wstring& boost_status, bool boost_active,
+                          const std::wstring& temp_text, std::function<void()> on_boost,
+                          std::function<bool()> busy_fn, std::function<std::wstring()> result_fn,
+                          std::function<std::wstring()> temp_fn)
+{
+    register_tray_menu_class();
+    TrayPopupState st;
+    st.theme = theme;
+    st.fonts = fonts;
+    st.dpi = dpi > 0 ? dpi : 96;
+    st.boost_status = boost_status;
+    st.boost_requested = boost_active;
+    st.temp_text = temp_text.empty() ? L"0 B" : temp_text;
+    st.on_boost = std::move(on_boost);
+    st.boost_busy = std::move(busy_fn);
+    st.boost_result = std::move(result_fn);
+    st.temp_text_fn = std::move(temp_fn);
+    st.mem_pct = memory_usage_percent();
+    st.rows.push_back({ 1, false, L"Open LightCleaner", L"\uE8A7" });
+    st.rows.push_back({ 2, false, L"Analyze now", L"\uE721" });
+    if (!profiles.empty()) {
+        st.rows.push_back({ 0, true, L"", L"" });
+        for (size_t i = 0; i < profiles.size(); ++i)
+            st.rows.push_back({ 100 + static_cast<int>(i), false, profiles[i], L"\uE823" });
+    }
+    st.rows.push_back({ 0, true, L"", L"" });
+    st.rows.push_back({ 3, false, L"Quit", L"\uE7E8" });
+    tray_layout(st);
+
+    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, kTrayMenuClass, L"LightCleaner", WS_POPUP | WS_CLIPCHILDREN,
+                                0, 0, st.width, st.height, owner, nullptr, GetModuleHandleW(nullptr), &st);
+    if (!hwnd)
+        return 0;
+    apply_window_theme(hwnd, theme);
+    if (HRGN rgn = CreateRoundRectRgn(0, 0, st.width + 1, st.height + 1, st.s(24), st.s(24)))
+        SetWindowRgn(hwnd, rgn, TRUE);
+    RECT work{};
+    HMONITOR mon = MonitorFromPoint(screen_pt, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(mon, &mi))
+        work = mi.rcWork;
+    else
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    int x = screen_pt.x - st.width / 2;
+    int y = screen_pt.y - st.height - st.s(8);
+    if (y < work.top)
+        y = screen_pt.y + st.s(8);
+    x = std::clamp(x, static_cast<int>(work.left), std::max(static_cast<int>(work.left), static_cast<int>(work.right) - st.width));
+    y = std::clamp(y, static_cast<int>(work.top), std::max(static_cast<int>(work.top), static_cast<int>(work.bottom) - st.height));
+    SetWindowPos(hwnd, HWND_TOPMOST, x, y, st.width, st.height, SWP_SHOWWINDOW);
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+    SetCapture(hwnd);
+    if (st.boost_requested)
+        SetTimer(hwnd, 1, 120, nullptr);
+    InvalidateRect(hwnd, nullptr, FALSE);
+    UpdateWindow(hwnd);
+    MSG msg{};
+    bool saw_quit = false;
+    UINT quit_code = 0;
+    while (!st.done) {
+        const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
+        if (got <= 0) {
+            if (got == 0) {
+                saw_quit = true;
+                quit_code = static_cast<UINT>(msg.wParam);
+            }
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    ReleaseCapture();
+    if (IsWindow(hwnd))
+        DestroyWindow(hwnd);
+    if (saw_quit)
+        PostQuitMessage(static_cast<int>(quit_code));
+    return st.chosen;
+}
 
 } // namespace
 
@@ -288,8 +666,14 @@ bool MainWindow::on_create(HINSTANCE instance)
     if (!model_.load(create_error_))
         return false;
     model_ok_ = true;
+    if (model_.settings.nav_version < 2) {
+        // Migrate persisted page indices: Boost was inserted after Clean.
+        if (model_.settings.last_page >= 1)
+            model_.settings.last_page += 1;
+        model_.settings.nav_version = 2;
+    }
     page_ = model_.settings.last_page;
-    if (page_ < 0 || page_ >= 6)
+    if (page_ < 0 || page_ >= 7)
         page_ = PageClean;
 
     rebuild_fonts();
@@ -310,6 +694,8 @@ bool MainWindow::on_create(HINSTANCE instance)
     pool_.start(hwnd_, threads);
 
     tray_added_ = tray_.add(hwnd_, icon_big_, L"LightCleaner");
+    if (page_ == PageBoost)
+        start_boost_preview();
     apply_window_theme(hwnd_, theme_);
     RECT rc{};
     GetClientRect(hwnd_, &rc);
@@ -442,7 +828,13 @@ void MainWindow::relayout()
     const int top = s(72);
     const int bottom = H - s(16);
 
-    if (page_ == PageClean) {
+    if (page_ == PageBoost) {
+        const int card_h = std::min(s(330), std::max(s(280), bottom - top));
+        lt_.boost_card = RECT{ cx0, top, cx1, top + card_h };
+        const int pad = s(24);
+        lt_.boost_btn = RECT{ lt_.boost_card.left + pad, lt_.boost_card.bottom - pad - s(44),
+                              lt_.boost_card.right - pad, lt_.boost_card.bottom - pad };
+    } else if (page_ == PageClean) {
         lt_.footer = RECT{ cx0, H - s(16) - s(48), cx1, H - s(16) };
         lt_.footer_action = RECT{ lt_.footer.right - s(12) - s(132), lt_.footer.top + s(8), lt_.footer.right - s(12),
                                   lt_.footer.bottom - s(8) };
@@ -693,6 +1085,8 @@ void MainWindow::switch_page(int page)
     persist_settings();
     if (page == PageClean) {
         rebuild_clean_lists();
+    } else if (page == PageBoost) {
+        start_boost_preview();
     } else if (page == PageSchedule) {
         schedule_refresh_tasks();
         if (sched_selected_ < 0 && !model_.settings.profiles.empty())
@@ -784,7 +1178,7 @@ void MainWindow::on_lbutton_down(POINT pt)
     // Sidebar navigation.
     if (rect_contains(lt_.sidebar, pt)) {
         int item = -1;
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < 7; ++i) {
             RECT r{ s(12), s(84) + i * s(40), s(204) - s(12), s(84) + i * s(40) + s(36) };
             if (rect_contains(r, pt))
                 item = i;
@@ -799,6 +1193,8 @@ void MainWindow::on_lbutton_down(POINT pt)
     bool handled = false;
     if (page_ == PageClean)
         handled = mouse_clean_down(pt, ctrl, shift);
+    else if (page_ == PageBoost)
+        handled = mouse_boost_down(pt);
     else if (page_ == PageSchedule)
         handled = mouse_schedule_down(pt);
     else if (page_ == PageStartup)
@@ -967,7 +1363,8 @@ void MainWindow::on_timer(UINT_PTR id)
     if (id == 1) {
         caret_on_ = !caret_on_;
         // Keep the footer (analysis/clean progress) refreshing while busy.
-        if ((focus_ != FocusNone || scanning_ || cleaning_) && IsWindowVisible(hwnd_))
+        if ((focus_ != FocusNone || scanning_ || cleaning_ || page_ == PageBoost) &&
+            IsWindowVisible(hwnd_))
             InvalidateRect(hwnd_, nullptr, FALSE);
     } else if (id == 2) {
         KillTimer(hwnd_, 2);
@@ -986,21 +1383,23 @@ void MainWindow::on_timer(UINT_PTR id)
 
 void MainWindow::show_tray_menu(POINT screen_pt)
 {
-    std::vector<ThemedMenuSpec> items;
-    items.emplace_back(L"Open LightCleaner", 1);
-    items.emplace_back(L"Analyze now", 2);
-    if (!model_.settings.profiles.empty()) {
-        ThemedMenuSpec sub(L"Run schedule", 0);
-        for (size_t i = 0; i < model_.settings.profiles.size(); ++i) {
-            ThemedMenuSpec p(model_.settings.profiles[i].name, 100 + static_cast<int>(i));
-            p.checked = model_.settings.profiles[i].enabled;
-            sub.submenu.push_back(p);
-        }
-        items.push_back(sub);
-    }
-    items.emplace_back(L"", 0, true);
-    items.emplace_back(L"Quit", 3);
-    int chosen = show_themed_menu(hwnd_, theme_, fonts_, dpi_, screen_pt, items);
+    std::vector<std::wstring> profile_names;
+    for (const ScheduleProfile& p : model_.settings.profiles)
+        profile_names.push_back(p.name);
+    const std::wstring temp_text =
+        safe_boost_scan_ready() ? format_bytes(safe_boost_bytes()) : std::wstring(L"0 B");
+    const bool boost_active =
+        (active_mode_ == L"boost" && (scanning_ || cleaning_)) || boost_after_scan_;
+    int chosen = show_custom_tray_menu(
+        hwnd_, theme_, fonts_, dpi_, screen_pt, profile_names, boost_status_, boost_active,
+        temp_text, [this]() { start_boost_clean(); },
+        [this]() {
+            return (active_mode_ == L"boost" && (scanning_ || cleaning_)) || boost_after_scan_;
+        },
+        [this]() { return boost_status_; },
+        [this]() {
+            return safe_boost_scan_ready() ? format_bytes(safe_boost_bytes()) : std::wstring(L"0 B");
+        });
     if (chosen == 1) {
         open_show();
     } else if (chosen == 2) {
@@ -1026,6 +1425,8 @@ void MainWindow::on_paint(HDC dc)
     draw_frame(c);
     if (page_ == PageClean)
         paint_clean(c);
+    else if (page_ == PageBoost)
+        paint_boost(c);
     else if (page_ == PageSchedule)
         paint_schedule(c);
     else if (page_ == PageStartup)
@@ -1076,7 +1477,7 @@ void MainWindow::draw_sidebar(Canvas& c)
     c.text(fonts_.section, L"TOOLKIT", RECT{ s(20), s(58), right, s(72) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
 
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         RECT r{ left, s(84) + i * s(40), right, s(84) + i * s(40) + s(36) };
         bool selected = (page_ == i);
         bool hover = rect_contains(r, mouse_);

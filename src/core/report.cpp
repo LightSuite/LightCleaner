@@ -1,5 +1,6 @@
 #include "report.h"
 
+#include <algorithm>
 #include <cwchar>
 
 #include "format.h"
@@ -94,6 +95,41 @@ std::wstring csv_escape(const std::wstring& value)
         out.push_back(c);
     }
     out.push_back(L'"');
+    return out;
+}
+
+std::wstring report_to_text(const CleanReport& r)
+{
+    std::wstring out;
+    out += L"LightCleaner clean log\r\n";
+    out += L"Timestamp: " + r.timestamp + L"\r\n";
+    out += L"Mode: " + r.mode + L"\r\n";
+    out += L"Result: " + report_summary_line(r) + L"\r\n";
+    out += L"Total: " + format_bytes(r.bytes) + L" freed  \u00B7  " + format_count(r.cleaned) +
+           L" cleaned  \u00B7  " + format_count(r.skipped) + L" skipped  \u00B7  " +
+           format_count(r.failed) + L" failed\r\n";
+    out += L"\r\n";
+    out += L"Rules (sorted by bytes freed, largest first):\r\n";
+    std::vector<const CleanReportRule*> rows;
+    rows.reserve(r.rules.size());
+    for (const CleanReportRule& rule : r.rules)
+        rows.push_back(&rule);
+    std::stable_sort(rows.begin(), rows.end(), [](const CleanReportRule* a, const CleanReportRule* b) {
+        if (a->bytes != b->bytes)
+            return a->bytes > b->bytes;
+        if (a->cleaned != b->cleaned)
+            return a->cleaned > b->cleaned;
+        return _wcsicmp(a->name.c_str(), b->name.c_str()) < 0;
+    });
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const CleanReportRule& rule = *rows[i];
+        out += std::to_wstring(i + 1) + L". " + rule.name + L"\r\n";
+        out += L"   id: " + rule.rule_id + L"\r\n";
+        out += L"   freed " + format_bytes(rule.bytes) + L"  \u00B7  cleaned " +
+               format_count(rule.cleaned) + L"  \u00B7  skipped " + format_count(rule.skipped) +
+               L"  \u00B7  failed " + format_count(rule.failed) + L"\r\n";
+        out += L"\r\n";
+    }
     return out;
 }
 

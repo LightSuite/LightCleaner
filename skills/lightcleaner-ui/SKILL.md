@@ -49,6 +49,20 @@ Any UI change is incomplete until this gate passes.
 - Modal loops must not call `PostQuitMessage` (it would terminate the main
   loop); they exit on their own `done` flag and `DestroyWindow`.
 
+### Boost page (PC boost style)
+- Sidebar order: Clean, Boost (lightning glyph), Schedule, Startup,
+  Uninstaller, Exclusions, Settings (7 items, 40 px pitch).
+- Boost card: `PC boost` title + `Free up resources to help your PC run faster.`
+  subtitle; two metric columns with vertical accent bars (`NN% / Memory usage`
+  and `size / Temporary files`); status line (`<bytes> freed · memory X% → Y%`
+  after boost, or hint / `Scanning...`); full-width accent `Boost` button
+  (`Boosting...` while cleaning). `lt_.boost_card` / `lt_.boost_btn` are the
+  single layout source for paint and click. The tray menu is a custom-drawn
+  rounded flyout (`LightCleaner.TrayMenu`, 324 logical px wide) with header,
+  a compact PC boost card (memory %, temporary files, Boost button), rows with
+  Fluent glyphs (Open, Analyze now, optional schedule profiles, Quit) and
+  hover states; never a classic Win32 popup menu.
+
 ### Standard / Expert Clean page
 - Standard mode: global `All apps` bar (Off / 1 Minimal / 2 Standard / 3 Full)
   above the app list; rows are 58 px with name, description, size column,

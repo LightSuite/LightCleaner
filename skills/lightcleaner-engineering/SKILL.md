@@ -168,6 +168,13 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
   every rule in it (second click always unselects, including previously
   manually enabled aggressive rules). Single-rule checkboxes keep the
   confirmation dialog.
+- **Aggressive / Winapp3 rules never persist**: `AppModel::ensure_valid_selection`
+  drops them from `enabled_rule_ids` on load (and saves), and
+  `apply_group_level_impl` purges any enabled aggressive/Winapp3 rule whenever a
+  level is applied. This prevents a rule reclassified from Privacy to
+  Aggressive (e.g. browser Bookmark Favicons/Backups) from staying enabled in
+  `config.ini` and running inside a Standard level clean. They can still be
+  ticked explicitly in Expert mode for a single session.
 - **`suppress_alerts` setting**: default off; when on it skips confirmation
   dialogs for single aggressive/session rule toggles, Full level confirmation
   and Level 1/2/3 clicks. Batch toggles still exclude aggressive/session
@@ -181,14 +188,51 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
   confirmation listing them, then `close_running_processes` sends `WM_CLOSE`,
   waits 1.8 s and terminates remaining PIDs. Manual cleaning only; schedules
   and `--auto-clean` never close apps; nothing is reopened afterwards.
-- **Clean log limitation (suggestion for next iteration)**: `clean-*.csv`
-  stores only per-rule counters (`cleaned/skipped/failed`), not the failed/
-  skipped item paths or reasons. Reports can only group by rule/software; the
-  exact files are not recoverable from the CSV. A future item-level log
-  (path + reason for failed/skipped) would make support feedback precise.
-  Without elevation, `%WinDir%`/`%ProgramFiles%`/`%ProgramData%` targets are
-  skipped by design (e.g. Steam logs/dumps under Program Files) — document
-  that in feedback instead of treating it as failure.
+- **Clean logs are ordered TXT**: `clean-<timestamp>.txt` (`report_to_text`)
+  with header (timestamp, mode, summary/totals) and rules sorted by bytes freed
+  (largest first), each with rule id, freed bytes and cleaned/skipped/failed
+  counters. Legacy `report_to_csv` / `report_parse_last_totals` stay for old
+  logs and tests; new GUI and `--auto-clean` runs write `.txt` only. Rules
+  with zero bytes still appear (registry/history). The log still stores only
+  per-rule counters (no item paths/reasons); a future item-level log would make
+  support feedback precise. Without elevation, `%WinDir%`/`%ProgramFiles%`/
+  `%ProgramData%` targets are skipped by design — document that in feedback
+  instead of treating it as failure.
+- **Any browser bookmark/favicon rule is Aggressive**: tokens `favicon` and
+  `bookmark` (case-insensitive, any rule section/file key) keep every
+  Chromium/Gecko/WebView/browser rule that deletes bookmarks, favicons, backup
+  files or `favorite*.bak/.json` out of all Standard levels. Never narrow that
+  match to Edge/Chrome names.
+
+## Boost page and tray Boost (v1.2.x)
+
+- Sidebar has a `Boost` page right after `Clean` (`PageBoost`); persisted
+  `last_page` indices are migrated with `settings.nav_version` (old configs
+  without `nav_version` shift `last_page >= 1` by one; new saves write
+  `nav_version=2`).
+- Boost is **Safe rules only** (temporary files/caches): `safe_boost_rules()`
+  picks available `RiskClass::Safe` rules; preview scans them off-thread via
+  the existing `ScanPool` and shows `Memory usage %` (`GlobalMemoryStatusEx`)
+  and `Temporary files` size. It never includes Privacy/Session/Aggressive
+  rules, never prompts to close apps (`active_mode_ == L"boost"` skips the
+  close-apps prompt), never reopens apps, and logs with mode `boost`.
+- RAM release = `release_working_sets()` in `platform/process_state.*`:
+  `SetProcessWorkingSetSize(-1,-1)` on accessible user processes (skips
+  self/System/Idle; best-effort, no standby-list admin call). Runs after the
+  clean thread finishes; `finish_clean` records
+  `"<bytes> freed · memory X% → Y%"` and keeps it on the Boost page/toast.
+- Tray menu is a **custom-drawn flyout window** (`LightCleaner.TrayMenu`,
+  `show_custom_tray_menu` in main_window.cpp), NOT a Win32 HMENU: header
+  (accent lightning tile + LightCleaner/version), PC boost card (memory %,
+  temporary files, accent Boost button) and rows (Open, Analyze now, schedule
+  profiles when present, Quit). It uses `Canvas`/`apply_window_theme`, rounded
+  window region, capture-outside-click close, Esc/Enter, and returns action ids
+  (`4` Boost runs `open_show(); switch_page(PageBoost); start_boost_clean();`,
+  `1` Open, `2` Analyze, `3` Quit, `100+i` schedule page/profile). Keep
+  `tray_layout` as the single source for paint + hit rects; it must stay
+  compact and clamp to the monitor work area near the cursor.
+- One-click Boost while scan/review is in flight queues `boost_after_scan_`;
+  do not kill/close apps or delete Privacy data from Boost.
 
 ## Lessons from the 28.5 GB clean report (correctness + perceived speed)
 

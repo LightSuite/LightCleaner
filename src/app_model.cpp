@@ -152,12 +152,19 @@ void AppModel::ensure_valid_selection()
         const Rule* rule = find_rule(id);
         if (!rule)
             continue;
+        // Aggressive / Winapp3 rules never persist across runs: they require
+        // an explicit confirmation every time and are never part of levels.
+        if (rule->risk == RiskClass::Aggressive || rule->source == RuleSource::Winapp3)
+            continue;
         // Manually confirmed session rules persist while Session Guard stays on;
         // they are still stripped from every schedule and headless auto-clean.
         if (!contains_id(kept, id))
             kept.push_back(id);
     }
+    const bool changed = kept.size() != settings.enabled_rule_ids.size();
     settings.enabled_rule_ids.swap(kept);
+    if (changed)
+        save_settings();
 }
 
 const Rule* AppModel::find_rule(const std::wstring& id) const

@@ -32,6 +32,7 @@ struct AppSettings {
     bool shortcuts_prompted = false; // first-run shortcut offer shown/answered
     int log_keep_days = 30;
     int last_page = 0;
+    int nav_version = 1; // 2 = Boost page inserted after Clean
 
     std::vector<std::wstring> enabled_rule_ids; // checked rules (persisted)
     std::vector<std::wstring> exclusions;       // user exclusion lines

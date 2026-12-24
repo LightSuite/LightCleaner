@@ -638,6 +638,16 @@ void test_report()
     CHECK(report_parse_last_totals(multi, bytes, cleaned, skipped, failed));
     CHECK(bytes == 100);
 
+    const std::wstring text = report_to_text(r);
+    CHECK(text.find(L"LightCleaner clean log\r\n") == 0);
+    CHECK(text.find(L"Timestamp: 2026-12-24 03:00:00\r\n") != std::wstring::npos);
+    CHECK(text.find(L"Mode: schedule:Daily clean\r\n") != std::wstring::npos);
+    CHECK(text.find(L"Rules (sorted by bytes freed, largest first):") != std::wstring::npos);
+    CHECK(text.find(L"1. Temp files\r\n") != std::wstring::npos);
+    CHECK(text.find(L"2. App, \"quoted\"\r\n") != std::wstring::npos);
+    CHECK(text.find(L"   id: winapp2:a = b\r\n") != std::wstring::npos);
+    CHECK(text.find(L"   freed 40 B  \u00B7  cleaned 1") != std::wstring::npos);
+
     CleanReport sum;
     sum.bytes = 412ULL * 1024 * 1024;
     sum.cleaned = 1203;

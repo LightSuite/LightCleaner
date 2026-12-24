@@ -307,11 +307,10 @@ bool aggressive_fingerprint_match(const std::wstring& path_expression)
         L"\\microsoftwindows.client.cbs_cw5n1h2txyewy\\appdata",
         L"\\shellexperiencehost_cw5n1h2txyewy\\localcache",
         // Browser bookmark icons/backups are user-facing data, not caches;
-        // never part of Standard levels.
-        L"|favicons",
-        L"|bookmarks.bak",
-        L"bookmark favicons",
-        L"bookmark backups",
+        // never part of Standard levels — for any browser/engine (Chromium,
+        // Gecko, WebView, Sleipnir, Dooble, etc.).
+        L"favicon",
+        L"bookmark",
     };
     for (const wchar_t* token : kShellStateTokens) {
         if (contains_text(expr, token))

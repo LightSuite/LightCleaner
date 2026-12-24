@@ -125,8 +125,8 @@ int run_profile_clean(AppModel& model, const ScheduleProfile& profile, bool quie
     rep.elapsed_ms = now_monotonic_ms() - start_ms;
     try {
         prune_logs(model.settings.log_keep_days);
-        std::wstring log_path = logs_dir() + L"\\clean-" + timestamp_slug_now() + L".csv";
-        write_text_file_atomic(log_path, report_to_csv(rep));
+        std::wstring log_path = logs_dir() + L"\\clean-" + timestamp_slug_now() + L".txt";
+        write_text_file_atomic(log_path, report_to_text(rep));
     } catch (...) {
     }
     if (profile.notify) {

@@ -64,7 +64,7 @@ public:
     static constexpr UINT WM_APP_CLEAN = WM_APP + 41;
     static constexpr UINT WM_APP_TASK = WM_APP + 42;
 
-    enum Page { PageClean = 0, PageSchedule, PageStartup, PageUninstaller, PageExclusions, PageSettings };
+    enum Page { PageClean = 0, PageBoost, PageSchedule, PageStartup, PageUninstaller, PageExclusions, PageSettings };
     enum FocusField { FocusNone = 0, FocusCleanSearch, FocusScheduleName, FocusUninstSearch, FocusExclInput };
 
     bool create(HINSTANCE instance, bool start_minimized, std::wstring* error);
@@ -107,6 +107,9 @@ public:
         RECT std_global_pill[4]{};
         RECT std_list{};
         RECT std_scroll{};
+        // boost
+        RECT boost_card{};
+        RECT boost_btn{};
         // schedule
         RECT sched_list_card{};
         RECT sched_list{};
@@ -284,6 +287,15 @@ public:
     bool expert_group_checked(const std::wstring& key, size_t* on_count, size_t* total_count,
                               bool* has_session) const;
 
+    // ---- boost page (clean_view.cpp)
+    void paint_boost(Canvas& c);
+    bool mouse_boost_down(POINT pt);
+    std::vector<size_t> safe_boost_rules() const;
+    bool safe_boost_scan_ready() const;
+    unsigned long long safe_boost_bytes() const;
+    void start_boost_preview();
+    void start_boost_clean();
+
     // ---- schedule page (schedule_view.cpp)
     void paint_schedule(Canvas& c);
     bool mouse_schedule_down(POINT pt);
@@ -410,6 +422,7 @@ public:
     size_t scan_run_gen_ = 0;
     bool scanning_ = false;
     bool clean_after_scan_ = false;
+    bool boost_after_scan_ = false;
     bool auto_analyze_pending_ = false;
     std::wstring active_mode_ = L"manual";
     int scan_done_count_ = 0;
@@ -427,6 +440,8 @@ public:
     CleanReport last_report_;
     std::wstring last_log_path_;
     bool show_last_report_ = false;
+    std::wstring boost_status_;
+    int boost_mem_before_ = 0;
 
     // schedule page state
     int sched_selected_ = -1;

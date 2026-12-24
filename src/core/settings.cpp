@@ -129,6 +129,7 @@ std::wstring settings_to_ini(const AppSettings& s)
     append_kv(out, L"shortcuts_prompted", s.shortcuts_prompted);
     append_kv(out, L"log_keep_days", s.log_keep_days);
     append_kv(out, L"last_page", s.last_page);
+    append_kv(out, L"nav_version", s.nav_version < 2 ? 2 : s.nav_version);
 
     out += L"[enabled]\n";
     for (const std::wstring& id : s.enabled_rule_ids) {
@@ -277,6 +278,8 @@ AppSettings settings_from_ini(const std::wstring& text, bool* ok)
                 parse_int_clamped(value, 0, 3650, s.log_keep_days);
             } else if (key == L"last_page") {
                 parse_int_clamped(value, 0, 7, s.last_page);
+            } else if (key == L"nav_version") {
+                parse_int_clamped(value, 1, 2, s.nav_version);
             }
         } else if (section == Section::Enabled) {
             if (key == L"rule" && !value.empty())

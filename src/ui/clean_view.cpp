@@ -1,6 +1,7 @@
 #include "main_window.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cwctype>
 #include <map>
 #include <thread>
@@ -505,6 +506,17 @@ void MainWindow::apply_group_level_impl(size_t group_index, CleanLevel level)
             enabled_set_.insert(id);
         }
     }
+    // Levels never include aggressive / Winapp3 rules: an aggressive rule
+    // enabled earlier in Expert mode must not leak into a level selection.
+    for (size_t i = 0; i < model_.rules.size(); ++i) {
+        const Rule& r = model_.rules[i];
+        if (r.risk != RiskClass::Aggressive && r.source != RuleSource::Winapp3)
+            continue;
+        if (enabled_set_.count(r.id)) {
+            model_.set_enabled(r.id, false, false);
+            enabled_set_.erase(r.id);
+        }
+    }
     totals_dirty_ = true;
 }
 
@@ -678,11 +690,15 @@ void MainWindow::on_scan_update(size_t generation, long long rule_index)
                 if (clean_after_scan_) {
                     clean_after_scan_ = false;
                     start_clean();
+                } else if (boost_after_scan_) {
+                    boost_after_scan_ = false;
+                    active_mode_ = L"boost";
+                    start_clean();
                 }
             }
         }
     }
-    if (page_ == PageClean)
+    if (page_ == PageClean || page_ == PageBoost)
         InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -751,8 +767,8 @@ void MainWindow::start_clean()
     }
 
     // Manual cleaning: offer to close running apps that hold selected targets
-    // (schedules/auto-clean never close anything).
-    if (!schedule_mode) {
+    // (schedules/auto-clean and one-click Boost never close anything).
+    if (!schedule_mode && active_mode_ != L"boost") {
         std::vector<AppProcess> apps;
         for (const Job& job : jobs) {
             for (const AppProcess& app : app_processes_for_rule(job.rule)) {
@@ -784,6 +800,11 @@ void MainWindow::start_clean()
             }
             close_running_processes(exes);
         }
+    }
+
+    if (active_mode_ == L"boost") {
+        boost_mem_before_ = memory_usage_percent();
+        boost_status_.clear();
     }
 
     std::wstring backup_dir;
@@ -838,8 +859,8 @@ void MainWindow::start_clean()
         rep.elapsed_ms = now_monotonic_ms() - start_ms;
         try {
             prune_logs(keep_days);
-            std::wstring log_path = logs_dir() + L"\\clean-" + timestamp_slug_now() + L".csv";
-            if (write_text_file_atomic(log_path, report_to_csv(rep)))
+            std::wstring log_path = logs_dir() + L"\\clean-" + timestamp_slug_now() + L".txt";
+            if (write_text_file_atomic(log_path, report_to_text(rep)))
                 shared->log_path = log_path;
         } catch (...) {
         }
@@ -882,8 +903,15 @@ void MainWindow::finish_clean()
     last_log_path_ = clean_shared_->log_path;
     cleaning_ = false;
     clean_shared_.reset();
-    show_last_report_ = true;
-    if (active_mode_.rfind(L"schedule:", 0) == 0) {
+    const bool was_boost = active_mode_ == L"boost";
+    show_last_report_ = !was_boost;
+    if (was_boost) {
+        release_working_sets();
+        const int mem_after = memory_usage_percent();
+        boost_status_ = format_bytes(last_report_.bytes) + L" freed  \u00B7  memory " +
+                        std::to_wstring(boost_mem_before_) + L"% \u2192 " +
+                        std::to_wstring(mem_after) + L"%";
+    } else if (active_mode_.rfind(L"schedule:", 0) == 0) {
         sched_status_ = L"Last scheduled run: " + report_summary_line(last_report_);
         schedule_refresh_tasks();
     }
@@ -892,7 +920,10 @@ void MainWindow::finish_clean()
     std::fill(scan_result_valid_.begin(), scan_result_valid_.end(), false);
     std::fill(scan_requested_.begin(), scan_requested_.end(), false);
     totals_dirty_ = true;
-    set_status(L"");
+    if (was_boost)
+        set_status(boost_status_);
+    else
+        set_status(L"");
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -903,6 +934,140 @@ void MainWindow::open_log_file()
         return;
     }
     ShellExecuteW(hwnd_, L"open", last_log_path_.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+std::vector<size_t> MainWindow::safe_boost_rules() const
+{
+    std::vector<size_t> out;
+    for (size_t i = 0; i < model_.rules.size(); ++i) {
+        const Rule& rule = model_.rules[i];
+        if (!rule_is_available(rule) || rule.risk != RiskClass::Safe)
+            continue;
+        out.push_back(i);
+    }
+    return out;
+}
+
+bool MainWindow::safe_boost_scan_ready() const
+{
+    const std::vector<size_t> idxs = safe_boost_rules();
+    if (idxs.empty())
+        return true;
+    if (scan_requested_.size() != model_.rules.size() || scan_result_valid_.size() != model_.rules.size())
+        return false;
+    for (size_t idx : idxs) {
+        if (!scan_requested_[idx] || !scan_result_valid_[idx])
+            return false;
+    }
+    return true;
+}
+
+unsigned long long MainWindow::safe_boost_bytes() const
+{
+    if (scan_results_.size() != model_.rules.size())
+        return 0;
+    unsigned long long bytes = 0;
+    for (size_t idx : safe_boost_rules()) {
+        if (idx < scan_requested_.size() && scan_requested_[idx] && idx < scan_result_valid_.size() &&
+            scan_result_valid_[idx])
+            bytes += scan_results_[idx].bytes;
+    }
+    return bytes;
+}
+
+void MainWindow::start_boost_preview()
+{
+    if (scanning_ || cleaning_)
+        return;
+    const std::vector<size_t> idxs = safe_boost_rules();
+    if (idxs.empty() || safe_boost_scan_ready())
+        return;
+    start_analyze(idxs, L"boost", false);
+}
+
+void MainWindow::start_boost_clean()
+{
+    if (cleaning_)
+        return;
+    if (scanning_) {
+        boost_after_scan_ = true;
+        active_mode_ = L"boost";
+        return;
+    }
+    const std::vector<size_t> idxs = safe_boost_rules();
+    if (idxs.empty()) {
+        set_status(L"No safe temporary cleanup rules are available.");
+        return;
+    }
+    active_mode_ = L"boost";
+    if (!safe_boost_scan_ready()) {
+        boost_after_scan_ = true;
+        start_analyze(idxs, L"boost", false);
+        return;
+    }
+    boost_after_scan_ = false;
+    start_clean();
+}
+
+bool MainWindow::mouse_boost_down(POINT pt)
+{
+    if (rect_contains(lt_.boost_btn, pt)) {
+        start_boost_clean();
+        return true;
+    }
+    return false;
+}
+
+void MainWindow::paint_boost(Canvas& c)
+{
+    const RECT card = lt_.boost_card;
+    c.boxed(card.left, card.top, card.right, card.bottom, s(8), theme_.card, theme_.border);
+    const int pad = s(24);
+    const int x0 = card.left + pad;
+    const int x1 = card.right - pad;
+    int y = card.top + s(22);
+
+    c.text(fonts_.title, L"PC boost", RECT{ x0, y, x1, y + s(28) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
+    y += s(28) + s(2);
+    c.text(fonts_.small, L"Free up resources to help your PC run faster.",
+           RECT{ x0, y, x1, y + s(20) }, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+           theme_.text2);
+    y += s(20) + s(22);
+
+    const int mem = memory_usage_percent();
+    const int col_gap = s(24);
+    const int col_w = std::max(s(160), (x1 - x0 - col_gap) / 2);
+    const bool scanning_boost = scanning_;
+    const std::wstring temp_text = scanning_boost ? L"Scanning..." : format_bytes(safe_boost_bytes());
+    auto metric = [&](int x, const std::wstring& value, const std::wstring& label, double frac) {
+        const int bar_w = s(6), bar_h = s(64);
+        c.round_fill(x, y, x + bar_w, y + bar_h, bar_w / 2,
+                     blend_color(theme_.card, theme_.border, 0.7));
+        const int fill_h = std::clamp(static_cast<int>(std::lround(bar_h * frac)), 0, bar_h);
+        if (fill_h > 0)
+            c.round_fill(x, y + bar_h - fill_h, x + bar_w, y + bar_h, bar_w / 2, theme_.accent);
+        const int tx = x + bar_w + s(14);
+        c.text(fonts_.title, value, RECT{ tx, y + s(4), x + col_w, y + s(38) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
+        c.text(fonts_.small, label, RECT{ tx, y + s(38), x + col_w, y + s(60) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+    };
+    metric(x0, std::to_wstring(mem) + L"%", L"Memory usage", mem / 100.0);
+    metric(x0 + col_w + col_gap, temp_text, L"Temporary files",
+           scanning_boost ? 0.35 : (safe_boost_bytes() > 0 ? 1.0 : 0.0));
+    y += s(64) + s(24);
+
+    const std::wstring hint = !boost_status_.empty()
+                                  ? boost_status_
+                                  : (scanning_boost ? L"Scanning temporary files..."
+                                                    : L"Cleans Safe temporary files and releases memory.");
+    c.text(fonts_.small, hint, RECT{ x0, y, x1, y + s(22) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+           !boost_status_.empty() ? theme_.accent : theme_.text2);
+
+    const bool hot = rect_contains(lt_.boost_btn, mouse_) && !cleaning_;
+    paint_btn(c, lt_.boost_btn, cleaning_ ? L"Boosting..." : L"Boost", ButtonKind::Accent, hot, cleaning_);
 }
 
 void MainWindow::paint_clean(Canvas& c)

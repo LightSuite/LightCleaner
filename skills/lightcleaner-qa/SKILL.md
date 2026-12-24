@@ -40,7 +40,9 @@ description: How to verify LightCleaner safely (build, tests, sandbox auto-clean
 - `Windows Subsystems` (MIME) and browser bookmark favicons/backups must never
   reappear in level 2; tests in `test_rules.cpp` assert both the block list and
   Aggressive classification.
-- Reviewing a user clean log: CSV has only per-rule counters (no item paths).
+- Reviewing a user clean log: new runs write ordered `clean-*.txt` (rules
+  sorted by bytes freed); older `.csv` logs may still exist. Both have only
+  per-rule counters (no item paths).
   Group failed/skipped by rule/software, verify the registry backup folder
   (`%APPDATA%\LightCleaner\backups\registry\<timestamp>`) contains no shell/
   association/MIME keys, and re-check associations with `AssocQueryString` plus
@@ -107,6 +109,17 @@ description: How to verify LightCleaner safely (build, tests, sandbox auto-clean
 - Sidebar icon crisp (crop `8,36,230,56`, zoom 3x).
 - End: remove `build\qa` if no longer needed, reset `%APPDATA%\LightCleaner`,
   remove test tasks, leave `build\LightCleaner.exe` running fresh.
+
+## Boost page QA (safe)
+
+- Open the Boost sidebar page: preview scan fills `Memory usage %` and
+  `Temporary files` size; button shows `Boost`.
+- Clicking Boost runs Safe rules only (temp/caches), then memory trim; verify
+  status `"<bytes> freed · memory X% → Y%"`, temp size becomes 0 B, and no
+  Privacy rules/close-apps prompt are triggered.
+- Tray menu: trigger `WM_TRAYICON` right-click and capture; `Boost (clean temp
+  + free RAM)` is the first/default item; Open/Analyze/Run schedule/Quit
+  follow. Restore the user's `config.ini` after UI tests (last_page/nav_version).
 
 ## Reporting
 

@@ -23,6 +23,10 @@ A tiny, native Win32 system toolkit for the Light suite: the CCleaner + Enhancer
 - **Bundled Winapp2.ini**: the community database is injected into the repo and
   embedded in the exe now; we maintain it ourselves and re-check upstream
   periodically (`scripts\check-winapp2.ps1`). No on-demand download in the app.
+- **PC boost**: Boost page (memory usage %, temporary files size, one-click
+  Boost) plus tray menu default Boost item: cleans Safe temporary rules, then
+  trims user process working sets; never Privacy/Session data, never closes or
+  reopens apps.
 - **Scheduled automatic cleaning**: per-user Windows Task Scheduler task (works
   with the app closed), idle/battery/metered/fullscreen conditions, clean
   profiles, tray summary notification and CSV log.
