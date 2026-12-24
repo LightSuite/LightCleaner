@@ -755,7 +755,7 @@ void MainWindow::on_lbutton_down(POINT pt)
     if (rect_contains(lt_.sidebar, pt)) {
         int item = -1;
         for (int i = 0; i < 6; ++i) {
-            RECT r{ s(12), s(66) + i * s(40), s(204) - s(12), s(66) + i * s(40) + s(36) };
+            RECT r{ s(12), s(84) + i * s(40), s(204) - s(12), s(84) + i * s(40) + s(36) };
             if (rect_contains(r, pt))
                 item = i;
         }
@@ -1028,17 +1028,18 @@ void MainWindow::draw_sidebar(Canvas& c)
     const int left = s(12), right = lt_.sidebar.right - s(12);
     // Wordmark: accent tile at its exact pixel size (crisp at any DPI).
     if (icon_sidebar_) {
-        DrawIconEx(c.dc(), s(20), s(20), icon_sidebar_, s(24), s(24), 0, nullptr, DI_NORMAL);
+        DrawIconEx(c.dc(), s(20), s(18), icon_sidebar_, s(24), s(24), 0, nullptr, DI_NORMAL);
         c.sync_gdi();
     }
-    c.text(fonts_.wordmark, L"LightCleaner", RECT{ s(52), s(18), lt_.sidebar.right - s(8), s(46) },
+    c.text(fonts_.wordmark, L"LightCleaner", RECT{ s(52), s(15), lt_.sidebar.right - s(8), s(45) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
 
-    c.text(fonts_.section, L"TOOLKIT", RECT{ s(20), s(48), right, s(62) },
+    // Section label with breathing room below the wordmark.
+    c.text(fonts_.section, L"TOOLKIT", RECT{ s(20), s(58), right, s(72) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
 
     for (int i = 0; i < 6; ++i) {
-        RECT r{ left, s(66) + i * s(40), right, s(66) + i * s(40) + s(36) };
+        RECT r{ left, s(84) + i * s(40), right, s(84) + i * s(40) + s(36) };
         bool selected = (page_ == i);
         bool hover = rect_contains(r, mouse_);
         if (selected) {

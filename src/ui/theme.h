@@ -15,6 +15,9 @@ struct Theme {
     COLORREF text2 = RGB(196, 196, 196);
     COLORREF accent = RGB(96, 205, 255);
     COLORREF on_accent = RGB(0, 0, 0);
+    // Actual system accent color (DWM AccentColor) used for the app/taskbar/
+    // tray icons so they always match the user's Windows accent.
+    COLORREF icon_accent = RGB(0, 120, 212);
     COLORREF control = RGB(55, 55, 55);
     COLORREF hover = RGB(64, 64, 64);
     COLORREF pressed = RGB(50, 50, 50);

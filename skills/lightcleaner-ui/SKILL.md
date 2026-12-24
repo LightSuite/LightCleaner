@@ -99,6 +99,19 @@ Any UI change is incomplete until this gate passes.
 - **Standard Clean rows reserve a 24 px right gutter** (`std_row_rect` right =
   `std_list.right - s(24)`) so the `Options` button is never underneath the
   scrollbar; text padding inside rows is 14 px.
+- **Theme follows real system colors**: light accent = `AccentPalette` entry 3
+  (identical to `HKCU\Software\Microsoft\Windows\DWM\AccentColor`), dark accent
+  = palette entry 1 (Windows dark toggle blue), `on_accent` is chosen by accent
+  luminance (> 0.55 => near-black text, else white). `Theme::icon_accent`
+  carries the exact DWM `AccentColor` (0xAABBGGRR) and is what
+  `create_themed_app_icon` uses, so taskbar/tray/sidebar/titlebar icons match
+  the system accent in both themes. `WM_SETTINGCHANGE`/`ImmersiveColorSet`
+  reloads theme + icons live (verified by switching accent to purple and dark
+  mode and back).
+- **Sidebar rhythm**: wordmark icon at `s(20), s(18)` with the title vertically
+  centered in `s(15)..s(45)`, `TOOLKIT` label at `s(58)..s(72)` (real gap below
+  the wordmark, never glued to it), nav rows starting at `s(84)` on a 40 px
+  pitch (hit-test uses the same `s(84)` base).
 
 ## Mandatory Visual Gate
 

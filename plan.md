@@ -700,6 +700,12 @@ LightCleaner/
 15. Credits (2026-12-24): project created by Daniel Khadour; repository
     `https://github.com/LightSuite/LightCleaner`. Attribution appears in the
     README, LICENSE and Settings > About card.
+16. Theme fidelity (2026-12-24): accent colors come straight from Windows
+    (`DWM\AccentColor` / `AccentPalette` entries 3 light, 1 dark), `on_accent`
+    is contrast-derived, and `Theme::icon_accent` feeds the app icon so the
+    taskbar/tray/sidebar/titlebar icons match the real system accent live on
+    `ImmersiveColorSet` changes. Sidebar wordmark has extra air above the
+    `TOOLKIT` label and nav rows.
 
 ## 13. Pending checklist (active)
 

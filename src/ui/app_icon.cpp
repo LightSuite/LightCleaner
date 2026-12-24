@@ -124,7 +124,9 @@ HICON create_drawn_app_icon(const Theme& theme, int size_px)
     GraphicsPath shape;
     add_rounded_rect(shape, margin, margin, side, side, s * 0.22f);
 
-    const COLORREF accent = theme.accent;
+    // Icons always use the exact Windows accent color so taskbar/tray icons
+    // match the system accent in both light and dark themes.
+    const COLORREF accent = theme.icon_accent;
     const COLORREF glyph = luminance(accent) > 0.55 ? RGB(24, 24, 24) : RGB(255, 255, 255);
     const COLORREF shade = mix_color(accent, glyph, 0.16);
 
@@ -282,7 +284,7 @@ HICON create_recoloured_app_icon(const Theme& theme, int size_px)
     const int src = art.size;
     const int size = std::clamp(size_px, 8, 256);
 
-    const COLORREF accent = theme.accent;
+    const COLORREF accent = theme.icon_accent;
     const COLORREF glyph = luminance(accent) > 0.55 ? RGB(24, 24, 24) : RGB(255, 255, 255);
     const COLORREF grad_top = mix_color(accent, RGB(255, 255, 255), 0.10);
     const COLORREF grad_bottom = mix_color(accent, RGB(0, 0, 0), 0.28);

@@ -37,6 +37,26 @@ bool read_accent_palette(BYTE palette[32])
            bytes == 32;
 }
 
+// The user's chosen Windows accent as stored by DWM (0xAABBGGRR). This is the
+// exact color Explorer/Settings use for highlights, taskbar and tray icons.
+bool read_system_accent(COLORREF& out)
+{
+    DWORD value = 0;
+    DWORD bytes = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"AccentColor",
+                     RRF_RT_REG_DWORD, nullptr, &value, &bytes) != ERROR_SUCCESS)
+        return false;
+    if ((value >> 24) == 0)
+        return false;
+    out = RGB(value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF);
+    return true;
+}
+
+double color_luminance(COLORREF c)
+{
+    return (0.299 * GetRValue(c) + 0.587 * GetGValue(c) + 0.114 * GetBValue(c)) / 255.0;
+}
+
 } // namespace
 
 Theme load_theme(int theme_mode)
@@ -78,11 +98,30 @@ Theme load_theme(int theme_mode)
         theme.bad = RGB(185, 28, 28);
     }
 
+    // Accent follows the real Windows colors:
+    //  - light mode: the chosen system accent (palette entry 3, identical to
+    //    DWM AccentColor);
+    //  - dark mode: the light accent variant Windows uses for dark toggles
+    //    (palette entry 1);
+    //  - icons (taskbar/tray/sidebar/titlebar) always use the exact DWM
+    //    AccentColor so they match the system accent in both themes.
+    COLORREF system_accent = RGB(0, 120, 212);
+    const bool have_system_accent = read_system_accent(system_accent);
+    theme.icon_accent = system_accent;
     BYTE palette[32];
     if (read_accent_palette(palette)) {
-        const BYTE* color = palette + (theme.dark ? 1 : 4) * 4;
+        const BYTE* color = palette + (theme.dark ? 1 : 3) * 4;
         theme.accent = RGB(color[0], color[1], color[2]);
+        if (!have_system_accent) {
+            const BYTE* c3 = palette + 3 * 4;
+            theme.icon_accent = RGB(c3[0], c3[1], c3[2]);
+        }
+    } else if (theme.dark) {
+        theme.accent = RGB(76, 194, 255);
     }
+    // Text/icon color on top of the accent follows its luminance (white on
+    // dark accents, near-black on light accents).
+    theme.on_accent = color_luminance(theme.accent) > 0.55 ? RGB(16, 16, 16) : RGB(255, 255, 255);
     return theme;
 }
 
