@@ -181,6 +181,14 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
   silently (never enable aggressive silently). Schedules/`--auto-clean` keep
   Session Guard stripping. The close-running-apps prompt is never suppressed
   (closing apps can lose unsaved work and requires explicit confirmation).
+- **Never clean browser profile data while its browser is running**:
+  deleting cache / code cache / Service Worker / GPU cache files under a live
+  Edge/Chrome/Firefox process leaves pages unstyled or missing CSS until a
+  manual refresh. `clean_rule()` hard-skips any rule whose
+  `browser_process_for_rule()` is running (`rule_blocked_by_running_browser` +
+  `any_process_running`), and `safe_boost_rules()` excludes those rules while
+  the browser is open. Manual cleaning may close the browser first with explicit
+  confirmation; Boost, schedules and `--auto-clean` skip and report skipped.
 - **Manual close-apps prompt (only close, never reopen)**: `start_clean()`
   detects running apps whose selected rules target their data
   (`AppProcess` mapping in `clean_view.cpp`: Edge/Chrome/Firefox/Brave/Opera/

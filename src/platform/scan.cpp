@@ -1,6 +1,7 @@
 #include "util.h"
 #include "scan.h"
 #include "fs_clean.h"
+#include "process_state.h"
 #include "reg_backup.h"
 #include "registry.h"
 
@@ -436,6 +437,17 @@ RuleCleanResult clean_rule(const Rule& rule, const RuleScanResult& scan, bool re
 {
     RuleCleanResult res;
     const bool elevated = is_user_elevated();
+
+    // Never touch browser profile data while that browser is running: removing
+    // its cache/service-worker files under a live process leaves open sites
+    // unstyled or broken until a manual reload. Manual cleaning closes the
+    // browser first (with confirmation); Boost, schedules and auto-clean simply
+    // skip these rules while the browser is open.
+    if (rule_blocked_by_running_browser(rule, any_process_running)) {
+        for (const auto& item : scan.items)
+            if (item.selected) res.skipped++;
+        return res;
+    }
 
     const bool use_recycle =
         recycle_files && (rule.risk == RiskClass::Privacy || rule.risk == RiskClass::Aggressive);

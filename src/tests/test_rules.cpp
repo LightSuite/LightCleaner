@@ -901,6 +901,9 @@ void test_clean_plan()
     Rule temp_rule = make_rule(L"winapp2:temp", L"Temp", RiskClass::Safe, RuleSource::Winapp2);
     temp_rule.file_keys.push_back(FileKey{L"%TEMP%", { L"*" }, true, false, L""});
     CHECK(browser_process_for_rule(temp_rule).empty());
+    CHECK(rule_blocked_by_running_browser(edge_rule, [](const std::wstring& exe) { return exe == L"msedge.exe"; }));
+    CHECK(!rule_blocked_by_running_browser(edge_rule, [](const std::wstring&) { return false; }));
+    CHECK(!rule_blocked_by_running_browser(temp_rule, [](const std::wstring&) { return true; }));
 
     Rule recycle = make_rule(L"winapp2:rb", L"RB", RiskClass::Aggressive, RuleSource::Winapp2);
     Rule safe_rule = make_rule(L"builtin:s", L"S", RiskClass::Safe, RuleSource::Builtin);

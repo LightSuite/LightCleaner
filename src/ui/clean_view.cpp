@@ -943,6 +943,8 @@ std::vector<size_t> MainWindow::safe_boost_rules() const
         const Rule& rule = model_.rules[i];
         if (!rule_is_available(rule) || rule.risk != RiskClass::Safe)
             continue;
+        if (rule_blocked_by_running_browser(rule, any_process_running))
+            continue; // browser open: cleaning its profile data live breaks pages
         out.push_back(i);
     }
     return out;

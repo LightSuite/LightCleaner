@@ -429,6 +429,13 @@ std::wstring browser_process_for_rule(const Rule& rule)
     return std::wstring();
 }
 
+bool rule_blocked_by_running_browser(const Rule& rule,
+                                     const std::function<bool(const std::wstring&)>& is_running)
+{
+    const std::wstring browser = browser_process_for_rule(rule);
+    return !browser.empty() && is_running(browser);
+}
+
 bool rule_prefers_recycle_bin(const Rule& rule)
 {
     return rule.risk == RiskClass::Privacy || rule.risk == RiskClass::Aggressive;

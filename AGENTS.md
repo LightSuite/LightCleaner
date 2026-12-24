@@ -111,7 +111,9 @@ flagged and skipped without admin). Custom-drawn Windows 11 style UI (DirectWrit
   must stay enforced in scan and clean; never follow reparse points; never kill
   processes automatically (manual clean may prompt to close running apps whose
   targets are selected, then close them; schedules/auto-clean never close apps);
-  skip locked files and report them. Recycle Bin failures are
+  skip locked files and report them. Browser profile rules are skipped while
+  their browser process is running (cleaning live cache/Service Worker data
+  breaks pages until reload); Boost excludes them from its preview too. Recycle Bin failures are
   reported as failed, never escalated to permanent deletion. HKLM/HKCR/HKU/HKCC
   registry writes and machine-wide file rules are skipped without elevation.
   Aggressive/Winapp3 rules in batch (group) toggles require a confirmation.

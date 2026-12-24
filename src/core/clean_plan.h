@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,13 @@ bool reg_path_requires_admin(const std::wstring& key_path);
 // Which browser process must not be running while a privacy/session rule that
 // touches its profile is cleaned (empty when not browser-specific).
 std::wstring browser_process_for_rule(const Rule& rule);
+
+// True when the rule targets a browser profile whose process is currently
+// running (is_running is injected for testability). Cleaning browser caches or
+// service-worker data under a live browser leaves pages unstyled until reload,
+// so callers skip the rule unless they already closed the browser.
+bool rule_blocked_by_running_browser(const Rule& rule,
+                                    const std::function<bool(const std::wstring&)>& is_running);
 
 // True when the rule's cleanup should go through the Recycle Bin by default.
 bool rule_prefers_recycle_bin(const Rule& rule);
