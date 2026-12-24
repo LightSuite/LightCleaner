@@ -156,9 +156,14 @@ public:
         RECT excl_rule_card{};
         RECT excl_rule_list{};
         RECT excl_rule_scroll{};
-        // settings
+        // settings (scrollable cards)
         RECT set_card{};
         RECT set_scroll{};
+        RECT set_card_safety{};
+        RECT set_card_cleaning{};
+        RECT set_card_apps{};
+        RECT set_card_db{};
+        RECT set_card_about{};
         RECT set_session_guard{};
         RECT set_recycle{};
         RECT set_backups{};
@@ -171,7 +176,9 @@ public:
         RECT set_import_custom{};
         RECT set_import_winapp3{};
         RECT set_open_rules{};
+        RECT set_repo_link{};
         RECT set_about_link{};
+        int settings_content_h = 0;
     };
 
     struct ExpertRow {

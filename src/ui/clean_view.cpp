@@ -195,7 +195,9 @@ RECT MainWindow::std_row_rect(int flat_index) const
     for (int i = 0; i < static_cast<int>(std_flat_.size()); ++i) {
         int h = std_flat_[i].header ? s(30) : s(58);
         if (i == flat_index)
-            return RECT{ lt_.std_list.left + s(1), y, lt_.std_list.right - s(1), y + h };
+            // Rows stop before the scrollbar gutter so the Options button is
+            // never underneath the scrollbar.
+            return RECT{ lt_.std_list.left + s(1), y, lt_.std_list.right - s(24), y + h };
         y += h;
     }
     return RECT{ 0, 0, 0, 0 };
@@ -783,7 +785,7 @@ void MainWindow::paint_clean_standard(Canvas& c)
             continue; // skip partial rows (keeps cards clean)
         const StdRow& row = std_flat_[i];
         if (row.header) {
-            c.text(fonts_.section, row.label, RECT{ r.left + s(20), r.top, r.right - s(20), r.bottom },
+            c.text(fonts_.section, row.label, RECT{ r.left + s(14), r.top, r.right - s(20), r.bottom },
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
             continue;
         }
@@ -827,7 +829,7 @@ void MainWindow::paint_clean_standard(Canvas& c)
             pills.push_back(RECT{ pills_base.left + k * (pill_w + pill_gap), pills_base.top,
                                   pills_base.left + k * (pill_w + pill_gap) + pill_w, pills_base.bottom });
         int size_right = pills_base.left - s(16);
-        RECT size_rect{ std::max(static_cast<int>(r.left) + s(20), size_right - s(96)), r.top + s(8), size_right, r.top + s(28) };
+        RECT size_rect{ std::max(static_cast<int>(r.left) + s(14), size_right - s(96)), r.top + s(8), size_right, r.top + s(28) };
         RECT items_rect{ size_rect.left, r.top + s(28), size_right, r.top + s(46) };
 
         // Scan totals for enabled rules of this group (only requested scans).
@@ -849,7 +851,7 @@ void MainWindow::paint_clean_standard(Canvas& c)
         }
 
         // App name + Custom badge + description.
-        int name_x = r.left + s(20);
+        int name_x = r.left + s(14);
         c.text(fonts_.body_strong, g.name, RECT{ name_x, r.top + s(6), std::max(name_x + s(40), static_cast<int>(size_rect.left) - s(8)), r.top + s(28) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
         if (level == -1) {

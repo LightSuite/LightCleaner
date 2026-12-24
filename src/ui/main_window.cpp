@@ -579,31 +579,77 @@ void MainWindow::relayout()
         lt_.excl_rule_scroll = RECT{ lt_.excl_rule_list.right - s(16), lt_.excl_rule_list.top + s(2),
                                      lt_.excl_rule_list.right - s(4), lt_.excl_rule_list.bottom - s(4) };
     } else if (page_ == PageSettings) {
+        // Windows 11 Settings style: scrollable cards with title + description
+        // rows. All rects are derived here from settings_scroll_ so paint and
+        // hit-testing always agree.
+        const int head_h = s(36);
+        const int row_h = s(56);
+        const int card_gap = s(10);
+        const int card_safety_h = head_h + 3 * row_h + s(10);
+        const int card_cleaning_h = head_h + 2 * row_h + s(10);
+        const int card_apps_h = head_h + 2 * row_h + s(10);
+        const int card_db_h = head_h + s(44) + 3 * s(34) + s(12);
+        const int card_about_h = head_h + s(134);
+        const int content_h = s(14) + card_safety_h + card_gap + card_cleaning_h + card_gap + card_apps_h +
+                              card_gap + card_db_h + card_gap + card_about_h + s(14);
+        lt_.settings_content_h = content_h;
+        const int view_h = bottom - top;
+        const int max_scroll = std::max(0, content_h - view_h);
+        if (settings_scroll_ > max_scroll)
+            settings_scroll_ = max_scroll;
+        if (settings_scroll_ < 0)
+            settings_scroll_ = 0;
         lt_.set_card = RECT{ cx0, top, cx1, bottom };
-        lt_.set_scroll = RECT{ lt_.set_card.right - s(16), top + s(4), lt_.set_card.right - s(6), bottom - s(4) };
-        const int px = cx0 + s(24);
-        int y = top + s(18) - settings_scroll_;
-        lt_.set_session_guard = RECT{ px, y, px + s(26), y + s(24) };
-        y += s(34);
-        lt_.set_recycle = RECT{ px, y, px + s(26), y + s(24) };
-        y += s(34);
-        lt_.set_backups = RECT{ px, y, px + s(26), y + s(24) };
-        y += s(34);
-        lt_.set_show_undetected = RECT{ px, y, px + s(26), y + s(24) };
-        y += s(34);
-        lt_.set_tray = RECT{ px, y, px + s(26), y + s(24) };
-        y += s(34);
-        lt_.set_autostart = RECT{ px, y, px + s(26), y + s(24) };
-        y += s(34);
-        lt_.set_log_minus = RECT{ px, y, px + s(28), y + s(28) };
-        lt_.set_log_val = RECT{ px + s(28), y, px + s(76), y + s(28) };
-        lt_.set_log_plus = RECT{ px + s(76), y, px + s(104), y + s(28) };
-        y += s(28) + s(18);
-        lt_.set_import_custom = RECT{ px, y, px + s(152), y + s(30) };
-        lt_.set_import_winapp3 = RECT{ lt_.set_import_custom.right + s(8), y, lt_.set_import_custom.right + s(8) + s(152), y + s(30) };
-        lt_.set_open_rules = RECT{ lt_.set_import_winapp3.right + s(8), y, lt_.set_import_winapp3.right + s(8) + s(140), y + s(30) };
-        y += s(30) + s(96);
-        lt_.set_about_link = RECT{ px, y, px + s(200), y + s(28) };
+        lt_.set_scroll = RECT{ cx1 - s(16), top + s(4), cx1 - s(6), bottom - s(4) };
+        const int bx = cx0 + s(18);
+        auto place_check = [&](RECT& box, int row_top) {
+            box = RECT{ bx, row_top + s(18), bx + s(20), row_top + s(38) };
+        };
+        int y = top + s(14) - settings_scroll_;
+        lt_.set_card_safety = RECT{ cx0, y, cx1, y + card_safety_h };
+        int ry = lt_.set_card_safety.top + head_h;
+        place_check(lt_.set_session_guard, ry);
+        place_check(lt_.set_recycle, ry + row_h);
+        place_check(lt_.set_backups, ry + 2 * row_h);
+        y = lt_.set_card_safety.bottom + card_gap;
+
+        lt_.set_card_cleaning = RECT{ cx0, y, cx1, y + card_cleaning_h };
+        ry = lt_.set_card_cleaning.top + head_h;
+        place_check(lt_.set_show_undetected, ry);
+        {
+            const int st_w = s(28), st_val = s(52);
+            const int sx = cx1 - s(20) - (st_w * 2 + st_val);
+            const int sy = ry + row_h + s(16);
+            lt_.set_log_minus = RECT{ sx, sy, sx + st_w, sy + s(28) };
+            lt_.set_log_val = RECT{ sx + st_w, sy, sx + st_w + st_val, sy + s(28) };
+            lt_.set_log_plus = RECT{ sx + st_w + st_val, sy, sx + st_w * 2 + st_val, sy + s(28) };
+        }
+        y = lt_.set_card_cleaning.bottom + card_gap;
+
+        lt_.set_card_apps = RECT{ cx0, y, cx1, y + card_apps_h };
+        ry = lt_.set_card_apps.top + head_h;
+        place_check(lt_.set_tray, ry);
+        place_check(lt_.set_autostart, ry + row_h);
+        y = lt_.set_card_apps.bottom + card_gap;
+
+        lt_.set_card_db = RECT{ cx0, y, cx1, y + card_db_h };
+        {
+            const int by = lt_.set_card_db.top + head_h + s(2);
+            lt_.set_import_custom = RECT{ bx, by, bx + s(164), by + s(32) };
+            lt_.set_import_winapp3 = RECT{ lt_.set_import_custom.right + s(8), by,
+                                           lt_.set_import_custom.right + s(8) + s(164), by + s(32) };
+            lt_.set_open_rules = RECT{ lt_.set_import_winapp3.right + s(8), by,
+                                       lt_.set_import_winapp3.right + s(8) + s(148), by + s(32) };
+        }
+        y = lt_.set_card_db.bottom + card_gap;
+
+        lt_.set_card_about = RECT{ cx0, y, cx1, y + card_about_h };
+        {
+            const int link_y = lt_.set_card_about.top + head_h + s(22) + s(22) + s(24);
+            lt_.set_repo_link = RECT{ bx, link_y, bx + s(176), link_y + s(30) };
+            lt_.set_about_link = RECT{ lt_.set_repo_link.right + s(8), link_y,
+                                       lt_.set_repo_link.right + s(8) + s(176), link_y + s(30) };
+        }
     }
 }
 

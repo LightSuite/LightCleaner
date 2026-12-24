@@ -86,8 +86,19 @@ Any UI change is incomplete until this gate passes.
 - **Global All apps bar**: shows the common level, or `Custom per-app
   selection`; `global_std_level()` compares exact enabled sets per app so
   session-only apps at level 2 do not spoof "mixed".
-- **No overlapping text in Settings**: keep the `ABOUT` header and about lines
-  below the import info block and the link button (verified visually).
+- **Settings is a card stack, not a flat list** (Windows 11 Settings style):
+  scrollable viewport (`lt_.set_card`) with cards `PRIVACY & SAFETY`,
+  `CLEANING RULES`, `APPLICATION`, `RULE DATABASE`, `ABOUT`; each option row
+  has a 20 px checkbox, bold title and a small secondary description, with
+  hairline dividers between rows. Cards fully inside the viewport draw their
+  content; partially visible cards draw only a clipped background so text
+  never bleeds over the header or neighbouring cards. Wheel + scrollbar gutter
+  scroll by `settings_scroll_` and call `relayout()`. Clicking anywhere on an
+  option row toggles it. The `ABOUT` card credits Daniel Khadour and links the
+  GitHub repository and the Winapp2.ini project.
+- **Standard Clean rows reserve a 24 px right gutter** (`std_row_rect` right =
+  `std_list.right - s(24)`) so the `Options` button is never underneath the
+  scrollbar; text padding inside rows is 14 px.
 
 ## Mandatory Visual Gate
 

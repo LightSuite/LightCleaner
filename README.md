@@ -17,10 +17,19 @@
   <a href="#features">Features</a> -
   <a href="#safety">Safety</a> -
   <a href="#usage">Usage</a> -
+  <a href="#screenshots">Screenshots</a> -
   <a href="#building">Building</a>
+</p>
+<p align="center">
+  Created by <strong>Daniel Khadour</strong> ·
+  <a href="https://github.com/LightSuite/LightCleaner">github.com/LightSuite/LightCleaner</a>
 </p>
 
 Native C++17 / Win32 portable toolkit with a custom light/dark UI following the Windows accent, DirectWrite text, parallel scanning and a single executable with the curated rules and the Winapp2.ini database embedded.
+
+<p align="center">
+  <img src="docs/screenshots/main.png" alt="LightCleaner - Clean page, Standard mode" width="820">
+</p>
 
 ## Features
 
@@ -53,6 +62,12 @@ LightCleaner is built around one rule: **never sign the user out**. Cookies, loc
 - Command line: `--version`, `--quit`, `--auto-clean --profile "<name>" [--quiet]`, `--analyze [--profile "<name>"] --json <path>`.
 - Data lives in `%APPDATA%\LightCleaner` (`config.ini`, `logs\`, `backups\registry\`, optional `rules\custom.ini`, `winapp3.ini`).
 
+## Screenshots
+
+![Clean - Standard mode](docs/screenshots/main.png)
+
+![Expert tree, per-app Options window and Settings](docs/screenshots/collage.png)
+
 ## Building
 
 Requires MinGW-w64 `g++` and `windres` (UCRT64 toolchain) in `PATH`.
@@ -69,5 +84,6 @@ Builds `build\LightCleaner.exe` and `build\LightCleaner-tests.exe`, runs the tes
 
 ## Credits
 
+- Created by **Daniel Khadour** — [LightSuite/LightCleaner](https://github.com/LightSuite/LightCleaner).
 - Winapp2.ini snapshot from [MoscaDotTo/Winapp2](https://github.com/MoscaDotTo/Winapp2), licensed CC-BY-SA-4.0 (see `data/WINAPP2-NOTICE.txt`). Loaded as declarative data only.
 - LightCleaner is MIT licensed (see `LICENSE`).

@@ -694,8 +694,12 @@ LightCleaner/
 14. Public-repo hygiene: nothing machine-specific is committed - no personal
     paths, user names, installed-app lists, config/log/test output or
     unsanitized screenshots. Runtime paths come only from env vars/shell known
-    folders; tests use temp sandboxes; docs/screenshots keeps only the
-    generated app icon until sanitized captures are produced.
+    folders; tests use temp sandboxes; `docs/screenshots/` holds the generated
+    app icon plus sanitized captures produced from a fresh default profile
+    (`main.png`, `collage.png`).
+15. Credits (2026-12-24): project created by Daniel Khadour; repository
+    `https://github.com/LightSuite/LightCleaner`. Attribution appears in the
+    README, LICENSE and Settings > About card.
 
 ## 13. Pending checklist (active)
 

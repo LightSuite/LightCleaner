@@ -126,114 +126,218 @@ void MainWindow::settings_open_rules_folder()
 
 void MainWindow::paint_settings(Canvas& c)
 {
-    const RECT card = lt_.set_card;
-    c.boxed(card.left, card.top, card.right, card.bottom, s(8), theme_.card, theme_.border);
+    const RECT view = lt_.set_card;
     const AppSettings& st = model_.settings;
+    const int head_h = s(36);
+    const int row_h = s(56);
+    const int pad_x = s(18);
 
-    paint_check_row(c, RECT{ lt_.set_session_guard.left, lt_.set_session_guard.top - s(3), card.right - s(24), lt_.set_session_guard.bottom + s(3) },
-                    lt_.set_session_guard, L"Session Guard \u2014 confirm before enabling sign-in rules; never scheduled", st.session_guard);
-    paint_check_row(c, RECT{ lt_.set_recycle.left, lt_.set_recycle.top - s(3), card.right - s(24), lt_.set_recycle.bottom + s(3) },
-                    lt_.set_recycle, L"Move user data deletions (privacy and aggressive rules) to the Recycle Bin", st.recycle_user_data);
-    paint_check_row(c, RECT{ lt_.set_backups.left, lt_.set_backups.top - s(3), card.right - s(24), lt_.set_backups.bottom + s(3) },
-                    lt_.set_backups, L"Keep registry backups (.reg export before every registry key delete)", st.keep_registry_backups);
-    paint_check_row(c, RECT{ lt_.set_show_undetected.left, lt_.set_show_undetected.top - s(3), card.right - s(24), lt_.set_show_undetected.bottom + s(3) },
-                    lt_.set_show_undetected, L"Show undetected Winapp2.ini entries in Expert mode", st.show_undetected);
-    paint_check_row(c, RECT{ lt_.set_tray.left, lt_.set_tray.top - s(3), card.right - s(24), lt_.set_tray.bottom + s(3) },
-                    lt_.set_tray, L"Close to tray instead of quitting", st.tray_on_close);
-    paint_check_row(c, RECT{ lt_.set_autostart.left, lt_.set_autostart.top - s(3), card.right - s(24), lt_.set_autostart.bottom + s(3) },
-                    lt_.set_autostart, L"Start LightCleaner with Windows (starts minimized in the tray)", st.autostart);
+    // Draws the card only when it is fully inside the viewport; partially
+    // visible cards are clipped as plain background so text never bleeds into
+    // the header or neighbouring cards while scrolling.
+    auto begin_card = [&](RECT card, const wchar_t* header) -> bool {
+        if (card.bottom <= view.top || card.top >= view.bottom)
+            return false;
+        RECT clipped{ card.left, std::max(card.top, view.top), card.right, std::min(card.bottom, view.bottom) };
+        c.boxed(clipped.left, clipped.top, clipped.right, clipped.bottom, s(8), theme_.card, theme_.border);
+        const bool fully_visible = card.top >= view.top && card.bottom <= view.bottom;
+        if (fully_visible) {
+            c.text(fonts_.section, header, RECT{ card.left + pad_x, card.top + s(10), card.right - pad_x, card.top + s(28) },
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
+        }
+        return fully_visible;
+    };
 
-    paint_stepper(c, lt_.set_log_minus, lt_.set_log_val, lt_.set_log_plus, std::to_wstring(st.log_keep_days), mouse_);
-    c.text(fonts_.small, L"days of clean logs and registry backups kept (0 = keep all)",
-           RECT{ lt_.set_log_plus.right + s(12), lt_.set_log_minus.top, card.right - s(24), lt_.set_log_minus.bottom },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+    auto option_row = [&](RECT card, RECT box, const wchar_t* title, const wchar_t* desc, bool checked,
+                          bool checked_is_tri = false) {
+        const int row_top = box.top - s(18);
+        RECT row{ card.left + s(2), row_top, card.right - s(2), row_top + row_h };
+        const bool hover = rect_contains(row, mouse_);
+        if (hover)
+            c.round_fill(row.left, row.top + s(1), row.right, row.bottom - s(1), s(6), style_hover_card(theme_));
+        paint_check(c, box, checked, checked_is_tri, false, hover);
+        c.text(fonts_.body_strong, title,
+               RECT{ box.right + s(12), row_top + s(9), card.right - pad_x, row_top + s(29) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
+        c.text(fonts_.small, desc,
+               RECT{ box.right + s(12), row_top + s(28), card.right - pad_x, row_top + s(47) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+    };
 
-    c.text(fonts_.section, L"RULE DATABASE",
-           RECT{ lt_.set_import_custom.left, lt_.set_import_custom.top - s(18), card.right - s(24), lt_.set_import_custom.top - s(2) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
-    paint_btn(c, lt_.set_import_custom, L"Import custom rules...", ButtonKind::Neutral,
-              rect_contains(lt_.set_import_custom, mouse_));
-    paint_btn(c, lt_.set_import_winapp3, L"Import Winapp3.ini...", ButtonKind::Neutral,
-              rect_contains(lt_.set_import_winapp3, mouse_));
-    paint_btn(c, lt_.set_open_rules, L"Open rules folder", ButtonKind::Neutral,
-              rect_contains(lt_.set_open_rules, mouse_));
+    auto row_divider = [&](RECT card, RECT box) {
+        const int row_top = box.top - s(18);
+        const int y = row_top + row_h;
+        if (y < card.bottom - s(8))
+            c.fill_rect(card.left + pad_x, y - 1, card.right - pad_x, y, blend_color(theme_.card, theme_.border, 0.75));
+    };
 
-    int x0 = lt_.set_import_custom.left;
-    int x1 = card.right - s(24);
-    int y = lt_.set_import_custom.bottom + s(10);
-    std::wstring bundled = L"Bundled Winapp2.ini \u00B7 version " +
-                           (model_.meta.winapp2_version.empty() ? L"?" : model_.meta.winapp2_version) + L" \u00B7 " +
-                           std::to_wstring(model_.meta.winapp2_entries) + L" entries \u00B7 " +
-                           std::to_wstring(model_.meta.detected_count) + L" detected on this PC \u00B7 builtin rules: " +
-                           std::to_wstring(model_.meta.builtin_entries);
-    c.text(fonts_.small, bundled, RECT{ x0, y, x1, y + s(18) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
-    y += s(20);
-    std::wstring custom = model_.sources.custom_loaded
-                              ? (L"Custom rules: " + std::to_wstring(model_.sources.custom_entries) + L" loaded from " +
-                                 model_.sources.custom_path)
-                              : L"Custom rules: none (import a Winapp2-syntax .ini to add your own entries)";
-    c.text(fonts_.small, custom, RECT{ x0, y, x1, y + s(18) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
-    y += s(20);
-    std::wstring w3 = model_.sources.winapp3_loaded
-                          ? (L"Winapp3.ini: " + std::to_wstring(model_.sources.winapp3_entries) +
-                             L" aggressive rule(s) imported (Expert mode + confirmation only)")
-                          : L"Winapp3.ini: not imported (aggressive power-user rules stay out of the app)";
-    c.text(fonts_.small, w3, RECT{ x0, y, x1, y + s(18) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+    // ---- Safety & privacy -------------------------------------------------
+    if (begin_card(lt_.set_card_safety, L"PRIVACY & SAFETY")) {
+        option_row(lt_.set_card_safety, lt_.set_session_guard, L"Session Guard",
+                   L"Confirm before enabling sign-in rules and never include them in schedules.", st.session_guard);
+        row_divider(lt_.set_card_safety, lt_.set_session_guard);
+        option_row(lt_.set_card_safety, lt_.set_recycle, L"Recycle Bin for user data",
+                   L"Privacy and aggressive file deletions go to the Recycle Bin instead of being deleted permanently.",
+                   st.recycle_user_data);
+        row_divider(lt_.set_card_safety, lt_.set_recycle);
+        option_row(lt_.set_card_safety, lt_.set_backups, L"Registry backups",
+                   L"Export a .reg backup before every registry key or value delete.", st.keep_registry_backups);
+    }
 
-    c.text(fonts_.section, L"ABOUT",
-           RECT{ lt_.set_about_link.left, lt_.set_about_link.top - s(20), card.right - s(24), lt_.set_about_link.top - s(4) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
-    paint_btn(c, lt_.set_about_link, L"Open Winapp2 project", ButtonKind::Link,
-              rect_contains(lt_.set_about_link, mouse_));
-    c.text(fonts_.small,
-           L"LightCleaner v" LIGHTCLEANER_VERSION_WIDE
-           L" \u2014 safe, fast Windows cleaner, scheduler, startup manager and uninstaller. No telemetry.",
-           RECT{ x0, lt_.set_about_link.bottom + s(2), x1, lt_.set_about_link.bottom + s(20) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
-    c.text(fonts_.small,
-           L"Winapp2.ini snapshot from github.com/MoscaDotTo/Winapp2, licensed CC-BY-SA-4.0. Loaded as data only.",
-           RECT{ x0, lt_.set_about_link.bottom + s(20), x1, lt_.set_about_link.bottom + s(38) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+    // ---- Cleaning rules ---------------------------------------------------
+    if (begin_card(lt_.set_card_cleaning, L"CLEANING RULES")) {
+        option_row(lt_.set_card_cleaning, lt_.set_show_undetected, L"Show undetected Winapp2.ini entries",
+                   L"Expert mode only. Entries that do not match this PC stay hidden by default.", st.show_undetected);
+        row_divider(lt_.set_card_cleaning, lt_.set_show_undetected);
+        const int row_top = lt_.set_card_cleaning.top + head_h + row_h;
+        RECT row{ lt_.set_card_cleaning.left + s(2), row_top, lt_.set_card_cleaning.right - s(2), row_top + row_h };
+        const bool hover = rect_contains(row, mouse_);
+        if (hover)
+            c.round_fill(row.left, row.top + s(1), row.right, row.bottom - s(1), s(6), style_hover_card(theme_));
+        c.text(fonts_.body_strong, L"Log & backup retention",
+               RECT{ lt_.set_session_guard.right + s(12), row_top + s(9), lt_.set_log_minus.left - s(12), row_top + s(29) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
+        c.text(fonts_.small, L"Days of CSV clean logs and registry backups to keep (0 = keep all).",
+               RECT{ lt_.set_session_guard.right + s(12), row_top + s(28), lt_.set_log_minus.left - s(12), row_top + s(47) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+        paint_stepper(c, lt_.set_log_minus, lt_.set_log_val, lt_.set_log_plus, std::to_wstring(st.log_keep_days), mouse_);
+        c.text(fonts_.small, L"days", RECT{ lt_.set_log_plus.right + s(8), lt_.set_log_plus.top, lt_.set_card_cleaning.right - pad_x, lt_.set_log_plus.bottom },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
+    }
+
+    // ---- Application ------------------------------------------------------
+    if (begin_card(lt_.set_card_apps, L"APPLICATION")) {
+        option_row(lt_.set_card_apps, lt_.set_tray, L"Close to tray",
+                   L"Closing the window keeps LightCleaner running in the notification area.", st.tray_on_close);
+        row_divider(lt_.set_card_apps, lt_.set_tray);
+        option_row(lt_.set_card_apps, lt_.set_autostart, L"Start with Windows",
+                   L"Launch LightCleaner minimized in the tray at sign-in (current-user Run key).", st.autostart);
+    }
+
+    // ---- Rule database ----------------------------------------------------
+    if (begin_card(lt_.set_card_db, L"RULE DATABASE")) {
+        paint_btn(c, lt_.set_import_custom, L"Import custom rules...", ButtonKind::Neutral,
+                  rect_contains(lt_.set_import_custom, mouse_));
+        paint_btn(c, lt_.set_import_winapp3, L"Import Winapp3.ini...", ButtonKind::Neutral,
+                  rect_contains(lt_.set_import_winapp3, mouse_));
+        paint_btn(c, lt_.set_open_rules, L"Open rules folder", ButtonKind::Neutral,
+                  rect_contains(lt_.set_open_rules, mouse_));
+
+        const int label_x0 = lt_.set_card_db.left + pad_x;
+        const int label_x1 = label_x0 + s(164);
+        const int val_x0 = label_x1 + s(10);
+        const int val_x1 = lt_.set_card_db.right - pad_x;
+        int y = lt_.set_card_db.top + head_h + s(46);
+        auto info_row = [&](const wchar_t* label, const std::wstring& value) {
+            c.text(fonts_.small_strong, label, RECT{ label_x0, y, label_x1, y + s(30) },
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+            c.text(fonts_.small, value, RECT{ val_x0, y, val_x1, y + s(30) },
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
+            y += s(34);
+        };
+        const std::wstring bundled =
+            L"version " + (model_.meta.winapp2_version.empty() ? std::wstring(L"?") : model_.meta.winapp2_version) +
+            L" \u00B7 " + std::to_wstring(model_.meta.winapp2_entries) + L" entries \u00B7 " +
+            std::to_wstring(model_.meta.detected_count) + L" detected on this PC \u00B7 " +
+            std::to_wstring(model_.meta.builtin_entries) + L" built-in rules";
+        info_row(L"Bundled Winapp2.ini", bundled);
+        const std::wstring custom =
+            model_.sources.custom_loaded
+                ? std::to_wstring(model_.sources.custom_entries) + L" rule(s) loaded from " + model_.sources.custom_path
+                : L"None \u2014 import a Winapp2-syntax .ini to add your own entries";
+        info_row(L"Custom rules", custom);
+        const std::wstring w3 =
+            model_.sources.winapp3_loaded
+                ? std::to_wstring(model_.sources.winapp3_entries) +
+                      L" aggressive rule(s) imported (Expert mode + confirmation only)"
+                : L"Not imported (aggressive power-user rules stay out of the app)";
+        info_row(L"Winapp3.ini", w3);
+    }
+
+    // ---- About & credits --------------------------------------------------
+    if (begin_card(lt_.set_card_about, L"ABOUT")) {
+        const RECT card = lt_.set_card_about;
+        const int tx = card.left + pad_x;
+        const int tx1 = card.right - pad_x;
+        const int ty = card.top + head_h;
+        c.text(fonts_.body_strong, L"LightCleaner v" LIGHTCLEANER_VERSION_WIDE,
+               RECT{ tx, ty, tx1, ty + s(22) }, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
+        c.text(fonts_.small, L"Safe, fast Windows cleaner, scheduler, startup manager and uninstaller. No telemetry.",
+               RECT{ tx, ty + s(22), tx1, ty + s(40) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+        c.text(fonts_.small_strong, L"Created by Daniel Khadour",
+               RECT{ tx, ty + s(44), tx1, ty + s(62) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.accent);
+        paint_btn(c, lt_.set_repo_link, L"GitHub repository", ButtonKind::Link,
+                  rect_contains(lt_.set_repo_link, mouse_));
+        paint_btn(c, lt_.set_about_link, L"Winapp2.ini project", ButtonKind::Link,
+                  rect_contains(lt_.set_about_link, mouse_));
+        c.text(fonts_.small,
+               L"Winapp2.ini snapshot from MoscaDotTo/Winapp2 (CC-BY-SA-4.0). LightCleaner is MIT licensed.",
+               RECT{ tx, lt_.set_repo_link.bottom + s(8), tx1, lt_.set_repo_link.bottom + s(26) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+    }
+
+    // ---- Scrollbar --------------------------------------------------------
+    const int view_h = std::max(1, static_cast<int>(view.bottom - view.top));
+    if (lt_.settings_content_h > view_h) {
+        const bool hover = rect_contains(RECT{ view.right - s(20), view.top, view.right, view.bottom }, mouse_);
+        draw_scrollbar(c, lt_.set_scroll, lt_.settings_content_h, view_h, settings_scroll_, hover, false, theme_);
+    }
 }
 
 bool MainWindow::mouse_settings_down(POINT pt)
 {
     focus_ = FocusNone;
-    if (rect_contains(lt_.set_session_guard, pt)) {
+    // Scrollbar gutter.
+    if (rect_contains(RECT{ lt_.set_card.right - s(20), lt_.set_card.top, lt_.set_card.right, lt_.set_card.bottom }, pt)) {
+        const int view_h = std::max(1, static_cast<int>(lt_.set_card.bottom - lt_.set_card.top));
+        if (lt_.settings_content_h > view_h) {
+            settings_scroll_ = scrollbar_offset_from_point(lt_.set_scroll, pt, lt_.settings_content_h, view_h, settings_scroll_);
+            relayout();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        return true;
+    }
+    // Option rows: any click inside the row toggles its checkbox.
+    auto hit_row = [&](RECT card, RECT box) {
+        RECT row{ card.left + s(2), box.top - s(18), card.right - s(2), box.top - s(18) + s(56) };
+        return rect_contains(row, pt);
+    };
+    if (hit_row(lt_.set_card_safety, lt_.set_session_guard)) {
         settings_toggle_option(0);
         return true;
     }
-    if (rect_contains(lt_.set_recycle, pt)) {
+    if (hit_row(lt_.set_card_safety, lt_.set_recycle)) {
         settings_toggle_option(1);
         return true;
     }
-    if (rect_contains(lt_.set_backups, pt)) {
+    if (hit_row(lt_.set_card_safety, lt_.set_backups)) {
         settings_toggle_option(2);
         return true;
     }
-    if (rect_contains(lt_.set_show_undetected, pt)) {
+    if (hit_row(lt_.set_card_cleaning, lt_.set_show_undetected)) {
         settings_toggle_option(3);
         return true;
     }
-    if (rect_contains(lt_.set_tray, pt)) {
+    if (hit_row(lt_.set_card_apps, lt_.set_tray)) {
         settings_toggle_option(4);
         return true;
     }
-    if (rect_contains(lt_.set_autostart, pt)) {
+    if (hit_row(lt_.set_card_apps, lt_.set_autostart)) {
         settings_toggle_option(5);
         return true;
     }
     if (rect_contains(lt_.set_log_minus, pt)) {
         model_.settings.log_keep_days = std::max(0, model_.settings.log_keep_days - 5);
         persist_settings();
+        InvalidateRect(hwnd_, nullptr, FALSE);
         return true;
     }
     if (rect_contains(lt_.set_log_plus, pt)) {
         model_.settings.log_keep_days = std::min(365, model_.settings.log_keep_days + 5);
         persist_settings();
+        InvalidateRect(hwnd_, nullptr, FALSE);
         return true;
     }
     if (rect_contains(lt_.set_import_custom, pt)) {
@@ -246,6 +350,10 @@ bool MainWindow::mouse_settings_down(POINT pt)
     }
     if (rect_contains(lt_.set_open_rules, pt)) {
         settings_open_rules_folder();
+        return true;
+    }
+    if (rect_contains(lt_.set_repo_link, pt)) {
+        ShellExecuteW(hwnd_, L"open", L"https://github.com/LightSuite/LightCleaner", nullptr, nullptr, SW_SHOWNORMAL);
         return true;
     }
     if (rect_contains(lt_.set_about_link, pt)) {
@@ -263,7 +371,10 @@ bool MainWindow::mouse_settings_move(POINT pt)
 
 bool MainWindow::wheel_settings(int delta, POINT pt)
 {
-    (void)delta;
-    (void)pt;
-    return false;
+    const int lines = delta / WHEEL_DELTA;
+    if (lines == 0 || !rect_contains(lt_.set_card, pt))
+        return false;
+    settings_scroll_ -= lines * s(72);
+    relayout();
+    return true;
 }

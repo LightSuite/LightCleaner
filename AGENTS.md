@@ -110,8 +110,11 @@ flagged and skipped without admin). Custom-drawn Windows 11 style UI (DirectWrit
   everything through `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%`, `%WinDir%`, shell
   known folders and env variables (`expand_env_vars`, `util.*`). Never commit
   machine-specific paths, user names, installed-app lists, registry dumps,
-  config/log/test output or unsanitized screenshots to the public repo;
-  screenshots added to docs must be captured from sanitized/empty test data.
+  config/log/test output or unsanitized screenshots to the public repo.
+  `docs/screenshots/main.png` and `collage.png` are captured from a fresh
+  default profile (no personal paths/usernames); never replace them with
+  captures of a real user profile. Credits (Daniel Khadour + repository link)
+  stay in the README, LICENSE and Settings > About card.
 - No admin required; no telemetry; no runtime network access.
 - UI: theme follows Windows light/dark + accent (no theme switch), 4/8/12/16
   spacing, >= 8 px gutters, distinct text hierarchy, custom dialogs, Fluent
