@@ -519,6 +519,26 @@ void test_classifier()
     CHECK(classify_ini(L"[Unnamed App *]\r\n"
                        L"FileKey1=%LocalAppData%\\UnnamedApp\\Cache|*|RECURSE\r\n") ==
           RiskClass::Privacy);
+    // Rebuildable-sounding external entries become Safe when no fingerprint
+    // matched: Winapp2 "Caches", "Logs", "Telemetry" etc. join level 1 and are
+    // deleted permanently (no Recycle Bin round-trip for rebuildable data).
+    CHECK(classify_ini(L"[Google Chrome Caches *]\r\n"
+                       L"FileKey1=%LocalAppData%\\Google\\Chrome\\User Data\\*\\*Cache*|*|REMOVESELF\r\n") ==
+          RiskClass::Safe);
+    CHECK(classify_ini(L"[Microsoft Edge Telemetry *]\r\n"
+                       L"FileKey1=%LocalAppData%\\Microsoft\\Edge\\User Data\\*\\*Cache*|*|REMOVESELF\r\n") ==
+          RiskClass::Safe);
+    CHECK(classify_ini(L"[Windows Error Reporting *]\r\n"
+                       L"FileKey1=%LocalAppData%\\Microsoft\\Windows\\WER\\ReportQueue|*|RECURSE\r\n") ==
+          RiskClass::Safe);
+    // Warning=, history fingerprints and user-content targets still block Safe.
+    CHECK(classify_ini(L"[Cached History *]\r\nWarning=Careful\r\n"
+                       L"FileKey1=%LocalAppData%\\Foo\\Cache|*|RECURSE\r\n") == RiskClass::Privacy);
+    CHECK(classify_ini(L"[Cache History *]\r\n"
+                       L"FileKey1=%LocalAppData%\\Foo\\Cache|History\r\n") == RiskClass::Privacy);
+    CHECK(classify_ini(L"[Docs Cache *]\r\n"
+                       L"FileKey1=%USERPROFILE%\\Documents\\Foo\\Cache|*|RECURSE\r\n") ==
+          RiskClass::Aggressive);
     CHECK(classify_ini(L"[Chrome History *]\r\nLangSecRef=3029\r\n"
                        L"FileKey1=%LocalAppData%\\Google\\Chrome\\User Data\\Default|History\r\n") ==
           RiskClass::Privacy);
@@ -900,13 +920,38 @@ void test_real_data()
     CHECK(result.invalid_entries == 0);
 
     bool found_dotnet = false;
+    int external_safe = 0;
+    bool chrome_cookies_session = false;
     for (const Rule& rule : result.rules) {
         if (rule.section == L".NET Framework") {
             found_dotnet = true;
             CHECK(!rule.file_keys.empty() || !rule.reg_keys.empty());
         }
-        if (rule.source != RuleSource::Builtin && !rule.explicit_risk)
-            CHECK_MSG(rule.risk != RiskClass::Safe, rule.section);
+        if (rule.source != RuleSource::Builtin && !rule.explicit_risk && rule.risk == RiskClass::Safe) {
+            // Only external entries whose name says rebuildable data (Caches,
+            // Logs, Telemetry, ...) may be Safe, and never with a Warning.
+            ++external_safe;
+            std::wstring name = rule.section + L" " + rule.display_name;
+            for (wchar_t& ch : name) {
+                if (ch >= L'A' && ch <= L'Z')
+                    ch = static_cast<wchar_t>(ch - L'A' + L'a');
+            }
+            const bool rebuildable_name =
+                name.find(L"cache") != std::wstring::npos || name.find(L"temporary") != std::wstring::npos ||
+                name.find(L"logs") != std::wstring::npos || name.find(L"log file") != std::wstring::npos ||
+                name.find(L"telemetry") != std::wstring::npos || name.find(L"crash") != std::wstring::npos ||
+                name.find(L"dump") != std::wstring::npos || name.find(L"thumbnail") != std::wstring::npos ||
+                name.find(L"diagnostic") != std::wstring::npos || name.find(L"error reporting") != std::wstring::npos;
+            CHECK_MSG(rebuildable_name && !rule.has_warning && rule.warning.empty(), rule.section);
+        }
+        if (rule.section == L"Google Chrome Web Browsing Cookies")
+            chrome_cookies_session = (rule.risk == RiskClass::Session);
+        if (rule.source != RuleSource::Builtin && !rule.explicit_risk) {
+            // Cookie/password entries must always stay in the Session class.
+            const std::wstring& sec = rule.section;
+            if (sec.find(L"Cookies") != std::wstring::npos || sec.find(L"Passwords") != std::wstring::npos)
+                CHECK_MSG(rule.risk == RiskClass::Session, sec);
+        }
         if (rule.source == RuleSource::Builtin) {
             std::vector<std::wstring> problems = validate_rule_targets(rule);
             CHECK_MSG(problems.empty(), rule.section + L": " +
@@ -914,6 +959,8 @@ void test_real_data()
         }
     }
     CHECK(found_dotnet);
+    CHECK_MSG(external_safe > 10, std::to_wstring(external_safe));
+    CHECK(chrome_cookies_session);
 }
 
 } // namespace

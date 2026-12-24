@@ -37,6 +37,7 @@ struct CleanShared {
     std::atomic<bool> finished{ false };
     int total = 0;
     std::atomic<int> current{ 0 };
+    std::atomic<size_t> items_done{ 0 };
     std::mutex name_mutex;
     std::wstring current_name;
     CleanReport report;
@@ -265,7 +266,8 @@ public:
     void start_analyze(const std::vector<size_t>& indices, const std::wstring& mode, bool clean_after);
     void start_clean();
     void cancel_clean();
-    void ensure_rule_scanned(size_t idx);
+    void schedule_auto_analyze();
+    void recompute_effective_totals() const;
     void on_scan_update(size_t generation, long long rule_index);
     void on_clean_update();
     void finish_clean();
@@ -402,9 +404,17 @@ public:
     size_t scan_run_gen_ = 0;
     bool scanning_ = false;
     bool clean_after_scan_ = false;
+    bool auto_analyze_pending_ = false;
     std::wstring active_mode_ = L"manual";
     int scan_done_count_ = 0;
     int scan_total_count_ = 0;
+    // Dedupe-aware per-rule sizes: when several checked rules match the same
+    // file/registry value (builtin rule + Winapp2 entry), only the first rule
+    // (lowest index) owns the item so totals and clean reports never count it
+    // twice.
+    mutable bool totals_dirty_ = true;
+    mutable std::vector<unsigned long long> effective_rule_bytes_;
+    mutable std::vector<size_t> effective_rule_items_;
 
     std::shared_ptr<CleanShared> clean_shared_;
     bool cleaning_ = false;

@@ -1,6 +1,7 @@
 #include "auto_clean.h"
 
 #include <algorithm>
+#include <unordered_set>
 #include <vector>
 
 #include "app_model.h"
@@ -55,14 +56,33 @@ int run_profile_clean(AppModel& model, const ScheduleProfile& profile, bool quie
         RuleScanResult scan;
     };
     std::vector<Job> jobs;
+    // Cross-rule dedupe: the same file/registry value matched by overlapping
+    // rules is cleaned once (first owning rule) so reports are accurate.
+    std::unordered_set<std::wstring> seen_items;
     for (size_t idx : indices) {
         const Rule& rule = model.rules[idx];
         if (rule.source == RuleSource::Winapp3 || rule.risk == RiskClass::Session || rule.risk == RiskClass::Aggressive)
             continue; // hard Session Guard for schedules
         RuleScanResult res = scan_rule(rule, model.settings.exclusions);
-        res.items.erase(std::remove_if(res.items.begin(), res.items.end(),
-                                       [](const ScanItem& it) { return !it.selected; }),
-                        res.items.end());
+        std::vector<ScanItem> unique_items;
+        unique_items.reserve(res.items.size());
+        for (ScanItem& it : res.items) {
+            if (!it.selected)
+                continue;
+            std::wstring key = it.path;
+            if (it.kind == ScanItem::Kind::RegValue) {
+                key.push_back(L'|');
+                key += it.value;
+            }
+            for (wchar_t& ch : key) {
+                if (ch >= L'A' && ch <= L'Z')
+                    ch = static_cast<wchar_t>(ch - L'A' + L'a');
+            }
+            if (!seen_items.insert(std::move(key)).second)
+                continue;
+            unique_items.push_back(std::move(it));
+        }
+        res.items = std::move(unique_items);
         if (res.items.empty())
             continue;
         Job job;

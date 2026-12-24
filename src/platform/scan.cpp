@@ -432,7 +432,7 @@ RuleScanResult scan_rule(const Rule& rule, const std::vector<std::wstring>& user
 }
 
 RuleCleanResult clean_rule(const Rule& rule, const RuleScanResult& scan, bool recycle_files,
-                           const std::wstring& backup_dir)
+                           const std::wstring& backup_dir, std::atomic<size_t>* progress)
 {
     RuleCleanResult res;
     const bool elevated = is_user_elevated();
@@ -445,6 +445,16 @@ RuleCleanResult clean_rule(const Rule& rule, const RuleScanResult& scan, bool re
 
     for (const auto& item : scan.items) {
         if (!item.selected) continue;
+        // Counts every processed item (including skipped/continue paths) when
+        // the loop iteration ends, for live UI progress inside large rules.
+        struct ItemTick {
+            std::atomic<size_t>* counter;
+            ~ItemTick()
+            {
+                if (counter)
+                    counter->fetch_add(1, std::memory_order_relaxed);
+            }
+        } item_tick{progress};
 
         if (item.kind == ScanItem::Kind::File || item.kind == ScanItem::Kind::Dir) {
             const bool is_dir = item.kind == ScanItem::Kind::Dir;

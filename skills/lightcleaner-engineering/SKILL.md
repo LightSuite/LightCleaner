@@ -124,6 +124,47 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
 - **UTF-8 JSON**: convert `std::string` UTF-8 to `std::wstring` with
   `MultiByteToWideChar`, never with the byte-range constructor.
 
+## Lessons from the 28.5 GB clean report (correctness + perceived speed)
+
+- **Cross-rule dedupe is mandatory**: builtin rules and Winapp2 entries overlap
+  heavily at level 2 (for example `builtin:windows.temp` and
+  `winapp2:Windows Temporary Files`, Edge/Crash dumps/History/etc.). Without
+  dedupe the same files are cleaned/attempted twice and the log double-counts
+  bytes (`TOTAL 28.5 GB` for ~15 GB of real data). Key = lowercased `path`
+  (plus `|value` for RegValue). The **first owning rule (lowest rule index)**
+  keeps the item:
+  - `clean_view.cpp start_clean()` filters duplicate items across jobs before
+    starting the thread;
+  - `auto_clean.cpp run_profile_clean()` does the same for scheduled runs;
+  - `MainWindow::recompute_effective_totals()` computes `effective_rule_bytes_`
+    / `effective_rule_items_` used by the footer, Standard rows, Expert rows and
+    the details pane (cached, recomputed lazily via `totals_dirty_`).
+- **Never enqueue invisible per-rule scans on selection changes**: toggling a
+  level or a checkbox only updates `enabled_rule_ids` and calls
+  `schedule_auto_analyze()`, which debounces (650 ms, timer id 3) a single
+  visible `start_analyze()` run (progress bar + Stop) and only when a scan
+  generation already exists. `start_analyze()` cancels timer 3. Explicit
+  Analyze/clean cancels the pending timer. This avoids ~120 silent scans plus
+  a second full Analyze when the user clicks Analyze right after.
+- **Rebuildable-named external rules are Safe** (`rule_looks_rebuildable` in
+  `rule_classifier.cpp`): if no session/privacy/aggressive fingerprint matched
+  and the rule has no `Warning=`, names containing cache/caches, temporary,
+  temp files/folder, logs, log file(s), crash reports, crash dumps, crashpad,
+  dumps, thumbnails, telemetry, diagnostics, error reporting classify as
+  `Safe`. They join level 1 Minimal and are deleted permanently (fast, frees
+  disk immediately) instead of going to the Recycle Bin. Tests assert that
+  every external Safe rule has a rebuildable name and that every
+  Cookies/Passwords entry stays Session.
+- **Clean progress must be visible**: `clean_rule(..., std::atomic<size_t>*
+  progress = nullptr)` increments per processed item (RAII tick inside the item
+  loop), `CleanShared::items_done` feeds the footer text
+  (`Cleaning · <rule> · N items (i/total)`), and timer 1 repaints the window
+  while `scanning_ || cleaning_` (previously the footer froze for the whole
+  duration of a long rule).
+- **QA lesson**: never delete logs by "modified in the last N minutes" when
+  restoring user state - it also deletes the user's real clean logs. Delete
+  only the exact QA artifacts created (specific filenames/timestamps).
+
 ## Definition of Done
 
 - [ ] `scripts\build.bat`: `TEST_OK <n> checks` and `BUILD_OK`, no warnings.

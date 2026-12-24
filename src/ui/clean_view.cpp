@@ -232,16 +232,60 @@ std::vector<size_t> MainWindow::all_enabled_available_rules() const
     return out;
 }
 
+// Recomputes per-rule deduped bytes/items: when several checked rules match the
+// same file or registry value (builtin rule + overlapping Winapp2 entry), only
+// the first owning rule (lowest index) is credited so totals and clean reports
+// never count an item twice.
+void MainWindow::recompute_effective_totals() const
+{
+    if (!totals_dirty_)
+        return;
+    totals_dirty_ = false;
+    effective_rule_bytes_.assign(model_.rules.size(), 0);
+    effective_rule_items_.assign(model_.rules.size(), 0);
+    if (scan_results_.size() != model_.rules.size())
+        return;
+    std::unordered_set<std::wstring> seen;
+    seen.reserve(4096);
+    for (size_t i = 0; i < model_.rules.size(); ++i) {
+        const Rule& rule = model_.rules[i];
+        if (!enabled_set_.count(rule.id))
+            continue;
+        if (i >= scan_result_valid_.size() || !scan_result_valid_[i] || i >= scan_requested_.size() ||
+            !scan_requested_[i])
+            continue;
+        const RuleScanResult& res = scan_results_[i];
+        for (const ScanItem& it : res.items) {
+            if (!it.selected)
+                continue;
+            std::wstring key = it.path;
+            if (it.kind == ScanItem::Kind::RegValue) {
+                key.push_back(L'|');
+                key += it.value;
+            }
+            for (wchar_t& ch : key) {
+                if (ch >= L'A' && ch <= L'Z')
+                    ch = static_cast<wchar_t>(ch - L'A' + L'a');
+            }
+            if (!seen.insert(std::move(key)).second)
+                continue;
+            effective_rule_bytes_[i] += it.size;
+            effective_rule_items_[i] += 1;
+        }
+    }
+}
+
 unsigned long long MainWindow::selected_scan_bytes(size_t* selected_rules) const
 {
+    recompute_effective_totals();
     unsigned long long bytes = 0;
     size_t count = 0;
     for (size_t i = 0; i < model_.rules.size(); ++i) {
         if (!enabled_set_.count(model_.rules[i].id) || !rule_is_available(model_.rules[i]))
             continue;
         ++count;
-        if (i < scan_results_.size() && scan_result_valid_[i])
-            bytes += scan_results_[i].bytes;
+        if (i < effective_rule_bytes_.size())
+            bytes += effective_rule_bytes_[i];
     }
     if (selected_rules)
         *selected_rules = count;
@@ -288,12 +332,13 @@ void MainWindow::toggle_rule(size_t idx, bool on, bool ask_confirm)
         }
         model_.set_enabled(rule.id, true, false);
         enabled_set_.insert(rule.id);
-        ensure_rule_scanned(idx);
     } else {
         model_.set_enabled(rule.id, false, false);
         enabled_set_.erase(rule.id);
     }
+    totals_dirty_ = true;
     persist_settings();
+    schedule_auto_analyze();
 }
 
 void MainWindow::set_rules_enabled(const std::vector<size_t>& indices, bool on, bool skip_session)
@@ -337,7 +382,6 @@ void MainWindow::set_rules_enabled(const std::vector<size_t>& indices, bool on, 
             if (!enabled_set_.count(rule.id)) {
                 model_.settings.enabled_rule_ids.push_back(rule.id);
                 enabled_set_.insert(rule.id);
-                ensure_rule_scanned(idx);
                 changed = true;
             }
         } else {
@@ -348,8 +392,11 @@ void MainWindow::set_rules_enabled(const std::vector<size_t>& indices, bool on, 
             }
         }
     }
-    if (changed)
+    if (changed) {
+        totals_dirty_ = true;
         persist_settings();
+        schedule_auto_analyze();
+    }
 }
 
 void MainWindow::apply_group_level_impl(size_t group_index, CleanLevel level)
@@ -366,14 +413,11 @@ void MainWindow::apply_group_level_impl(size_t group_index, CleanLevel level)
     }
     for (const std::wstring& id : change.enable_ids) {
         if (!enabled_set_.count(id)) {
-            int idx = model_.rule_index(id);
-            if (idx >= 0) {
-                model_.set_enabled(id, true, false);
-                enabled_set_.insert(id);
-                ensure_rule_scanned(static_cast<size_t>(idx));
-            }
+            model_.set_enabled(id, true, false);
+            enabled_set_.insert(id);
         }
     }
+    totals_dirty_ = true;
 }
 
 void MainWindow::apply_group_level(size_t group_index, CleanLevel level)
@@ -395,6 +439,7 @@ void MainWindow::apply_group_level(size_t group_index, CleanLevel level)
     }
     apply_group_level_impl(group_index, level);
     persist_settings();
+    schedule_auto_analyze();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -463,30 +508,25 @@ void MainWindow::apply_global_level(CleanLevel level)
     for (size_t i = 0; i < std_groups_.size(); ++i)
         apply_group_level_impl(i, level);
     persist_settings();
+    schedule_auto_analyze();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void MainWindow::ensure_rule_scanned(size_t idx)
+// Selection changes never kick off dozens of invisible single-rule scans.
+// After the user has analyzed at least once, a short debounce restarts one
+// visible Analyze run (progress bar + Stop) that covers the new selection.
+void MainWindow::schedule_auto_analyze()
 {
-    if (idx >= model_.rules.size() || scan_gen_ == 0 || scan_results_.size() != model_.rules.size())
-        return;
-    if (idx >= scan_requested_.size())
-        scan_requested_.resize(model_.rules.size(), false);
-    if (idx >= scan_result_valid_.size())
-        scan_result_valid_.resize(model_.rules.size(), false);
-    if (scan_result_valid_[idx])
-        return;
-    if (std::find(scan_run_indices_.begin(), scan_run_indices_.end(), idx) != scan_run_indices_.end() &&
-        scanning_ && scan_gen_ == scan_run_gen_)
-        return;
-    if (scan_requested_[idx] && scan_gen_ == scan_run_gen_ && scanning_)
-        return;
-    scan_requested_[idx] = true;
-    pool_.enqueue(idx, model_.rules[idx]);
+    if (scan_gen_ == 0)
+        return; // nothing analyzed yet: wait for an explicit Analyze click
+    auto_analyze_pending_ = true;
+    SetTimer(hwnd_, 3, 650, nullptr);
 }
 
 void MainWindow::start_analyze(const std::vector<size_t>& indices_in, const std::wstring& mode, bool clean_after)
 {
+    KillTimer(hwnd_, 3);
+    auto_analyze_pending_ = false;
     if (scanning_ || cleaning_)
         return;
     std::vector<size_t> indices;
@@ -503,6 +543,7 @@ void MainWindow::start_analyze(const std::vector<size_t>& indices_in, const std:
     scan_results_.assign(n, RuleScanResult{});
     scan_result_valid_.assign(n, false);
     scan_requested_.assign(n, false);
+    totals_dirty_ = true;
     for (size_t idx : indices)
         scan_requested_[idx] = true;
     scan_run_indices_ = indices;
@@ -534,6 +575,7 @@ void MainWindow::on_scan_update(size_t generation, long long rule_index)
             if (scan_result_valid_.size() != model_.rules.size())
                 scan_result_valid_.assign(model_.rules.size(), false);
             scan_result_valid_[idx] = true;
+            totals_dirty_ = true;
         }
         if (scanning_ && generation == scan_run_gen_) {
             for (size_t k = 0; k < scan_run_indices_.size(); ++k) {
@@ -565,6 +607,11 @@ void MainWindow::start_clean()
         RuleScanResult scan;
     };
     std::vector<Job> jobs;
+    // Cross-rule dedupe: a file or registry value matched by several checked
+    // rules (builtin rule + overlapping Winapp2 entries) is cleaned only once,
+    // by the first rule (lowest index), so reports never count it twice.
+    std::unordered_set<std::wstring> seen_items;
+    seen_items.reserve(4096);
     for (size_t idx = 0; idx < model_.rules.size() && idx < scan_results_.size(); ++idx) {
         if (!scan_requested_[idx] || !scan_result_valid_[idx])
             continue;
@@ -581,9 +628,25 @@ void MainWindow::start_clean()
             !enabled_set_.count(rule.id))
             continue;
         RuleScanResult scan = scan_results_[idx];
-        scan.items.erase(std::remove_if(scan.items.begin(), scan.items.end(),
-                                        [](const ScanItem& it) { return !it.selected; }),
-                         scan.items.end());
+        std::vector<ScanItem> unique_items;
+        unique_items.reserve(scan.items.size());
+        for (ScanItem& it : scan.items) {
+            if (!it.selected)
+                continue;
+            std::wstring key = it.path;
+            if (it.kind == ScanItem::Kind::RegValue) {
+                key.push_back(L'|');
+                key += it.value;
+            }
+            for (wchar_t& ch : key) {
+                if (ch >= L'A' && ch <= L'Z')
+                    ch = static_cast<wchar_t>(ch - L'A' + L'a');
+            }
+            if (!seen_items.insert(std::move(key)).second)
+                continue;
+            unique_items.push_back(std::move(it));
+        }
+        scan.items = std::move(unique_items);
         if (scan.items.empty())
             continue;
         Job job;
@@ -629,7 +692,7 @@ void MainWindow::start_clean()
             RuleCleanResult rr;
             try {
                 rr = clean_rule(jobs[static_cast<size_t>(i)].rule, jobs[static_cast<size_t>(i)].scan, recycle,
-                                backup_dir);
+                                backup_dir, &shared->items_done);
             } catch (...) {
                 rr.failed = 1;
                 rr.errors.push_back(L"Unexpected cleaning error.");
@@ -703,6 +766,7 @@ void MainWindow::finish_clean()
     // Scanned items are gone now; force a fresh analysis before the next clean.
     std::fill(scan_result_valid_.begin(), scan_result_valid_.end(), false);
     std::fill(scan_requested_.begin(), scan_requested_.end(), false);
+    totals_dirty_ = true;
     set_status(L"");
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -832,7 +896,9 @@ void MainWindow::paint_clean_standard(Canvas& c)
         RECT size_rect{ std::max(static_cast<int>(r.left) + s(14), size_right - s(96)), r.top + s(8), size_right, r.top + s(28) };
         RECT items_rect{ size_rect.left, r.top + s(28), size_right, r.top + s(46) };
 
-        // Scan totals for enabled rules of this group (only requested scans).
+        // Scan totals for enabled rules of this group (deduped across rules so
+        // overlapping builtin + Winapp2 rules are never counted twice).
+        recompute_effective_totals();
         unsigned long long bytes = 0;
         size_t items = 0;
         bool any_scanned = false;
@@ -842,11 +908,13 @@ void MainWindow::paint_clean_standard(Canvas& c)
             const Rule& rule = model_.rules[idx];
             if (!enabled_set_.count(rule.id) || !rule_is_available(rule))
                 continue;
-            if (idx < scan_results_.size() && idx < scan_requested_.size() && scan_requested_[idx] &&
+            if (idx < scan_requested_.size() && scan_requested_[idx] && idx < scan_result_valid_.size() &&
                 scan_result_valid_[idx]) {
                 any_scanned = true;
-                bytes += scan_results_[idx].bytes;
-                items += scan_results_[idx].file_count + scan_results_[idx].reg_count;
+                if (idx < effective_rule_bytes_.size()) {
+                    bytes += effective_rule_bytes_[idx];
+                    items += effective_rule_items_[idx];
+                }
             }
         }
 
@@ -915,6 +983,7 @@ void MainWindow::paint_clean_standard(Canvas& c)
 
 void MainWindow::paint_clean_expert(Canvas& c)
 {
+    recompute_effective_totals();
     const RECT card = lt_.tree_card;
     c.boxed(card.left, card.top, card.right, card.bottom, s(8), theme_.card, theme_.border);
 
@@ -1026,12 +1095,14 @@ void MainWindow::paint_clean_expert(Canvas& c)
         if (row.rule_index < scan_results_.size() && row.rule_index < scan_result_valid_.size() &&
             scan_result_valid_[row.rule_index] && row.rule_index < scan_requested_.size() &&
             scan_requested_[row.rule_index]) {
-            const RuleScanResult& res = scan_results_[row.rule_index];
-            size_t items = res.file_count + res.reg_count;
-            std::wstring text = format_bytes(res.bytes) + L" \u00B7 " + format_count(items);
+            const unsigned long long eff_bytes =
+                row.rule_index < effective_rule_bytes_.size() ? effective_rule_bytes_[row.rule_index] : 0;
+            const size_t eff_items =
+                row.rule_index < effective_rule_items_.size() ? effective_rule_items_[row.rule_index] : 0;
+            std::wstring text = format_bytes(eff_bytes) + L" \u00B7 " + format_count(eff_items);
             c.text(fonts_.small, text, RECT{ size_left, r.top, size_right, r.bottom },
                    DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-                   res.bytes > 0 ? theme_.text : theme_.text2);
+                   eff_bytes > 0 ? theme_.text : theme_.text2);
         } else if (rule.needs_admin) {
             c.text(fonts_.small, L"Admin", RECT{ size_left, r.top, size_right, r.bottom },
                    DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, style_disabled(theme_));
@@ -1160,8 +1231,9 @@ void MainWindow::paint_clean_details(Canvas& c)
             }
         }
     } else {
-        std::wstring hint = res ? (format_bytes(res->bytes) + L" matched \u00B7 " +
-                                   format_count(res->file_count + res->reg_count) + L" items")
+        const unsigned long long eff_b = idx < effective_rule_bytes_.size() ? effective_rule_bytes_[idx] : 0;
+        const size_t eff_i = idx < effective_rule_items_.size() ? effective_rule_items_[idx] : 0;
+        std::wstring hint = res ? (format_bytes(eff_b) + L" matched \u00B7 " + format_count(eff_i) + L" items")
                                 : L"Not analyzed yet";
         if (res && res->skipped > 0)
             hint += L" \u00B7 " + format_count(res->skipped) + L" skipped";
@@ -1209,7 +1281,9 @@ void MainWindow::paint_clean_footer(Canvas& c)
             std::lock_guard<std::mutex> lock(clean_shared_->name_mutex);
             name = clean_shared_->current_name;
         }
-        std::wstring label = L"Cleaning \u00B7 " + name + L" (" + std::to_wstring(cur) + L"/" + std::to_wstring(total) + L")";
+        std::wstring label = L"Cleaning \u00B7 " + name + L" \u00B7 " +
+                             format_count(clean_shared_->items_done.load()) + L" items (" +
+                             std::to_wstring(cur) + L"/" + std::to_wstring(total) + L")";
         draw_progress(label, cur, total, L"Cancel");
         return;
     }

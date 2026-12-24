@@ -293,6 +293,34 @@ bool aggressive_fingerprint_match(const std::wstring& path_expression)
     return expression_triggers_user_content(expr);
 }
 
+namespace {
+
+// External entries whose section/display name is explicitly about rebuildable
+// data (caches, temp, logs, crash reports, telemetry, diagnostics) are Safe as
+// long as no session/privacy/aggressive fingerprint matched their targets and
+// they carry no Warning=. This makes Winapp2 "Caches"/"Logs"/"Telemetry"
+// entries part of level 1 Minimal and lets them be deleted permanently (fast,
+// frees disk immediately) instead of being sent to the Recycle Bin.
+bool rule_looks_rebuildable(const Rule& rule)
+{
+    if (rule.has_warning || !rule.warning.empty())
+        return false;
+    std::wstring name = to_lower_ascii(rule.section + L" " + rule.display_name);
+    static const wchar_t* const kRebuildablePhrases[] = {
+        L"cache",        L"temporary",        L"temp files",    L"temp folder",
+        L"logs",         L"log files",        L"log file",      L"crash reports",
+        L"crash dumps",  L"crashpad",         L"dumps",         L"thumbnails",
+        L"telemetry",    L"diagnostics",      L"error reporting", L"shader cache",
+        L"icon cache",   L"thumbnail cache"};
+    for (const wchar_t* phrase : kRebuildablePhrases) {
+        if (contains_text(name, phrase))
+            return true;
+    }
+    return false;
+}
+
+} // namespace
+
 RiskClass classify_rule_risk(const Rule& rule)
 {
     if (rule.explicit_risk)
@@ -313,6 +341,8 @@ RiskClass classify_rule_risk(const Rule& rule)
             return RiskClass::Privacy;
         return RiskClass::Safe;
     }
+    if (rule_looks_rebuildable(rule))
+        return RiskClass::Safe;
     return RiskClass::Privacy;
 }
 

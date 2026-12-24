@@ -304,6 +304,7 @@ void MainWindow::on_destroy()
     pool_.stop();
     KillTimer(hwnd_, 1);
     KillTimer(hwnd_, 2);
+    KillTimer(hwnd_, 3);
     if (tray_added_) {
         tray_.remove();
         tray_added_ = false;
@@ -936,13 +937,21 @@ void MainWindow::on_timer(UINT_PTR id)
 {
     if (id == 1) {
         caret_on_ = !caret_on_;
-        if (focus_ != FocusNone && IsWindowVisible(hwnd_))
+        // Keep the footer (analysis/clean progress) refreshing while busy.
+        if ((focus_ != FocusNone || scanning_ || cleaning_) && IsWindowVisible(hwnd_))
             InvalidateRect(hwnd_, nullptr, FALSE);
     } else if (id == 2) {
         KillTimer(hwnd_, 2);
         status_.clear();
         status_sticky_ = false;
         InvalidateRect(hwnd_, nullptr, FALSE);
+    } else if (id == 3) {
+        // Debounced auto-analyze after a selection/level change.
+        KillTimer(hwnd_, 3);
+        if (auto_analyze_pending_ && !scanning_ && !cleaning_ && scan_gen_ != 0) {
+            auto_analyze_pending_ = false;
+            start_analyze(all_enabled_available_rules(), L"manual", false);
+        }
     }
 }
 

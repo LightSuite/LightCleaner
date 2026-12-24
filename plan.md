@@ -706,6 +706,15 @@ LightCleaner/
     taskbar/tray/sidebar/titlebar icons match the real system accent live on
     `ImmersiveColorSet` changes. Sidebar wordmark has extra air above the
     `TOOLKIT` label and nav rows.
+17. Cleaning accuracy and responsiveness (2026-12-24): cross-rule dedupe by
+    lowercased path (first owning rule keeps the item) in UI clean, headless
+    auto-clean and UI effective totals, so overlapping builtin/Winapp2 rules
+    are never cleaned or counted twice. Rebuildable-named external rules
+    (Caches, Logs, Telemetry, crash reports, ...) without fingerprints or
+    Warning= are classified Safe (level 1 Minimal, permanent delete instead of
+    Recycle Bin). Selection changes debounce (650 ms) into one visible Analyze
+    run instead of silent per-rule scans; clean progress shows live item counts
+    and repaints while busy.
 
 ## 13. Pending checklist (active)
 
