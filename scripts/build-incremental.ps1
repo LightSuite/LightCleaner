@@ -1,0 +1,177 @@
+# Incremental compile+link for LightCleaner (invoked by scripts\build.bat).
+# Recompiles only sources whose .cpp or tracked headers changed (via .d
+# dependency files from -MMD) and relinks only when an object changed.
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Set-Location $root
+
+$running = Get-Process -Name LightCleaner -ErrorAction SilentlyContinue
+if ($running) {
+    Write-Host "error: LightCleaner.exe is running (pid $($running[0].Id)). Close the app before building."
+    exit 1
+}
+
+$cxxflags = @('-std=c++17','-O2','-Wall','-Wextra','-DUNICODE','-D_UNICODE','-D_WIN32_WINNT=0x0A00','-DWINVER=0x0A00','-Isrc','-Isrc\core','-Isrc\platform','-Isrc\ui')
+$ldlibs = @('-lgdiplus','-ldwrite','-lgdi32','-luser32','-lshell32','-lshlwapi','-lcomdlg32','-lcomctl32','-lole32','-loleaut32','-luuid','-ladvapi32','-ldwmapi','-ltaskschd')
+
+$objDir = 'build\obj'
+New-Item -ItemType Directory -Force -Path $objDir | Out-Null
+
+function Get-ObjPath([string]$src) {
+    $name = ($src -replace '[\\/:\.]', '_')
+    return Join-Path $objDir ($name + '.o')
+}
+
+function Test-NeedsRebuild([string]$src, [string]$obj) {
+    if (-not (Test-Path $obj)) { return $true }
+    $objTime = (Get-Item $obj).LastWriteTime
+    if ((Get-Item $src).LastWriteTime -gt $objTime) { return $true }
+    $dep = $obj -replace '\.o$', '.d'
+    if (-not (Test-Path $dep)) { return $true }
+    $text = (Get-Content $dep -Raw) -replace '\\\r?\n', ' '
+    $colon = $text.IndexOf(':')
+    if ($colon -lt 0) { return $true }
+    $rest = $text.Substring($colon + 1)
+    foreach ($token in ($rest -split '\s+' | Where-Object { $_ })) {
+        $depPath = $token.Trim('"')
+        if ((Test-Path $depPath) -and ((Get-Item $depPath).LastWriteTime -gt $objTime)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Quote-Arg([string]$value) {
+    if ($value -match '[\s"]') {
+        return '"' + ($value -replace '"', '\"') + '"'
+    }
+    return $value
+}
+
+function Build-ObjectSet([string[]]$sources, [string]$label) {
+    $objects = @()
+    $cores = [Environment]::ProcessorCount
+    $jobCount = [Math]::Min(8, [Math]::Max(1, $cores))
+    $running = @()
+    $failed = $null
+    $rebuilt = 0
+    foreach ($src in $sources) {
+        $obj = Get-ObjPath $src
+        $objects += $obj
+        if (-not (Test-NeedsRebuild $src $obj)) {
+            continue
+        }
+        while ($running.Count -ge $jobCount) {
+            $running = @($running | Where-Object { -not $_.Process.HasExited })
+            if ($running.Count -ge $jobCount) {
+                Start-Sleep -Milliseconds 20
+            }
+        }
+        Write-Host "  CXX $src"
+        $dep = $obj -replace '\.o$', '.d'
+        $argList = @($cxxflags) + @('-MMD', '-MP', '-MF', $dep, '-c', $src, '-o', $obj)
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = 'g++'
+        $psi.Arguments = (($argList | ForEach-Object { Quote-Arg $_ }) -join ' ')
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $false
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $running += [PSCustomObject]@{ Process = $proc; Source = $src }
+        $rebuilt++
+    }
+    foreach ($job in $running) {
+        $job.Process.WaitForExit()
+        if ($job.Process.ExitCode -ne 0 -and -not $failed) {
+            $failed = $job.Source
+        }
+    }
+    if ($failed) {
+        throw "compile failed: $failed"
+    }
+    Write-Host "$label`: $rebuilt recompiled, $($sources.Count) total"
+    return $objects
+}
+
+function Test-NeedsLink([string]$exe, [string[]]$objects, [string[]]$extraInputs) {
+    if (-not (Test-Path $exe)) { return $true }
+    $exeTime = (Get-Item $exe).LastWriteTime
+    foreach ($o in ($objects + $extraInputs)) {
+        if ((Test-Path $o) -and ((Get-Item $o).LastWriteTime -gt $exeTime)) { return $true }
+    }
+    return $false
+}
+
+$sharedSources = @(
+    Get-ChildItem 'src\core\*.cpp' -File
+    Get-ChildItem 'src\platform\*.cpp' -File
+) | ForEach-Object { $_.FullName.Replace($root + '\', '') } | Sort-Object -Unique
+
+$guiOnlySources = @(
+    Get-ChildItem 'src\*.cpp' -File
+    Get-ChildItem 'src\ui\*.cpp' -File
+) | ForEach-Object { $_.FullName.Replace($root + '\', '') } | Sort-Object -Unique
+
+$testOnlySources = @(
+    Get-ChildItem 'src\tests\*.cpp' -File
+) | ForEach-Object { $_.FullName.Replace($root + '\', '') } | Sort-Object -Unique
+
+$resObj = 'build\LightCleaner.res'
+$resInputs = @('resources\LightCleaner.rc', 'resources\lightcleaner.ico',
+               'src\app_version.h', 'src\app.manifest',
+               'data\builtin_rules.ini', 'data\winapp2.ini', 'data\WINAPP2-NOTICE.txt')
+$resStale = -not (Test-Path $resObj)
+if (-not $resStale) {
+    $resTime = (Get-Item $resObj).LastWriteTime
+    foreach ($inputPath in $resInputs) {
+        if ((Test-Path $inputPath) -and ((Get-Item $inputPath).LastWriteTime -gt $resTime)) {
+            $resStale = $true
+            break
+        }
+    }
+}
+if ($resStale) {
+    Write-Host '  RC resources\LightCleaner.rc'
+    & windres -I src -I resources resources\LightCleaner.rc -O coff -o $resObj
+    if ($LASTEXITCODE -ne 0) {
+        throw 'resource compile failed'
+    }
+}
+
+$sharedObjects = @()
+try {
+    Write-Host 'incremental build:'
+    $sharedObjects = Build-ObjectSet $sharedSources 'shared'
+    $guiOnlyObjects = @()
+    if ($guiOnlySources.Count -gt 0) {
+        $guiOnlyObjects = Build-ObjectSet $guiOnlySources 'app'
+    }
+    $testOnlyObjects = @()
+    if ($testOnlySources.Count -gt 0) {
+        $testOnlyObjects = Build-ObjectSet $testOnlySources 'tests'
+    }
+} catch {
+    Write-Host "error: $($_.Exception.Message)"
+    exit 1
+}
+
+$guiObjects = $sharedObjects + $guiOnlyObjects
+$testObjects = $sharedObjects + $testOnlyObjects
+
+$exe = 'build\LightCleaner.exe'
+if ($guiOnlySources.Count -gt 0 -and (Test-NeedsLink $exe $guiObjects @('build\LightCleaner.res'))) {
+    Write-Host '  LINK build\LightCleaner.exe'
+    & g++ @cxxflags -municode -mwindows "-specs=$root\scripts\no-default-manifest.specs" `
+        -static-libgcc -static-libstdc++ -o $exe $guiObjects 'build\LightCleaner.res' @ldlibs
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+} elseif ($guiOnlySources.Count -gt 0) {
+    Write-Host 'app up to date'
+}
+
+$testExe = 'build\LightCleaner-tests.exe'
+if ($testOnlySources.Count -gt 0 -and (Test-NeedsLink $testExe $testObjects @())) {
+    Write-Host '  LINK build\LightCleaner-tests.exe'
+    & g++ @cxxflags -static-libgcc -static-libstdc++ -o $testExe $testObjects @ldlibs
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+} elseif ($testOnlySources.Count -gt 0) {
+    Write-Host 'tests up to date'
+}

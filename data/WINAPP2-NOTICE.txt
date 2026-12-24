@@ -1,0 +1,22 @@
+Winapp2.ini notice
+==================
+
+data/winapp2.ini is an unmodified snapshot of the Winapp2.ini community
+database (base / Non-CCleaner flavor) from:
+
+  https://github.com/MoscaDotTo/Winapp2
+
+License: Creative Commons Attribution-ShareAlike 4.0 International
+(CC-BY-SA-4.0), https://creativecommons.org/licenses/by-sa/4.0/
+Full license text: https://github.com/MoscaDotTo/Winapp2/blob/master/License.md
+
+The database is loaded as plain declarative data only. Every entry is treated
+as opt-in by LightCleaner regardless of its contents, and LightCleaner's risk
+classifier and Session Guard may override an entry's category or keep it
+disabled.
+
+To refresh the snapshot, run scripts\check-winapp2.ps1 (report) or
+scripts\check-winapp2.ps1 -Update (replace data\winapp2.ini with upstream and
+print its version and entry count).
+
+Maintained in this repository by the LightCleaner project.

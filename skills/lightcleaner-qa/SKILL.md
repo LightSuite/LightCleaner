@@ -1,0 +1,88 @@
+---
+name: lightcleaner-qa
+description: How to verify LightCleaner safely (build, tests, sandbox auto-clean, UI automation, screenshots) without touching the user's real data, without AV heuristic traps and without leaving artifacts.
+---
+
+# LightCleaner QA - Safe Verification Playbook
+
+## Ground rules
+
+- **Never run `Clean`, a real schedule or the uninstaller against the user's
+  real data during development/QA.** Verify cleaning with:
+  1. `scripts\build.bat` -> `TEST_OK <n> checks` + `BUILD_OK` (sandbox tests in
+     `%TEMP%\LightCleaner-tests-*` and `HKCU\Software\LightCleanerTests`).
+  2. A sandbox custom rule + `--auto-clean` / `--analyze --json` (below).
+  3. `Analyze` in the GUI only (read-only); never press `Clean`.
+- **No stray executables in `%TEMP%`**: ad-hoc diagnostic exes compiled from
+  the app code (registry + file scanning) triggered a Malwarebytes
+  "Settings Modifier" heuristic alert. Put temporary harnesses under
+  `build\qa\` (gitignored) or reuse `build\LightCleaner-tests.exe`, and delete
+  them when done. `LightCleaner.exe` itself is unsigned: expect possible AV
+  heuristics until code signing; warn the user, do not ship scratch binaries.
+- **QA helper scripts live in `build\qa\`** (gitignored). `%TEMP%\opencode`
+  scripts can be deleted mid-session by AV/temp cleaners; when a click script
+  disappears the shell silently does nothing - always check the script exists
+  and prints `click x,y` before capturing.
+
+## Sandbox auto-clean test (safe end-to-end)
+
+1. Create `%TEMP%\lc_sandbox\sub\keep.txt`, `a.tmp`, `sub\b.tmp`.
+2. Write `%APPDATA%\LightCleaner\rules\custom.ini`:
+   ```ini
+   [LightCleaner QA Sandbox *]
+   Risk=safe
+   Default=off
+   Category=Utilities
+   DetectFile=%TEMP%\lc_sandbox
+   FileKey1=%TEMP%\lc_sandbox|*.tmp|RECURSE
+   ```
+3. Add a profile to `%APPDATA%\LightCleaner\config.ini`:
+   `[profile:qa] name=QA Sandbox ... rule=custom:LightCleaner QA Sandbox`
+   (notify=0, skip_on_battery=0, skip_fullscreen=0).
+4. Run `LightCleaner.exe --auto-clean --profile "QA Sandbox" --quiet` (quote
+   the profile name; PowerShell `Start-Process -ArgumentList` needs it as one
+   string) -> exit 0, `.tmp` gone, `keep.txt` kept, CSV in
+   `%APPDATA%\LightCleaner\logs\`.
+5. Session Guard check: add a `Risk=session` custom rule targeting `keep.txt`
+   to the same profile -> it is stripped, `keep.txt` survives.
+6. Cleanup: delete `%APPDATA%\LightCleaner`, the sandbox folder, test tasks
+   (`Get-ScheduledTask -TaskName 'LightCleaner Auto Clean*' | Unregister-ScheduledTask`).
+
+## UI automation (without stealing the user's mouse)
+
+- Drive the window with `PostMessage`:
+  `WM_MOUSEMOVE 0x0200`, `WM_LBUTTONDOWN 0x0201` (wParam 1), `WM_LBUTTONUP
+  0x0202`, client coordinates packed as `(y << 16) | (x & 0xFFFF)`;
+  `WM_CHAR 0x0102` for typing; `WM_KEYDOWN`/`WM_KEYUP` for keys.
+  Real `mouse_event` clicks fail when another app (the IDE/terminal) covers the
+  window, so prefer PostMessage.
+- Screenshots: `PrintWindow(hwnd, hdc, 2)` into a bitmap (works even when the
+  window is occluded). For zoomed inspection crop and scale with
+  NearestNeighbor. Remember PowerShell variables are case-insensitive:
+  `$Crop` (param) and `$crop` (local) are the same variable - use distinct
+  names (`$cropped`).
+- After every click, capture again and check the actual effect; coordinates
+  are logical pixels at 96 DPI (`s(v)` = `v` at 96 DPI).
+- Window/client offset in captures: client (0,0) sits at window image
+  (8, 31) at 96 DPI for a standard frame.
+
+## Visual gate quick list
+
+- Fresh `%APPDATA%\LightCleaner`, launch, assert title `LightCleaner v<ver>`.
+- Clean Standard: global `All apps` bar, detected apps (curated first), rows,
+  Options window, Session Guard confirmation Cancel path keeps the app alive.
+- Clean Expert: search (`spotify`, `chrome cookies`), details pane, items,
+  badges not overlapping names (tree 60%, size column 108).
+- Schedule empty/new/enabled; Weekly/At logon/Idle steppers at 1000x640.
+- Startup list + detail; Uninstaller list + details + scan leftovers; Settings
+  no overlapping text; Exclusions add/remove.
+- Minimum size 1000x640: `SetWindowPos(hwnd, 0, 40, 40, 1000, 640, SWP_NOZORDER)`.
+- Sidebar icon crisp (crop `8,36,230,56`, zoom 3x).
+- End: remove `build\qa` if no longer needed, reset `%APPDATA%\LightCleaner`,
+  remove test tasks, leave `build\LightCleaner.exe` running fresh.
+
+## Reporting
+
+- State exactly which checks ran (`TEST_OK n checks`, `BUILD_OK`), what was
+  only verified in sandbox/unit tests (real Clean, real uninstaller run), and
+  any skipped check. Never imply verification that did not happen.

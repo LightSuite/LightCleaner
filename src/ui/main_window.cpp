@@ -1,0 +1,1204 @@
+#include "main_window.h"
+
+#include <algorithm>
+#include <cwchar>
+#include <thread>
+
+#include <windowsx.h>
+
+#include "../app_version.h"
+#include "../core/session_guard.h"
+#include "../platform/process_state.h"
+#include "../platform/storage.h"
+#include "../platform/task_scheduler.h"
+#include "../platform/util.h"
+#include "app_icon.h"
+#include "themed_menu.h"
+
+namespace {
+
+const wchar_t* kNavLabels[] = { L"Clean", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
+const wchar_t* kNavGlyphs[] = { L"\uE74D", L"\uE823", L"\uE7E8", L"\uE71D", L"\uE711", L"\uE713" };
+const wchar_t* kPageTitles[] = { L"Clean", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
+const wchar_t* kPageSubtitlesStandard[] = {
+    L"Pick a cleaning level per app. Nothing that signs you out is included below level 3.",
+};
+const wchar_t* kPageSubtitlesExpert[] = {
+    L"Expert mode: every rule, including the bundled Winapp2.ini database.",
+};
+const wchar_t* kOtherSubtitles[] = {
+    L"",
+    L"Automatic cleaning through Windows Task Scheduler. Runs even when the app is closed.",
+    L"Programs that start with Windows. Disable first; delete only when you are sure.",
+    L"Uninstall programs and remove leftover files, folders, shortcuts and registry keys.",
+    L"Paths and registry keys that cleaning must never touch.",
+    L"Safety, bundled database and application preferences.",
+};
+
+} // namespace
+
+bool MainWindow::create(HINSTANCE instance, bool start_minimized, std::wstring* error)
+{
+    instance_ = instance;
+    start_minimized_ = start_minimized;
+    theme_ = load_theme(0);
+
+    HDC screen = GetDC(nullptr);
+    dpi_ = GetDeviceCaps(screen, LOGPIXELSX);
+    ReleaseDC(nullptr, screen);
+    if (dpi_ < 96)
+        dpi_ = 96;
+    rebuild_fonts();
+    icon_small_ = create_themed_app_icon(theme_, GetSystemMetrics(SM_CXSMICON));
+    icon_big_ = create_themed_app_icon(theme_, GetSystemMetrics(SM_CXICON));
+    icon_sidebar_ = create_themed_app_icon(theme_, s(24));
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = wnd_proc;
+    wc.hInstance = instance;
+    wc.hIcon = icon_big_;
+    wc.hIconSm = icon_small_;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kClassName;
+    RegisterClassExW(&wc);
+
+    RECT work{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    int w = s(1180), h = s(760);
+    if (w > work.right - work.left)
+        w = work.right - work.left;
+    if (h > work.bottom - work.top)
+        h = work.bottom - work.top;
+    int x = work.left + ((work.right - work.left) - w) / 2;
+    int y = work.top + ((work.bottom - work.top) - h) / 2;
+
+    std::wstring title = L"LightCleaner v" LIGHTCLEANER_VERSION_WIDE;
+    hwnd_ = CreateWindowExW(0, kClassName, title.c_str(), WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr,
+                            instance, this);
+    if (!hwnd_) {
+        if (error)
+            *error = create_error_.empty() ? L"Could not create the main window." : create_error_;
+        return false;
+    }
+    if (!model_ok_) {
+        if (error)
+            *error = create_error_.empty() ? L"Could not load the rule database." : create_error_;
+        return false;
+    }
+    if (!start_minimized_) {
+        ShowWindow(hwnd_, SW_SHOW);
+        UpdateWindow(hwnd_);
+    }
+    return true;
+}
+
+void MainWindow::destroy()
+{
+    if (hwnd_) {
+        DestroyWindow(hwnd_);
+        hwnd_ = nullptr;
+    }
+}
+
+void MainWindow::open_show()
+{
+    if (!hwnd_)
+        return;
+    if (IsIconic(hwnd_))
+        ShowWindow(hwnd_, SW_RESTORE);
+    else
+        ShowWindow(hwnd_, SW_SHOW);
+    SetForegroundWindow(hwnd_);
+}
+
+void MainWindow::request_auto_clean(const std::wstring& profile)
+{
+    (void)profile;
+}
+
+LRESULT CALLBACK MainWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    MainWindow* self = reinterpret_cast<MainWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (msg == WM_NCCREATE) {
+        CREATESTRUCTW* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
+        self = static_cast<MainWindow*>(cs->lpCreateParams);
+        self->hwnd_ = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    if (!self)
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    return self->handle_message(msg, wparam, lparam);
+}
+
+LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    switch (msg) {
+    case WM_CREATE:
+        return on_create(reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd_, GWLP_HINSTANCE))) ? 0 : -1;
+    case WM_DESTROY:
+        on_destroy();
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd_, &ps);
+        on_paint(dc);
+        EndPaint(hwnd_, &ps);
+        return 0;
+    }
+    case WM_SIZE:
+        client_w_ = LOWORD(lparam);
+        client_h_ = HIWORD(lparam);
+        on_size();
+        return 0;
+    case WM_DPICHANGED: {
+        int nd = HIWORD(wparam);
+        const RECT* suggested = reinterpret_cast<const RECT*>(lparam);
+        on_dpi_changed(nd, suggested);
+        return 0;
+    }
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
+        mmi->ptMinTrackSize.x = s(1000);
+        mmi->ptMinTrackSize.y = s(640);
+        return 0;
+    }
+    case WM_SETTINGCHANGE:
+        if (lparam && wcscmp(reinterpret_cast<const wchar_t*>(lparam), L"ImmersiveColorSet") == 0)
+            on_theme_changed();
+        return 0;
+    case WM_MEASUREITEM:
+    case WM_DRAWITEM:
+        if (themed_menu_handle_message(hwnd_, msg, wparam, lparam, theme_, fonts_, dpi_))
+            return TRUE;
+        break;
+    case WM_MOUSEMOVE: {
+        POINT pt{ GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+        if (!mouse_tracking_) {
+            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd_, 0 };
+            TrackMouseEvent(&tme);
+            mouse_tracking_ = true;
+        }
+        on_mouse_move(pt);
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        mouse_tracking_ = false;
+        on_mouse_leave();
+        return 0;
+    case WM_LBUTTONDOWN: {
+        POINT pt{ GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+        SetCapture(hwnd_);
+        on_lbutton_down(pt);
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        POINT pt{ GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+        if (GetCapture() == hwnd_)
+            ReleaseCapture();
+        on_lbutton_up(pt);
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        POINT pt{ GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
+        ScreenToClient(hwnd_, &pt);
+        on_mouse_wheel(GET_WHEEL_DELTA_WPARAM(wparam), pt);
+        return 0;
+    }
+    case WM_KEYDOWN:
+        on_key_down(static_cast<UINT>(wparam));
+        return 0;
+    case WM_CHAR:
+        on_char(static_cast<wchar_t>(wparam));
+        return 0;
+    case WM_TIMER:
+        on_timer(static_cast<UINT_PTR>(wparam));
+        return 0;
+    case WM_TRAYICON: {
+        const UINT ev = LOWORD(lparam);
+        if (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK) {
+            open_show();
+        } else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
+            POINT pt{};
+            GetCursorPos(&pt);
+            show_tray_menu(pt);
+        }
+        return 0;
+    }
+    case WM_APP_SHOW:
+        open_show();
+        return 0;
+    case WM_APP_QUIT:
+        DestroyWindow(hwnd_);
+        return 0;
+    case WM_APP_SCAN: {
+        long long idx = static_cast<long long>(static_cast<LONG_PTR>(lparam));
+        on_scan_update(static_cast<size_t>(wparam), idx);
+        return 0;
+    }
+    case WM_APP_CLEAN:
+        on_clean_update();
+        return 0;
+    case WM_APP_TASK:
+        on_uninstall_task(static_cast<int>(wparam));
+        return 0;
+    case WM_CLOSE:
+        if (model_.settings.tray_on_close && tray_added_ && !closing_) {
+            ShowWindow(hwnd_, SW_HIDE);
+            return 0;
+        }
+        DestroyWindow(hwnd_);
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(hwnd_, msg, wparam, lparam);
+}
+
+bool MainWindow::on_create(HINSTANCE instance)
+{
+    instance_ = instance;
+    if (!model_.load(create_error_))
+        return false;
+    model_ok_ = true;
+    page_ = model_.settings.last_page;
+    if (page_ < 0 || page_ >= 6)
+        page_ = PageClean;
+
+    rebuild_fonts();
+    refresh_enabled_set();
+    rebuild_clean_lists();
+    if (model_.first_run)
+        model_.save_settings();
+    startup_refresh();
+    uninstall_refresh();
+    schedule_select(0);
+    schedule_refresh_tasks();
+
+    int threads = static_cast<int>(std::thread::hardware_concurrency());
+    if (threads < 2)
+        threads = 2;
+    if (threads > 8)
+        threads = 8;
+    pool_.start(hwnd_, threads);
+
+    tray_added_ = tray_.add(hwnd_, icon_big_, L"LightCleaner");
+    apply_window_theme(hwnd_, theme_);
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    client_w_ = rc.right - rc.left;
+    client_h_ = rc.bottom - rc.top;
+    relayout();
+    SetTimer(hwnd_, 1, 530, nullptr);
+    created_ = true;
+    return true;
+}
+
+void MainWindow::on_destroy()
+{
+    closing_ = true;
+    pool_.stop();
+    KillTimer(hwnd_, 1);
+    KillTimer(hwnd_, 2);
+    if (tray_added_) {
+        tray_.remove();
+        tray_added_ = false;
+    }
+    if (icon_big_) {
+        DestroyIcon(icon_big_);
+        icon_big_ = nullptr;
+    }
+    if (icon_small_) {
+        DestroyIcon(icon_small_);
+        icon_small_ = nullptr;
+    }
+    if (icon_sidebar_) {
+        DestroyIcon(icon_sidebar_);
+        icon_sidebar_ = nullptr;
+    }
+    PostQuitMessage(0);
+}
+
+void MainWindow::rebuild_fonts()
+{
+    fonts_ = make_ui_fonts(dpi_, 100);
+}
+
+void MainWindow::update_icons()
+{
+    HICON nb = create_themed_app_icon(theme_, GetSystemMetrics(SM_CXICON));
+    HICON ns = create_themed_app_icon(theme_, GetSystemMetrics(SM_CXSMICON));
+    if (nb) {
+        if (icon_big_)
+            DestroyIcon(icon_big_);
+        icon_big_ = nb;
+    }
+    if (ns) {
+        if (icon_small_)
+            DestroyIcon(icon_small_);
+        icon_small_ = ns;
+    }
+    // Sidebar wordmark icon: rendered at the exact physical size so it is
+    // never resampled from the 16 px tray/window icon (which looks pixelated).
+    if (HICON nb_side = create_themed_app_icon(theme_, s(24))) {
+        if (icon_sidebar_)
+            DestroyIcon(icon_sidebar_);
+        icon_sidebar_ = nb_side;
+    }
+    if (hwnd_) {
+        SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon_big_));
+        SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon_small_));
+        SetClassLongPtrW(hwnd_, GCLP_HICON, reinterpret_cast<LONG_PTR>(icon_big_));
+        SetClassLongPtrW(hwnd_, GCLP_HICONSM, reinterpret_cast<LONG_PTR>(icon_small_));
+    }
+    if (tray_added_ && icon_big_)
+        tray_.update_icon(icon_big_);
+}
+
+void MainWindow::on_size()
+{
+    if (client_w_ <= 0 || client_h_ <= 0)
+        return;
+    relayout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    if (IsWindowVisible(hwnd_))
+        UpdateWindow(hwnd_);
+}
+
+void MainWindow::on_dpi_changed(int new_dpi, const RECT* suggested)
+{
+    if (new_dpi >= 96)
+        dpi_ = new_dpi;
+    rebuild_fonts();
+    update_icons();
+    if (suggested)
+        SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
+                     suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    client_w_ = rc.right - rc.left;
+    client_h_ = rc.bottom - rc.top;
+    relayout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    UpdateWindow(hwnd_);
+}
+
+void MainWindow::on_theme_changed()
+{
+    theme_ = load_theme(0);
+    update_icons();
+    apply_window_theme(hwnd_, theme_);
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::relayout()
+{
+    const int W = client_w_, H = client_h_;
+    lt_ = Layout{};
+    lt_.sidebar = RECT{ 0, 0, s(204), H };
+    const int cx0 = s(204) + s(16);
+    const int cx1 = W - s(16);
+    lt_.content = RECT{ cx0, 0, cx1, H };
+    lt_.title = RECT{ cx0, s(12), cx1, s(36) };
+    lt_.subtitle = RECT{ cx0, s(38), cx1, s(56) };
+
+    const int btn_w = s(124), btn_h = s(32), by = s(14);
+    lt_.btn_primary = RECT{ cx1 - btn_w, by, cx1, by + btn_h };
+    const int seg_w = s(78), seg_h = s(28), seg_y = s(16);
+    lt_.seg_expert = RECT{ cx1 - btn_w - s(8) - seg_w, seg_y, cx1 - btn_w - s(8), seg_y + seg_h };
+    lt_.seg_std = RECT{ lt_.seg_expert.left - seg_w, seg_y, lt_.seg_expert.left, seg_y + seg_h };
+    const int search_w = s(230);
+    lt_.search = RECT{ lt_.seg_std.left - s(12) - search_w, seg_y, lt_.seg_std.left - s(12), seg_y + seg_h + s(2) };
+    lt_.btn_stop = RECT{ lt_.btn_primary.left - s(8) - s(92), by, lt_.btn_primary.left - s(8), by + btn_h };
+
+    const int top = s(72);
+    const int bottom = H - s(16);
+
+    if (page_ == PageClean) {
+        lt_.footer = RECT{ cx0, H - s(16) - s(48), cx1, H - s(16) };
+        lt_.footer_action = RECT{ lt_.footer.right - s(12) - s(132), lt_.footer.top + s(8), lt_.footer.right - s(12),
+                                  lt_.footer.bottom - s(8) };
+        lt_.footer_link = RECT{ lt_.footer_action.left - s(8) - s(92), lt_.footer.top + s(8),
+                                lt_.footer_action.left - s(8), lt_.footer.bottom - s(8) };
+        lt_.footer_dismiss = RECT{ lt_.footer_link.left - s(6) - s(88), lt_.footer.top + s(8),
+                                   lt_.footer_link.left - s(6), lt_.footer.bottom - s(8) };
+        const int body_top = top;
+        const int body_bottom = lt_.footer.top - s(8);
+        if (model_.settings.expert_mode) {
+            int total_w = cx1 - cx0 - s(8);
+            int tree_w = total_w * 60 / 100;
+            lt_.tree_card = RECT{ cx0, body_top, cx0 + tree_w, body_bottom };
+            lt_.tree_head = RECT{ lt_.tree_card.left, body_top, lt_.tree_card.right, body_top + s(30) };
+            lt_.tree_body = RECT{ lt_.tree_card.left + s(1), body_top + s(30), lt_.tree_card.right - s(1),
+                                  body_bottom - s(1) };
+            lt_.tree_scroll = RECT{ lt_.tree_body.right - s(14), lt_.tree_body.top + s(2),
+                                    lt_.tree_body.right - s(4), lt_.tree_body.bottom - s(4) };
+            lt_.details_card = RECT{ lt_.tree_card.right + s(8), body_top, cx1, body_bottom };
+            int d_h = body_bottom - body_top;
+            lt_.details_btn_view = RECT{ lt_.details_card.left + s(12), body_bottom - s(12) - s(30),
+                                         lt_.details_card.left + s(12) + s(96), body_bottom - s(12) };
+            lt_.details_btn_exclude = RECT{ lt_.details_btn_view.right + s(8), lt_.details_btn_view.top,
+                                            lt_.details_btn_view.right + s(8) + s(104), lt_.details_btn_view.bottom };
+            int items_top = body_top + d_h * 56 / 100;
+            lt_.details_items = RECT{ lt_.details_card.left + s(1), items_top, lt_.details_card.right - s(1),
+                                      lt_.details_btn_view.top - s(8) };
+            lt_.details_items_scroll = RECT{ lt_.details_items.right - s(14), lt_.details_items.top + s(2),
+                                             lt_.details_items.right - s(4), lt_.details_items.bottom - s(2) };
+        } else {
+            lt_.std_global_bar = RECT{ cx0, body_top, cx1, body_top + s(42) };
+            int gw = s(92), ggap = s(4);
+            int gx = cx1 - s(6) - (gw * 4 + ggap * 3);
+            int gy = body_top + (s(42) - s(28)) / 2;
+            for (int k = 0; k < 4; ++k)
+                lt_.std_global_pill[k] = RECT{ gx + k * (gw + ggap), gy, gx + k * (gw + ggap) + gw, gy + s(28) };
+            int list_top = body_top + s(42) + s(8);
+            lt_.std_list = RECT{ cx0, list_top, cx1, body_bottom };
+            lt_.std_scroll = RECT{ cx1 - s(16), list_top + s(4), cx1 - s(6), body_bottom - s(4) };
+        }
+    } else if (page_ == PageSchedule) {
+        lt_.sched_list_card = RECT{ cx0, top, cx0 + s(268), bottom };
+        lt_.sched_list = RECT{ lt_.sched_list_card.left + s(1), lt_.sched_list_card.top + s(8),
+                               lt_.sched_list_card.right - s(1), bottom - s(52) };
+        lt_.sched_scroll = RECT{ lt_.sched_list.right - s(14), lt_.sched_list.top + s(2),
+                                 lt_.sched_list.right - s(4), lt_.sched_list.bottom - s(2) };
+        lt_.sched_new = RECT{ lt_.sched_list_card.left + s(12), bottom - s(12) - s(30),
+                              lt_.sched_list_card.right - s(12), bottom - s(12) };
+        lt_.sched_editor_card = RECT{ lt_.sched_list_card.right + s(8), top, cx1, bottom };
+        const int px = lt_.sched_editor_card.left + s(20);
+        const int pr = lt_.sched_editor_card.right - s(20);
+        const int cw = pr - px;
+        int y = top + s(18);
+        lt_.sched_name = RECT{ px, y, px + cw / 2, y + s(32) };
+        lt_.sched_enabled = RECT{ px + cw / 2 + s(16), y + s(4), px + cw / 2 + s(16) + s(24), y + s(28) };
+        y += s(32) + s(16);
+        int fw = cw / 5;
+        for (int i = 0; i < 5; ++i)
+            lt_.sched_freq[i] = RECT{ px + i * fw, y, px + (i + 1) * fw - (i < 4 ? s(4) : 0), y + s(28) };
+        y += s(28) + s(24);
+        // Schedule value row: controls are placed from px according to the
+        // selected profile's frequency so they always fit the editor card,
+        // even at the minimum window size.
+        int sched_freq = 0;
+        if (sched_selected_ >= 0 && sched_selected_ < static_cast<int>(model_.settings.profiles.size()))
+            sched_freq = model_.settings.profiles[static_cast<size_t>(sched_selected_)].frequency;
+        auto place_stepper = [&](RECT& minus_r, RECT& val_r, RECT& plus_r, int xoff) {
+            minus_r = RECT{ px + xoff, y, px + xoff + s(28), y + s(28) };
+            val_r = RECT{ px + xoff + s(28), y, px + xoff + s(64), y + s(28) };
+            plus_r = RECT{ px + xoff + s(64), y, px + xoff + s(92), y + s(28) };
+        };
+        if (sched_freq <= 2) {
+            place_stepper(lt_.sched_hour_minus, lt_.sched_hour_val, lt_.sched_hour_plus, 0);
+            place_stepper(lt_.sched_min_minus, lt_.sched_min_val, lt_.sched_min_plus, s(112));
+        }
+        if (sched_freq == 1)
+            place_stepper(lt_.sched_days_minus, lt_.sched_days_val, lt_.sched_days_plus, s(232));
+        if (sched_freq == 3)
+            place_stepper(lt_.sched_delay_minus, lt_.sched_delay_val, lt_.sched_delay_plus, 0);
+        if (sched_freq == 4)
+            place_stepper(lt_.sched_idle_minus, lt_.sched_idle_val, lt_.sched_idle_plus, 0);
+        y += s(28) + s(14);
+        int ww = s(36);
+        for (int i = 0; i < 7; ++i)
+            lt_.sched_wd[i] = RECT{ px + i * (ww + s(4)), y, px + i * (ww + s(4)) + ww, y + s(28) };
+        y += s(28) + s(18);
+        if (cw >= s(560)) {
+            int col = cw / 3;
+            lt_.sched_skip_battery = RECT{ px, y, px + s(26), y + s(24) };
+            lt_.sched_skip_fullscreen = RECT{ px + col, y, px + col + s(26), y + s(24) };
+            lt_.sched_notify = RECT{ px + col * 2, y, px + col * 2 + s(26), y + s(24) };
+            y += s(24) + s(18);
+        } else {
+            int col = cw / 2;
+            lt_.sched_skip_battery = RECT{ px, y, px + s(26), y + s(24) };
+            lt_.sched_skip_fullscreen = RECT{ px + col, y, px + col + s(26), y + s(24) };
+            lt_.sched_notify = RECT{ px, y + s(30), px + s(26), y + s(54) };
+            y += s(54) + s(18);
+        }
+        lt_.sched_use_selection = RECT{ px, y, px + s(190), y + s(30) };
+        y += s(30) + s(16);
+        const int bw = s(112), bh = s(32);
+        lt_.sched_run_now = RECT{ px, bottom - s(16) - bh, px + bw, bottom - s(16) };
+        lt_.sched_open_task = RECT{ lt_.sched_run_now.right + s(8), lt_.sched_run_now.top,
+                                    lt_.sched_run_now.right + s(8) + s(160), lt_.sched_run_now.bottom };
+        lt_.sched_delete = RECT{ pr - s(96), lt_.sched_run_now.top, pr, lt_.sched_run_now.bottom };
+    } else if (page_ == PageStartup) {
+        lt_.startup_card = RECT{ cx0, top, cx1, bottom - s(100) };
+        lt_.startup_head = RECT{ lt_.startup_card.left, top, lt_.startup_card.right, top + s(30) };
+        lt_.startup_body = RECT{ lt_.startup_card.left + s(1), top + s(30), lt_.startup_card.right - s(1),
+                                 lt_.startup_card.bottom - s(1) };
+        lt_.startup_scroll = RECT{ lt_.startup_body.right - s(16), lt_.startup_body.top + s(2),
+                                   lt_.startup_body.right - s(4), lt_.startup_body.bottom - s(4) };
+        lt_.startup_detail = RECT{ cx0, bottom - s(92), cx1, bottom };
+        const int bh = s(30), byy = lt_.startup_detail.top + s(12);
+        lt_.startup_btn_reg = RECT{ lt_.startup_detail.right - s(12) - s(148), byy,
+                                    lt_.startup_detail.right - s(12), byy + bh };
+        lt_.startup_btn_location = RECT{ lt_.startup_btn_reg.left - s(8) - s(132), byy,
+                                         lt_.startup_btn_reg.left - s(8), byy + bh };
+        lt_.startup_btn_delete = RECT{ lt_.startup_btn_location.left - s(8) - s(88), byy,
+                                       lt_.startup_btn_location.left - s(8), byy + bh };
+        lt_.startup_btn_toggle = RECT{ lt_.startup_btn_delete.left - s(8) - s(92), byy,
+                                       lt_.startup_btn_delete.left - s(8), byy + bh };
+    } else if (page_ == PageUninstaller) {
+        int total_w = cx1 - cx0 - s(8);
+        int list_w = total_w * 62 / 100;
+        lt_.uninst_card = RECT{ cx0, top, cx0 + list_w, bottom };
+        lt_.uninst_head = RECT{ lt_.uninst_card.left, top, lt_.uninst_card.right, top + s(70) };
+        lt_.uninst_body = RECT{ lt_.uninst_card.left + s(1), top + s(70), lt_.uninst_card.right - s(1),
+                                bottom - s(1) };
+        lt_.uninst_scroll = RECT{ lt_.uninst_body.right - s(16), lt_.uninst_body.top + s(2),
+                                  lt_.uninst_body.right - s(4), lt_.uninst_body.bottom - s(4) };
+        lt_.uninst_detail = RECT{ lt_.uninst_card.right + s(8), top, cx1, bottom };
+        const int bh = s(32);
+        lt_.uninst_btn_leftovers = RECT{ lt_.uninst_detail.left + s(12), bottom - s(12) - bh,
+                                         lt_.uninst_detail.left + s(12) + s(132), bottom - s(12) };
+        lt_.uninst_btn_uninstall = RECT{ lt_.uninst_detail.right - s(12) - s(112), lt_.uninst_btn_leftovers.top,
+                                         lt_.uninst_detail.right - s(12), lt_.uninst_btn_leftovers.bottom };
+        lt_.uninst_btn_remove = RECT{ lt_.uninst_detail.right - s(12) - s(136), lt_.uninst_btn_leftovers.top,
+                                      lt_.uninst_detail.right - s(12), lt_.uninst_btn_leftovers.bottom };
+        lt_.uninst_btn_back = RECT{ lt_.uninst_detail.left + s(12), lt_.uninst_btn_leftovers.top,
+                                    lt_.uninst_detail.left + s(12) + s(88), lt_.uninst_btn_leftovers.bottom };
+        lt_.uninst_detail_scroll = RECT{ lt_.uninst_detail.left + s(1), lt_.uninst_detail.top + s(1),
+                                         lt_.uninst_detail.right - s(1), lt_.uninst_btn_leftovers.top - s(8) };
+    } else if (page_ == PageExclusions) {
+        lt_.excl_input = RECT{ cx0, top, cx1 - s(120), top + s(32) };
+        lt_.excl_add = RECT{ lt_.excl_input.right + s(8), top, cx1, top + s(32) };
+        int avail = bottom - (top + s(44));
+        int card_h = (avail - s(8)) * 52 / 100;
+        lt_.excl_list_card = RECT{ cx0, top + s(44), cx1, top + s(44) + card_h };
+        lt_.excl_list = RECT{ lt_.excl_list_card.left + s(1), lt_.excl_list_card.top + s(30),
+                              lt_.excl_list_card.right - s(1), lt_.excl_list_card.bottom - s(1) };
+        lt_.excl_scroll = RECT{ lt_.excl_list.right - s(16), lt_.excl_list.top + s(2), lt_.excl_list.right - s(4),
+                                lt_.excl_list.bottom - s(4) };
+        lt_.excl_rule_card = RECT{ cx0, lt_.excl_list_card.bottom + s(8), cx1, bottom };
+        lt_.excl_rule_list = RECT{ lt_.excl_rule_card.left + s(1), lt_.excl_rule_card.top + s(30),
+                                   lt_.excl_rule_card.right - s(1), lt_.excl_rule_card.bottom - s(1) };
+        lt_.excl_rule_scroll = RECT{ lt_.excl_rule_list.right - s(16), lt_.excl_rule_list.top + s(2),
+                                     lt_.excl_rule_list.right - s(4), lt_.excl_rule_list.bottom - s(4) };
+    } else if (page_ == PageSettings) {
+        lt_.set_card = RECT{ cx0, top, cx1, bottom };
+        lt_.set_scroll = RECT{ lt_.set_card.right - s(16), top + s(4), lt_.set_card.right - s(6), bottom - s(4) };
+        const int px = cx0 + s(24);
+        int y = top + s(18) - settings_scroll_;
+        lt_.set_session_guard = RECT{ px, y, px + s(26), y + s(24) };
+        y += s(34);
+        lt_.set_recycle = RECT{ px, y, px + s(26), y + s(24) };
+        y += s(34);
+        lt_.set_backups = RECT{ px, y, px + s(26), y + s(24) };
+        y += s(34);
+        lt_.set_show_undetected = RECT{ px, y, px + s(26), y + s(24) };
+        y += s(34);
+        lt_.set_tray = RECT{ px, y, px + s(26), y + s(24) };
+        y += s(34);
+        lt_.set_autostart = RECT{ px, y, px + s(26), y + s(24) };
+        y += s(34);
+        lt_.set_log_minus = RECT{ px, y, px + s(28), y + s(28) };
+        lt_.set_log_val = RECT{ px + s(28), y, px + s(76), y + s(28) };
+        lt_.set_log_plus = RECT{ px + s(76), y, px + s(104), y + s(28) };
+        y += s(28) + s(18);
+        lt_.set_import_custom = RECT{ px, y, px + s(152), y + s(30) };
+        lt_.set_import_winapp3 = RECT{ lt_.set_import_custom.right + s(8), y, lt_.set_import_custom.right + s(8) + s(152), y + s(30) };
+        lt_.set_open_rules = RECT{ lt_.set_import_winapp3.right + s(8), y, lt_.set_import_winapp3.right + s(8) + s(140), y + s(30) };
+        y += s(30) + s(96);
+        lt_.set_about_link = RECT{ px, y, px + s(200), y + s(28) };
+    }
+}
+
+void MainWindow::switch_page(int page)
+{
+    if (page == page_)
+        return;
+    page_ = page;
+    focus_ = FocusNone;
+    model_.settings.last_page = page;
+    persist_settings();
+    if (page == PageClean) {
+        rebuild_clean_lists();
+    } else if (page == PageSchedule) {
+        schedule_refresh_tasks();
+        if (sched_selected_ < 0 && !model_.settings.profiles.empty())
+            schedule_select(0);
+    } else if (page == PageStartup) {
+        startup_refresh();
+    } else if (page == PageUninstaller) {
+        uninstall_refresh();
+    } else if (page == PageSettings) {
+        settings_scroll_ = 0;
+    }
+    relayout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::set_status(const std::wstring& text, bool sticky)
+{
+    status_ = text;
+    status_sticky_ = sticky;
+    if (hwnd_) {
+        KillTimer(hwnd_, 2);
+        if (!sticky && !text.empty())
+            SetTimer(hwnd_, 2, 5000, nullptr);
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::persist_settings()
+{
+    model_.save_settings();
+}
+
+void MainWindow::refresh_enabled_set()
+{
+    enabled_set_.clear();
+    for (const std::wstring& id : model_.settings.enabled_rule_ids)
+        enabled_set_.insert(id);
+}
+
+void MainWindow::rebuild_clean_lists()
+{
+    std_groups_ = model_.standard_groups();
+    std_flat_.clear();
+    std::wstring last_cat;
+    for (size_t i = 0; i < std_groups_.size(); ++i) {
+        if (std_groups_[i].category != last_cat) {
+            last_cat = std_groups_[i].category;
+            StdRow h;
+            h.header = true;
+            h.label = last_cat;
+            std_flat_.push_back(h);
+        }
+        StdRow r;
+        r.header = false;
+        r.group_index = i;
+        std_flat_.push_back(r);
+    }
+    build_expert_rows();
+    int max_scroll = scroll_max(static_cast<int>(std_flat_.size()), 1);
+    (void)max_scroll;
+}
+
+void MainWindow::on_mouse_move(POINT pt)
+{
+    mouse_ = pt;
+    bool handled = false;
+    if (page_ == PageClean)
+        handled = mouse_clean_move(pt);
+    else if (page_ == PageSchedule)
+        handled = mouse_schedule_move(pt);
+    else if (page_ == PageStartup)
+        handled = mouse_startup_move(pt);
+    else if (page_ == PageUninstaller)
+        handled = mouse_uninstall_move(pt);
+    else if (page_ == PageExclusions)
+        handled = mouse_exclusions_move(pt);
+    else if (page_ == PageSettings)
+        handled = mouse_settings_move(pt);
+    (void)handled;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::on_lbutton_down(POINT pt)
+{
+    mouse_ = pt;
+    const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+
+    // Sidebar navigation.
+    if (rect_contains(lt_.sidebar, pt)) {
+        int item = -1;
+        for (int i = 0; i < 6; ++i) {
+            RECT r{ s(12), s(66) + i * s(40), s(204) - s(12), s(66) + i * s(40) + s(36) };
+            if (rect_contains(r, pt))
+                item = i;
+        }
+        if (item >= 0) {
+            switch_page(item);
+            return;
+        }
+    }
+
+    // Page-level hits first, then header buttons handled inside the views.
+    bool handled = false;
+    if (page_ == PageClean)
+        handled = mouse_clean_down(pt, ctrl, shift);
+    else if (page_ == PageSchedule)
+        handled = mouse_schedule_down(pt);
+    else if (page_ == PageStartup)
+        handled = mouse_startup_down(pt);
+    else if (page_ == PageUninstaller)
+        handled = mouse_uninstall_down(pt);
+    else if (page_ == PageExclusions)
+        handled = mouse_exclusions_down(pt);
+    else if (page_ == PageSettings)
+        handled = mouse_settings_down(pt);
+    (void)handled;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::on_lbutton_up(POINT pt)
+{
+    mouse_ = pt;
+    if (page_ == PageClean)
+        mouse_clean_up(pt);
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::on_mouse_wheel(int delta, POINT pt)
+{
+    int lines = delta / WHEEL_DELTA;
+    if (lines == 0)
+        return;
+    bool handled = false;
+    if (page_ == PageClean)
+        handled = wheel_clean(delta, pt);
+    else if (page_ == PageSchedule)
+        handled = wheel_schedule(delta, pt);
+    else if (page_ == PageStartup)
+        handled = wheel_startup(delta, pt);
+    else if (page_ == PageUninstaller)
+        handled = wheel_uninstall(delta, pt);
+    else if (page_ == PageExclusions)
+        handled = wheel_exclusions(delta, pt);
+    else if (page_ == PageSettings)
+        handled = wheel_settings(delta, pt);
+    if (handled)
+        InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::on_mouse_leave()
+{
+    mouse_ = POINT{ -100000, -100000 };
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::on_key_down(UINT vk)
+{
+    const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+
+    if (vk == VK_ESCAPE) {
+        if (focus_ != FocusNone) {
+            focus_ = FocusNone;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return;
+        }
+        if (cleaning_) {
+            cancel_clean();
+            return;
+        }
+    }
+    if (vk == 'F' && ctrl && page_ == PageClean && model_.settings.expert_mode) {
+        focus_ = FocusCleanSearch;
+        search_edit_.active = true;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
+
+    TextEdit* edit = nullptr;
+    if (focus_ == FocusCleanSearch)
+        edit = &search_edit_;
+    else if (focus_ == FocusScheduleName)
+        edit = &sched_name_edit_;
+    else if (focus_ == FocusUninstSearch)
+        edit = &uninst_search_edit_;
+    else if (focus_ == FocusExclInput)
+        edit = &excl_edit_;
+    if (edit) {
+        bool is_search = (focus_ == FocusCleanSearch || focus_ == FocusUninstSearch);
+        if (vk == VK_RETURN) {
+            if (focus_ == FocusExclInput)
+                exclusions_add_from_input();
+            else if (focus_ == FocusScheduleName) {
+                schedule_commit(true);
+                focus_ = FocusNone;
+            }
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return;
+        }
+        if (ctrl && (vk == 'V' || vk == 'v')) {
+            std::wstring clip = clipboard_get_text();
+            std::wstring single;
+            for (wchar_t ch : clip) {
+                if (ch == L'\r' || ch == L'\n')
+                    continue;
+                single.push_back(ch);
+            }
+            edit->insert(single);
+            if (focus_ == FocusCleanSearch)
+                rebuild_clean_lists();
+            else if (focus_ == FocusUninstSearch)
+                uninstall_filter();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return;
+        }
+        if (ctrl && (vk == 'C' || vk == 'c')) {
+            if (edit->has_selection()) {
+                size_t lo = std::min(edit->caret, edit->anchor), hi = std::max(edit->caret, edit->anchor);
+                clipboard_set_text(edit->text.substr(lo, hi - lo));
+            }
+            return;
+        }
+        if (edit->handle_key(vk, ctrl, shift)) {
+            if (!is_search || focus_ == FocusCleanSearch)
+                rebuild_clean_lists();
+            else if (focus_ == FocusUninstSearch)
+                uninstall_filter();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return;
+        }
+    }
+
+    bool handled = false;
+    if (page_ == PageClean)
+        handled = key_clean_down(vk, ctrl, shift);
+    else if (page_ == PageSchedule)
+        handled = key_schedule_down(vk, ctrl, shift);
+    else if (page_ == PageUninstaller)
+        handled = key_uninstall_down(vk, ctrl, shift);
+    else if (page_ == PageExclusions)
+        handled = key_exclusions_down(vk, ctrl, shift);
+    if (handled)
+        InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::on_char(wchar_t ch)
+{
+    if (ch < 0x20 && ch != L'\t')
+        return;
+    TextEdit* edit = nullptr;
+    if (focus_ == FocusCleanSearch)
+        edit = &search_edit_;
+    else if (focus_ == FocusScheduleName)
+        edit = &sched_name_edit_;
+    else if (focus_ == FocusUninstSearch)
+        edit = &uninst_search_edit_;
+    else if (focus_ == FocusExclInput)
+        edit = &excl_edit_;
+    if (!edit)
+        return;
+    edit->handle_char(ch, 256);
+    if (focus_ == FocusCleanSearch)
+        rebuild_clean_lists();
+    else if (focus_ == FocusUninstSearch)
+        uninstall_filter();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::on_timer(UINT_PTR id)
+{
+    if (id == 1) {
+        caret_on_ = !caret_on_;
+        if (focus_ != FocusNone && IsWindowVisible(hwnd_))
+            InvalidateRect(hwnd_, nullptr, FALSE);
+    } else if (id == 2) {
+        KillTimer(hwnd_, 2);
+        status_.clear();
+        status_sticky_ = false;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void MainWindow::show_tray_menu(POINT screen_pt)
+{
+    std::vector<ThemedMenuSpec> items;
+    items.emplace_back(L"Open LightCleaner", 1);
+    items.emplace_back(L"Analyze now", 2);
+    if (!model_.settings.profiles.empty()) {
+        ThemedMenuSpec sub(L"Run schedule", 0);
+        for (size_t i = 0; i < model_.settings.profiles.size(); ++i) {
+            ThemedMenuSpec p(model_.settings.profiles[i].name, 100 + static_cast<int>(i));
+            p.checked = model_.settings.profiles[i].enabled;
+            sub.submenu.push_back(p);
+        }
+        items.push_back(sub);
+    }
+    items.emplace_back(L"", 0, true);
+    items.emplace_back(L"Quit", 3);
+    int chosen = show_themed_menu(hwnd_, theme_, fonts_, dpi_, screen_pt, items);
+    if (chosen == 1) {
+        open_show();
+    } else if (chosen == 2) {
+        open_show();
+        switch_page(PageClean);
+        start_analyze(all_enabled_available_rules(), L"manual", false);
+    } else if (chosen == 3) {
+        DestroyWindow(hwnd_);
+    } else if (chosen >= 100 && chosen - 100 < static_cast<int>(model_.settings.profiles.size())) {
+        open_show();
+        switch_page(PageSchedule);
+        schedule_select(chosen - 100);
+    }
+}
+
+void MainWindow::on_paint(HDC dc)
+{
+    if (client_w_ <= 0 || client_h_ <= 0)
+        return;
+    Canvas c;
+    if (!c.begin(dc, client_w_, client_h_, theme_.bg, dpi_))
+        return;
+    draw_frame(c);
+    if (page_ == PageClean)
+        paint_clean(c);
+    else if (page_ == PageSchedule)
+        paint_schedule(c);
+    else if (page_ == PageStartup)
+        paint_startup(c);
+    else if (page_ == PageUninstaller)
+        paint_uninstall(c);
+    else if (page_ == PageExclusions)
+        paint_exclusions(c);
+    else if (page_ == PageSettings)
+        paint_settings(c);
+    c.end(0, 0);
+}
+
+void MainWindow::draw_frame(Canvas& c)
+{
+    draw_sidebar(c);
+    draw_header(c);
+
+    const int W = client_w_, H = client_h_;
+    // 1px divider between sidebar and content.
+    int sx = lt_.sidebar.right - 1;
+    c.fill_rect(sx, 0, sx + 1, H, theme_.border);
+
+    // Status toast (bottom-right, above the content edge) for non-clean pages.
+    if (!status_.empty() && page_ != PageClean) {
+        int pad = s(10);
+        SIZE ts = c.text_size(fonts_.small, status_);
+        int tw = std::min(static_cast<int>(ts.cx) + pad * 2, W - s(32));
+        RECT r{ W - s(20) - tw, H - s(16) - s(30), W - s(20), H - s(16) };
+        c.boxed(r.left, r.top, r.right, r.bottom, s(6), theme_.card, theme_.border);
+        c.text(fonts_.small, status_, RECT{ r.left + pad, r.top, r.right - pad, r.bottom },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+    }
+}
+
+void MainWindow::draw_sidebar(Canvas& c)
+{
+    const int left = s(12), right = lt_.sidebar.right - s(12);
+    // Wordmark: accent tile at its exact pixel size (crisp at any DPI).
+    if (icon_sidebar_) {
+        DrawIconEx(c.dc(), s(20), s(20), icon_sidebar_, s(24), s(24), 0, nullptr, DI_NORMAL);
+        c.sync_gdi();
+    }
+    c.text(fonts_.wordmark, L"LightCleaner", RECT{ s(52), s(18), lt_.sidebar.right - s(8), s(46) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
+
+    c.text(fonts_.section, L"TOOLKIT", RECT{ s(20), s(48), right, s(62) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
+
+    for (int i = 0; i < 6; ++i) {
+        RECT r{ left, s(66) + i * s(40), right, s(66) + i * s(40) + s(36) };
+        bool selected = (page_ == i);
+        bool hover = rect_contains(r, mouse_);
+        if (selected) {
+            c.round_fill(r.left, r.top, r.right, r.bottom, s(7), style_selected_side(theme_));
+            c.round_fill(r.left, r.top + s(8), r.left + s(3), r.bottom - s(8), s(1), theme_.accent);
+        } else if (hover) {
+            c.round_fill(r.left, r.top, r.right, r.bottom, s(7), style_hover_fill(theme_));
+        }
+        COLORREF fg = selected ? theme_.text : (hover ? theme_.text : theme_.text2);
+        c.text(fonts_.icons, kNavGlyphs[i], RECT{ r.left + s(12), r.top, r.left + s(36), r.bottom },
+               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, selected ? theme_.accent : fg);
+        c.text(selected ? fonts_.body_strong : fonts_.body, kNavLabels[i],
+               RECT{ r.left + s(44), r.top, r.right - s(8), r.bottom },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
+    }
+
+    // Version footer.
+    c.text(fonts_.small, L"v" LIGHTCLEANER_VERSION_WIDE, RECT{ s(20), lt_.sidebar.bottom - s(34), right, lt_.sidebar.bottom - s(16) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
+}
+
+void MainWindow::draw_header(Canvas& c)
+{
+    bool expert = page_ == PageClean && model_.settings.expert_mode;
+    const wchar_t* subtitle = nullptr;
+    if (page_ == PageClean)
+        subtitle = expert ? kPageSubtitlesExpert[0] : kPageSubtitlesStandard[0];
+    else
+        subtitle = kOtherSubtitles[page_];
+
+    c.text(fonts_.title, kPageTitles[page_], lt_.title,
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
+    // Reserve right side for header buttons: clip subtitle to the free width.
+    int sub_right = lt_.subtitle.right;
+    if (page_ == PageClean)
+        sub_right = (expert ? lt_.search.left : lt_.seg_std.left) - s(12);
+    else if (page_ == PageStartup || page_ == PageUninstaller)
+        sub_right = lt_.btn_primary.left - s(12);
+    c.text(fonts_.small, subtitle,
+           RECT{ lt_.subtitle.left, lt_.subtitle.top, std::max(static_cast<int>(lt_.subtitle.left) + s(40), sub_right), lt_.subtitle.bottom },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+}
+
+void MainWindow::paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonKind kind, bool hovered,
+                           bool disabled)
+{
+    if (disabled)
+        hovered = false;
+    COLORREF fill = theme_.control, edge = theme_.border, fg = theme_.text;
+    switch (kind) {
+    case ButtonKind::Accent:
+        fill = hovered ? style_accent_hover(theme_) : theme_.accent;
+        edge = fill;
+        fg = theme_.on_accent;
+        break;
+    case ButtonKind::Neutral:
+        fill = hovered ? theme_.hover : theme_.control;
+        edge = theme_.border;
+        fg = theme_.text;
+        break;
+    case ButtonKind::Danger:
+        fill = hovered ? blend_color(theme_.bad, theme_.text, 0.12) : theme_.bad;
+        edge = fill;
+        fg = theme_.dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+        break;
+    case ButtonKind::Link:
+        if (hovered)
+            c.round_fill(r.left, r.top, r.right, r.bottom, s(6), style_hover_fill(theme_));
+        c.text(fonts_.button, label, inset_rect(r, s(6), 0), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+               disabled ? style_disabled(theme_) : theme_.accent);
+        return;
+    case ButtonKind::Ghost:
+        fill = hovered ? style_hover_fill(theme_) : theme_.bg;
+        edge = hovered ? theme_.border : theme_.bg;
+        fg = theme_.text2;
+        break;
+    }
+    if (disabled) {
+        fill = theme_.control;
+        edge = theme_.border;
+        fg = style_disabled(theme_);
+    }
+    c.boxed(r.left, r.top, r.right, r.bottom, s(6), fill, edge);
+    c.text(fonts_.button, label, inset_rect(r, s(6), 0), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
+}
+
+void MainWindow::paint_check(Canvas& c, RECT box, bool checked, bool tri_mid, bool disabled, bool hovered)
+{
+    const int rad = s(4);
+    COLORREF bg = theme_.bg, edge = blend_color(theme_.bg, theme_.text2, 0.65);
+    if (checked || tri_mid) {
+        bg = theme_.accent;
+        edge = theme_.accent;
+    }
+    if (hovered && !disabled && !checked && !tri_mid)
+        edge = theme_.accent;
+    if (disabled) {
+        bg = theme_.control;
+        edge = theme_.border;
+    }
+    c.boxed(box.left, box.top, box.right, box.bottom, rad, bg, edge);
+    int cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
+    if (disabled)
+        return;
+    if (checked) {
+        c.text(fonts_.icons_small, L"\uE73E", box, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.on_accent);
+    } else if (tri_mid) {
+        int h = std::max(2, s(2)), w = std::max(6, static_cast<int>(box.right - box.left) / 2 - s(1));
+        c.fill_rect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, theme_.on_accent);
+    }
+}
+
+void MainWindow::paint_check_row(Canvas& c, RECT row, RECT box, const std::wstring& label, bool checked,
+                                 bool disabled)
+{
+    bool hovered = rect_contains(row, mouse_);
+    paint_check(c, box, checked, false, disabled, hovered);
+    c.text(fonts_.body, label, RECT{ box.right + s(10), row.top, row.right, row.bottom },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+           disabled ? style_disabled(theme_) : theme_.text);
+}
+
+void MainWindow::paint_badge(Canvas& c, int right_x, int mid_y, const std::wstring& text, COLORREF fg, COLORREF bg,
+                             int* left_out)
+{
+    SIZE ts = c.text_size(fonts_.small_strong, text);
+    int pad = s(7);
+    int w = ts.cx + pad * 2;
+    int h = s(18);
+    RECT r{ right_x - w, mid_y - h / 2, right_x, mid_y + h / 2 };
+    c.round_fill(r.left, r.top, r.right, r.bottom, s(9), bg);
+    c.text(fonts_.small_strong, text, r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, fg);
+    if (left_out)
+        *left_out = r.left;
+}
+
+void MainWindow::paint_risk_badge(Canvas& c, int right_x, int mid_y, const Rule& rule)
+{
+    int left = right_x;
+    if (rule.risk != RiskClass::Safe) {
+        COLORREF fg = theme_.text2, bg = style_hover_fill(theme_);
+        if (rule.risk == RiskClass::Privacy) {
+            fg = theme_.warn;
+            bg = blend_color(theme_.card, theme_.warn, theme_.dark ? 0.18 : 0.12);
+        } else if (rule.risk == RiskClass::Session) {
+            fg = theme_.bad;
+            bg = blend_color(theme_.card, theme_.bad, theme_.dark ? 0.22 : 0.12);
+        } else {
+            fg = theme_.bad;
+            bg = blend_color(theme_.card, theme_.bad, theme_.dark ? 0.34 : 0.2);
+        }
+        paint_badge(c, left, mid_y, risk_class_label(rule.risk), fg, bg, &left);
+        left -= s(4);
+    }
+    if (rule.needs_admin) {
+        paint_badge(c, left, mid_y, L"Admin", theme_.text2, style_hover_fill(theme_), &left);
+        left -= s(4);
+    }
+}
+
+void MainWindow::paint_segmented(Canvas& c, const std::vector<RECT>& pills, const std::vector<std::wstring>& labels,
+                                 int active_idx, POINT mouse_pt)
+{
+    for (size_t i = 0; i < pills.size() && i < labels.size(); ++i) {
+        RECT r = pills[i];
+        bool active = static_cast<int>(i) == active_idx;
+        bool hover = rect_contains(r, mouse_pt);
+        COLORREF fill = active ? theme_.accent : (hover ? style_hover_fill(theme_) : theme_.bg);
+        COLORREF edge = active ? theme_.accent : theme_.border;
+        COLORREF fg = active ? theme_.on_accent : (hover ? theme_.text : theme_.text2);
+        c.boxed(r.left, r.top, r.right, r.bottom, s(6), fill, edge);
+        c.text(active ? fonts_.small_strong : fonts_.small, labels[i], inset_rect(r, s(4), 0),
+               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
+    }
+}
+
+void MainWindow::paint_empty(Canvas& c, RECT area, const std::wstring& title, const std::wstring& hint)
+{
+    int cx = (area.left + area.right) / 2;
+    int cy = (area.top + area.bottom) / 2;
+    RECT tr{ area.left + s(24), cy - s(26), area.right - s(24), cy - s(2) };
+    c.text(fonts_.body_strong, title, tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+           theme_.text2);
+    RECT hr{ area.left + s(24), cy, area.right - s(24), cy + s(22) };
+    c.text(fonts_.small, hint, hr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+           style_disabled(theme_));
+    (void)cx;
+}
+
+void MainWindow::paint_stepper(Canvas& c, RECT minus_r, RECT val_r, RECT plus_r, const std::wstring& value,
+                               POINT mouse_pt, bool enabled)
+{
+    auto draw_step = [&](RECT r, const wchar_t* glyph) {
+        bool hover = enabled && rect_contains(r, mouse_pt);
+        COLORREF fill = hover ? theme_.hover : theme_.control;
+        COLORREF edge = theme_.border;
+        if (!enabled) {
+            fill = theme_.control;
+            edge = theme_.border;
+        }
+        c.boxed(r.left, r.top, r.right, r.bottom, s(5), fill, edge);
+        c.text(fonts_.icons_small, glyph, r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+               enabled ? theme_.text : style_disabled(theme_));
+    };
+    draw_step(minus_r, L"\uE738"); // Remove (minus)
+    draw_step(plus_r, L"\uE710");  // Add (plus)
+    c.text(fonts_.body_strong, value, val_r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+           enabled ? theme_.text : style_disabled(theme_));
+}

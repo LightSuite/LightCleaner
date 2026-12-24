@@ -1,0 +1,37 @@
+#include <windows.h>
+#include "app_version.h"
+
+101 ICON "lightcleaner.ico"
+1 24 "../src/app.manifest"
+
+301 RCDATA "../data/builtin_rules.ini"
+302 RCDATA "../data/winapp2.ini"
+303 RCDATA "../data/WINAPP2-NOTICE.txt"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION LIGHTCLEANER_VERSION_MAJOR, LIGHTCLEANER_VERSION_MINOR, LIGHTCLEANER_VERSION_PATCH, 0
+PRODUCTVERSION LIGHTCLEANER_VERSION_MAJOR, LIGHTCLEANER_VERSION_MINOR, LIGHTCLEANER_VERSION_PATCH, 0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "LightCleaner"
+            VALUE "FileDescription", "LightCleaner - safe, fast Windows cleaner and toolkit"
+            VALUE "FileVersion", LIGHTCLEANER_VERSION_ANSI
+            VALUE "InternalName", "LightCleaner"
+            VALUE "OriginalFilename", "LightCleaner.exe"
+            VALUE "ProductName", "LightCleaner"
+            VALUE "ProductVersion", LIGHTCLEANER_VERSION_ANSI
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

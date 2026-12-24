@@ -1,0 +1,120 @@
+---
+name: lightcleaner-ui
+description: Mandatory UI rules and visual verification gate for LightCleaner. Load before any layout, paint, input, dialog, theme or page change.
+---
+
+# LightCleaner UI - Hard Rules and Verification Gate
+
+Any UI change is incomplete until this gate passes.
+
+## Hard Rules
+
+### Layout and paint
+- Everything is drawn into the off-screen `Canvas` DIB and published in one
+  BitBlt (`Canvas::end`). Never paint direct to the window DC.
+- All rects come from the single `relayout()` pass (`Layout lt_`); paint and
+  input must use the same rects (`lt_`, row helpers `std_row_rect`,
+  `expert_row_rect`, `expert_check_rect`). Call `relayout()` after any page,
+  mode, size, DPI, scroll-affecting or option change and invalidate the full
+  client.
+- `WM_SIZE` / `WM_DPICHANGED` relayout, invalidate and repaint synchronously
+  (`UpdateWindow` when visible). Window class keeps `CS_HREDRAW | CS_VREDRAW`.
+  Minimum window 1000x640 logical; default 1180x760.
+- Lists are virtualized (only fully visible rows painted; partial rows skipped
+  so card padding never shows stray content). Scrollbars use the shared
+  `draw_scrollbar` helpers with an 8-14 px gutter.
+- Never draw text without clipping it to the target rect (`DT_END_ELLIPSIS` or
+  `ellipsize_middle`); check wrapped text never overlaps the next control.
+
+### Dialogs and popups
+- Never use `MessageBoxW` for normal prompts. Use `dialog_message` /
+  `dialog_prompt` (themed borderless windows, button widths auto-sized to the
+  label, Esc/Enter = the rightmost/cancel button).
+- The per-app Options window is a themed modal window (`app_options.cpp`); the
+  main window is disabled while it is open and re-enabled on close.
+- Tray menu uses `show_themed_menu` + `themed_menu_handle_message`.
+- Modal loops must not call `PostQuitMessage` (it would terminate the main
+  loop); they exit on their own `done` flag and `DestroyWindow`.
+
+### Standard / Expert Clean page
+- Standard mode: global `All apps` bar (Off / 1 Minimal / 2 Standard / 3 Full)
+  above the app list; rows are 58 px with name, description, size column,
+  level pills and `Options`. Level 3 and global Full ask Session Guard
+  confirmation; `Custom` badge for subsets that match no level.
+- Expert mode: tree header columns `Rule` and `Size · items`; category and
+  group rows have chevron + tri-state checkbox + `on / total` counts computed
+  from `expert_key_rules_` (independent of expansion); rule rows show risk
+  badges right-aligned before the size column; details pane shows title,
+  badges, metadata, description/warning, TARGETS, items preview and
+  View items / Exclude buttons.
+
+### Text, spacing, colors
+- 4/8/12/16 logical px spacing through `s()`; >= 8 px between controls; card
+  padding 12-20 px.
+- Text hierarchy distinct: page title (title font), subtitle (small secondary),
+  section/column headers (uppercase column/section font), body/values, hints
+  (small secondary), status/feedback (small semibold accent or bad for errors).
+- Colors only via `Theme` / `style_*` helpers. Accent = primary actions and
+  active pills; amber = privacy/warnings; red = session/aggressive/errors;
+  green = good status. No hardcoded light/dark colors in views.
+
+## Lessons from UI audits (hard rules)
+
+- **Icons are drawn at exact pixel size**: never stretch a 16 px system icon
+  to 24 px (blurry/pixelated wordmark icon). Keep a dedicated `icon_sidebar_`
+  created with `create_themed_app_icon(theme_, s(24))`, recreate it in
+  `update_icons()` on theme/DPI change, destroy it in `on_destroy`, and draw
+  it directly with `DrawIconEx(..., s(24), s(24), ...)`.
+- **Modal dialogs**: `WM_DESTROY` must set `done = true` (Alt+F4 / external
+  close cannot leave `GetMessage` waiting with the owner disabled). Nested
+  modal loops must propagate `WM_QUIT` (`PostQuitMessage(msg.wParam)`) instead
+  of swallowing it. Only re-enable the owner if it was enabled when the dialog
+  opened (a confirmation opened from the Options window must not re-enable the
+  main window behind it). Button widths auto-size to their labels.
+- **Hit tests mirror paint visibility**: rows that paint skips because they are
+  partially visible must also be ignored by click handlers (Standard rows,
+  Expert tree, details items, exclusions remove button, Startup, Uninstaller,
+  leftover list, Options window). The Remove link rect in Exclusions uses the
+  exact same offsets in paint and click.
+- **Editor layouts adapt to the minimum width (1000x640)**:
+  - Schedule: frequency-dependent steppers are placed from `px`
+    (time at 0/112, days at 232, logon delay at 0, idle at 0); labels are drawn
+    from each stepper's own rect, never from another rect that may be zero.
+  - Schedule conditions wrap to two rows when the editor is narrower than
+    560 logical px.
+  - Call `relayout()` when the frequency/profile selection changes.
+- **Global All apps bar**: shows the common level, or `Custom per-app
+  selection`; `global_std_level()` compares exact enabled sets per app so
+  session-only apps at level 2 do not spoof "mixed".
+- **No overlapping text in Settings**: keep the `ABOUT` header and about lines
+  below the import info block and the link button (verified visually).
+
+## Mandatory Visual Gate
+
+1. Build: `cmd /c scripts\build.bat` -> `TEST_OK <n> checks`, `BUILD_OK`.
+2. Stop the old instance, relaunch `build\LightCleaner.exe`, verify title
+   `LightCleaner v<version>`.
+3. Capture with PrintWindow (`%TEMP%` helper) and inspect:
+   - Clean Standard (global bar, app rows, Options dialog, Session Guard
+     confirmation cancel path keeps the app alive).
+   - Clean Expert (search filter, expanded group, rule details, items preview,
+     badges not overlapping names).
+   - Schedule (empty, new profile, enabled task, next run), Startup (list +
+     selected detail), Uninstaller (list, details, leftovers view), Exclusions,
+     Settings (no overlapping text).
+   - Minimum size 1000x640: no clipped/overlapping controls, footer intact.
+4. Check both themes when touching colors: light is the dev default; dark uses
+   the shared `load_theme` palette.
+5. Cleanup: remove temp captures/scripts, remove any test scheduled task
+   (`LightCleaner Auto Clean*`), reset `%APPDATA%\LightCleaner` if needed, and
+   leave the app running on the latest build.
+
+## Never Ship If
+
+- A control overlaps or clips text at default or minimum size.
+- A dialog or Options window exits the application when closed.
+- A click target does not match its painted rect after resize/DPI/mode/scroll.
+- `session` rules appear checked by default, in a schedule, or without the
+  confirmation dialog.
+- Tests fail, warnings are ignored, temp artifacts remain, or the running exe
+  is not the fresh build.

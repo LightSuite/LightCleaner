@@ -1,0 +1,209 @@
+#include "ini_parser.h"
+
+#include <climits>
+
+namespace {
+
+bool is_trim_char(wchar_t ch)
+{
+    return ch == L' ' || ch == L'\t';
+}
+
+std::wstring trim_ascii(const std::wstring& s)
+{
+    size_t begin = 0;
+    size_t end = s.size();
+    while (begin < end && is_trim_char(s[begin]))
+        ++begin;
+    while (end > begin && is_trim_char(s[end - 1]))
+        --end;
+    return s.substr(begin, end - begin);
+}
+
+wchar_t upper_ascii(wchar_t ch)
+{
+    if (ch >= L'a' && ch <= L'z')
+        return static_cast<wchar_t>(ch - (L'a' - L'A'));
+    return ch;
+}
+
+std::wstring upper_ascii_str(const std::wstring& s)
+{
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t ch : s)
+        out.push_back(upper_ascii(ch));
+    return out;
+}
+
+bool starts_with_ci(const std::wstring& text, const wchar_t* prefix)
+{
+    size_t i = 0;
+    for (; prefix[i] != L'\0'; ++i) {
+        if (i >= text.size())
+            return false;
+        wchar_t a = text[i];
+        wchar_t b = prefix[i];
+        if (a >= L'A' && a <= L'Z')
+            a = static_cast<wchar_t>(a + (L'a' - L'A'));
+        if (b >= L'A' && b <= L'Z')
+            b = static_cast<wchar_t>(b + (L'a' - L'A'));
+        if (a != b)
+            return false;
+    }
+    return true;
+}
+
+// Parses a decimal integer, tolerating thousands separators and spaces.
+int parse_number(const std::wstring& text, size_t start)
+{
+    long long value = 0;
+    bool any = false;
+    for (size_t i = start; i < text.size(); ++i) {
+        wchar_t ch = text[i];
+        if (ch >= L'0' && ch <= L'9') {
+            value = value * 10 + (ch - L'0');
+            any = true;
+            if (value > INT_MAX)
+                value = INT_MAX;
+        } else if (ch == L',' || ch == L' ' || ch == L'\t') {
+            continue;
+        } else {
+            break;
+        }
+    }
+    if (!any)
+        return 0;
+    return static_cast<int>(value);
+}
+
+} // namespace
+
+IniDocument parse_ini_text(const std::wstring& text)
+{
+    IniDocument doc;
+    std::wstring input = text;
+    if (!input.empty() && input[0] == 0xFEFF)
+        input.erase(0, 1);
+
+    std::wstring::size_type start = 0;
+    int line_no = 0;
+    while (start < input.size()) {
+        std::wstring::size_type nl = input.find(L'\n', start);
+        std::wstring line = (nl == std::wstring::npos) ? input.substr(start)
+                                                       : input.substr(start, nl - start);
+        start = (nl == std::wstring::npos) ? input.size() : nl + 1;
+        ++line_no;
+        if (!line.empty() && line.back() == L'\r')
+            line.pop_back();
+
+        std::wstring trimmed = trim_ascii(line);
+        if (trimmed.empty())
+            continue;
+
+        if (trimmed[0] == L';' || trimmed[0] == L'#') {
+            if (doc.entries.empty()) {
+                std::wstring body = trim_ascii(trimmed.substr(1));
+                if (doc.version == 0 && starts_with_ci(body, L"version:")) {
+                    int v = parse_number(body, 8);
+                    if (v > 0)
+                        doc.version = v;
+                } else if (doc.declared_entries == 0 && starts_with_ci(body, L"# of entries:")) {
+                    int n = parse_number(body, 13);
+                    if (n > 0)
+                        doc.declared_entries = n;
+                }
+            }
+            continue;
+        }
+
+        if (trimmed[0] == L'[') {
+            if (trimmed.back() != L']' || trimmed.size() < 3) {
+                doc.warnings.push_back(L"line " + std::to_wstring(line_no) +
+                                       L": malformed section header ignored");
+                continue;
+            }
+            std::wstring name = trim_ascii(trimmed.substr(1, trimmed.size() - 2));
+            if (name.empty()) {
+                doc.warnings.push_back(L"line " + std::to_wstring(line_no) +
+                                       L": empty section name ignored");
+                continue;
+            }
+            IniEntry entry;
+            entry.name = name;
+            entry.line_number = line_no;
+            doc.entries.push_back(std::move(entry));
+            continue;
+        }
+
+        std::wstring::size_type eq = trimmed.find(L'=');
+        if (eq == std::wstring::npos) {
+            doc.warnings.push_back(L"line " + std::to_wstring(line_no) +
+                                   L": malformed line without '=' ignored");
+            continue;
+        }
+        std::wstring key = trim_ascii(trimmed.substr(0, eq));
+        if (key.empty()) {
+            doc.warnings.push_back(L"line " + std::to_wstring(line_no) +
+                                   L": empty key ignored");
+            continue;
+        }
+        if (doc.entries.empty()) {
+            doc.warnings.push_back(L"line " + std::to_wstring(line_no) +
+                                   L": key outside any section ignored");
+            continue;
+        }
+        std::wstring value = trim_ascii(trimmed.substr(eq + 1));
+        doc.entries.back().key_values.emplace_back(upper_ascii_str(key), value);
+    }
+    return doc;
+}
+
+bool ini_name_has_winapp_suffix(const std::wstring& name)
+{
+    size_t end = name.size();
+    while (end > 0 && is_trim_char(name[end - 1]))
+        --end;
+    if (end >= 2 && name[end - 1] == L'*' && name[end - 2] == L' ')
+        return true;
+    return false;
+}
+
+std::wstring ini_strip_winapp_suffix(const std::wstring& name)
+{
+    std::wstring s = name;
+    while (!s.empty() && is_trim_char(s.back()))
+        s.pop_back();
+    if (s.size() >= 2 && s[s.size() - 1] == L'*' && s[s.size() - 2] == L' ') {
+        s.erase(s.size() - 2);
+        while (!s.empty() && is_trim_char(s.back()))
+            s.pop_back();
+    }
+    return s;
+}
+
+int ini_key_index(const std::wstring& upper_key, const std::wstring& kind)
+{
+    std::wstring key = upper_ascii_str(upper_key);
+    std::wstring k = upper_ascii_str(kind);
+    if (key == k)
+        return 0;
+    if (key.size() <= k.size())
+        return -1;
+    if (key.compare(0, k.size(), k) != 0)
+        return -1;
+    long long value = 0;
+    bool any = false;
+    for (size_t i = k.size(); i < key.size(); ++i) {
+        wchar_t ch = key[i];
+        if (ch < L'0' || ch > L'9')
+            return -1;
+        any = true;
+        value = value * 10 + (ch - L'0');
+        if (value > INT_MAX)
+            return -1;
+    }
+    if (!any || value < 1)
+        return -1;
+    return static_cast<int>(value);
+}

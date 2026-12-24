@@ -1,0 +1,447 @@
+#pragma once
+
+#include <atomic>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include "../app_model.h"
+#include "../core/levels.h"
+#include "../core/scan_types.h"
+#include "../core/startup_logic.h"
+#include "../core/uninstall_logic.h"
+#include "../platform/task_scheduler.h"
+#include "../platform/uninstall.h"
+#include "dialogs.h"
+#include "gfx.h"
+#include "scan_pool.h"
+#include "text.h"
+#include "theme.h"
+#include "tray.h"
+#include "ui_style.h"
+#include "widgets.h"
+
+struct CleanShared {
+    std::mutex m;
+    std::atomic<bool> cancel{ false };
+    std::atomic<bool> finished{ false };
+    int total = 0;
+    std::atomic<int> current{ 0 };
+    std::mutex name_mutex;
+    std::wstring current_name;
+    CleanReport report;
+    std::wstring log_path;
+};
+
+struct UninstallShared {
+    std::mutex m;
+    std::wstring error;
+    bool ok = false;
+    InstalledProgram program;
+    TraceSnapshot snapshot;
+    LeftoverScanResult leftovers;
+    CleanReport report;
+};
+
+enum class ButtonKind { Neutral, Accent, Link, Danger, Ghost };
+
+class MainWindow {
+public:
+    static constexpr const wchar_t* kClassName = L"LightCleaner.MainWindow";
+    static constexpr UINT WM_APP_SHOW = WM_APP + 20;
+    static constexpr UINT WM_APP_QUIT = WM_APP + 21;
+    static constexpr UINT WM_APP_CLEAN = WM_APP + 41;
+    static constexpr UINT WM_APP_TASK = WM_APP + 42;
+
+    enum Page { PageClean = 0, PageSchedule, PageStartup, PageUninstaller, PageExclusions, PageSettings };
+    enum FocusField { FocusNone = 0, FocusCleanSearch, FocusScheduleName, FocusUninstSearch, FocusExclInput };
+
+    bool create(HINSTANCE instance, bool start_minimized, std::wstring* error);
+    void destroy();
+    HWND hwnd() const { return hwnd_; }
+    void open_show();   // second-instance activation
+    void request_auto_clean(const std::wstring& profile);
+
+    int s(int logical) const { return MulDiv(logical, dpi_, 96); }
+
+    struct Layout {
+        RECT sidebar{};
+        RECT content{};
+        RECT title{};
+        RECT subtitle{};
+        RECT search{};
+        RECT btn_primary{};
+        RECT btn_stop{};
+        RECT seg_std{};
+        RECT seg_expert{};
+        RECT footer{};
+        RECT footer_action{};
+        RECT footer_link{};
+        RECT footer_dismiss{};
+        // clean expert
+        RECT tree_card{};
+        RECT tree_head{};
+        RECT tree_body{};
+        RECT tree_scroll{};
+        RECT details_card{};
+        RECT details_items{};
+        RECT details_items_scroll{};
+        RECT details_btn_view{};
+        RECT details_btn_exclude{};
+        // clean standard
+        RECT std_global_bar{};
+        RECT std_global_pill[4]{};
+        RECT std_list{};
+        RECT std_scroll{};
+        // schedule
+        RECT sched_list_card{};
+        RECT sched_list{};
+        RECT sched_scroll{};
+        RECT sched_editor_card{};
+        RECT sched_editor_scroll{};
+        RECT sched_new{};
+        RECT sched_name{};
+        RECT sched_enabled{};
+        RECT sched_freq[5]{};
+        RECT sched_hour_minus{}, sched_hour_val{}, sched_hour_plus{};
+        RECT sched_min_minus{}, sched_min_val{}, sched_min_plus{};
+        RECT sched_days_minus{}, sched_days_val{}, sched_days_plus{};
+        RECT sched_wd[7]{};
+        RECT sched_delay_minus{}, sched_delay_val{}, sched_delay_plus{};
+        RECT sched_idle_minus{}, sched_idle_val{}, sched_idle_plus{};
+        RECT sched_skip_battery{};
+        RECT sched_skip_fullscreen{};
+        RECT sched_notify{};
+        RECT sched_use_selection{};
+        RECT sched_run_now{};
+        RECT sched_open_task{};
+        RECT sched_delete{};
+        // startup
+        RECT startup_card{};
+        RECT startup_head{};
+        RECT startup_body{};
+        RECT startup_scroll{};
+        RECT startup_detail{};
+        RECT startup_btn_toggle{};
+        RECT startup_btn_delete{};
+        RECT startup_btn_location{};
+        RECT startup_btn_reg{};
+        // uninstaller
+        RECT uninst_card{};
+        RECT uninst_head{};
+        RECT uninst_body{};
+        RECT uninst_scroll{};
+        RECT uninst_detail{};
+        RECT uninst_detail_scroll{};
+        RECT uninst_btn_uninstall{};
+        RECT uninst_btn_leftovers{};
+        RECT uninst_btn_remove{};
+        RECT uninst_btn_back{};
+        // exclusions
+        RECT excl_input{};
+        RECT excl_add{};
+        RECT excl_list_card{};
+        RECT excl_list{};
+        RECT excl_scroll{};
+        RECT excl_rule_card{};
+        RECT excl_rule_list{};
+        RECT excl_rule_scroll{};
+        // settings
+        RECT set_card{};
+        RECT set_scroll{};
+        RECT set_session_guard{};
+        RECT set_recycle{};
+        RECT set_backups{};
+        RECT set_show_undetected{};
+        RECT set_tray{};
+        RECT set_autostart{};
+        RECT set_log_minus{};
+        RECT set_log_plus{};
+        RECT set_log_val{};
+        RECT set_import_custom{};
+        RECT set_import_winapp3{};
+        RECT set_open_rules{};
+        RECT set_about_link{};
+    };
+
+    struct ExpertRow {
+        enum Kind { Category, Group, RuleRow } kind = Category;
+        std::wstring label;
+        std::wstring key;
+        size_t rule_index = 0;
+        int depth = 0;
+    };
+
+    // ---- window plumbing (main_window.cpp)
+    static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+    LRESULT handle_message(UINT msg, WPARAM wparam, LPARAM lparam);
+    bool on_create(HINSTANCE instance);
+    void on_destroy();
+    void on_paint(HDC dc);
+    void on_size();
+    void on_dpi_changed(int new_dpi, const RECT* suggested);
+    void on_theme_changed();
+    void on_mouse_move(POINT pt);
+    void on_lbutton_down(POINT pt);
+    void on_lbutton_up(POINT pt);
+    void on_mouse_wheel(int delta, POINT pt);
+    void on_mouse_leave();
+    void on_key_down(UINT vk);
+    void on_char(wchar_t ch);
+    void on_timer(UINT_PTR id);
+    void on_tray_event();
+    void show_tray_menu(POINT screen_pt);
+
+    void rebuild_fonts();
+    void update_icons();
+    void relayout();
+    void switch_page(int page);
+    void set_status(const std::wstring& text, bool sticky = false);
+    void persist_settings();
+    void refresh_enabled_set();
+    void rebuild_clean_lists();
+    void draw_frame(Canvas& c);
+    void draw_sidebar(Canvas& c);
+    void draw_header(Canvas& c);
+    void paint_segments(Canvas& c, RECT a, RECT b, bool expert);
+
+    // generic painters used by all views
+    void paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonKind kind, bool hovered,
+                   bool disabled = false);
+    void paint_check(Canvas& c, RECT box, bool checked, bool tri_mid = false, bool disabled = false,
+                     bool hovered = false);
+    void paint_check_row(Canvas& c, RECT row, RECT box, const std::wstring& label, bool checked,
+                         bool disabled = false);
+    void paint_badge(Canvas& c, int right_x, int mid_y, const std::wstring& text, COLORREF fg, COLORREF bg,
+                     int* left_out = nullptr);
+    void paint_risk_badge(Canvas& c, int right_x, int mid_y, const Rule& rule);
+    void paint_segmented(Canvas& c, const std::vector<RECT>& pills, const std::vector<std::wstring>& labels,
+                         int active_idx, POINT mouse_pt);
+    void paint_empty(Canvas& c, RECT area, const std::wstring& title, const std::wstring& hint);
+    void paint_stepper(Canvas& c, RECT minus_r, RECT val_r, RECT plus_r, const std::wstring& value,
+                       POINT mouse_pt, bool enabled = true);
+
+    // ---- clean page + scan/clean engine (clean_view.cpp)
+    void paint_clean(Canvas& c);
+    void paint_clean_standard(Canvas& c);
+    void paint_clean_expert(Canvas& c);
+    void paint_clean_footer(Canvas& c);
+    void paint_clean_details(Canvas& c);
+    bool mouse_clean_down(POINT pt, bool ctrl, bool shift);
+    bool mouse_clean_up(POINT pt);
+    bool mouse_clean_move(POINT pt);
+    bool wheel_clean(int delta, POINT pt);
+    bool key_clean_down(UINT vk, bool ctrl, bool shift);
+    RECT std_row_rect(int flat_index) const;
+    RECT expert_row_rect(int row) const;
+    RECT expert_check_rect(int row) const;
+    bool on_expert_click(POINT pt, bool ctrl, bool shift);
+    void expert_toggle_row(int row, bool ctrl);
+    void toggle_rule(size_t idx, bool on, bool ask_confirm);
+    void set_rules_enabled(const std::vector<size_t>& indices, bool on, bool skip_session);
+    bool confirm_session_rules(const Rule& rule, const std::wstring& title_override = L"");
+    bool confirm_aggressive_rule(const Rule& rule);
+    void apply_group_level(size_t group_index, CleanLevel level);
+    void apply_group_level_impl(size_t group_index, CleanLevel level);
+    void apply_global_level(CleanLevel level);
+    int global_std_level() const;
+    void start_analyze(const std::vector<size_t>& indices, const std::wstring& mode, bool clean_after);
+    void start_clean();
+    void cancel_clean();
+    void ensure_rule_scanned(size_t idx);
+    void on_scan_update(size_t generation, long long rule_index);
+    void on_clean_update();
+    void finish_clean();
+    void open_log_file();
+    std::vector<size_t> all_enabled_available_rules() const;
+    unsigned long long selected_scan_bytes(size_t* selected_rules = nullptr) const;
+    void build_expert_rows();
+    bool expert_group_checked(const std::wstring& key, size_t* on_count, size_t* total_count,
+                              bool* has_session) const;
+
+    // ---- schedule page (schedule_view.cpp)
+    void paint_schedule(Canvas& c);
+    bool mouse_schedule_down(POINT pt);
+    bool mouse_schedule_move(POINT pt);
+    bool wheel_schedule(int delta, POINT pt);
+    bool key_schedule_down(UINT vk, bool ctrl, bool shift);
+    void schedule_select(int index);
+    void schedule_refresh_tasks();
+    void schedule_sync_tasks(bool only_current = false);
+    void schedule_commit(bool resync_task);
+    void schedule_run_now();
+    void schedule_new_profile();
+    void schedule_delete_profile();
+
+    // ---- startup page (startup_view.cpp)
+    void startup_refresh();
+    void paint_startup(Canvas& c);
+    bool mouse_startup_down(POINT pt);
+    bool mouse_startup_move(POINT pt);
+    bool wheel_startup(int delta, POINT pt);
+    void startup_toggle_selected();
+    void startup_delete_selected();
+    void startup_open_location();
+    void startup_open_registry();
+
+    // ---- uninstaller page (uninstall_view.cpp)
+    void uninstall_refresh();
+    void uninstall_filter();
+    void paint_uninstall(Canvas& c);
+    bool mouse_uninstall_down(POINT pt);
+    bool mouse_uninstall_move(POINT pt);
+    bool wheel_uninstall(int delta, POINT pt);
+    bool key_uninstall_down(UINT vk, bool ctrl, bool shift);
+    void uninstall_start_selected();
+    void uninstall_scan_leftovers_selected();
+    void uninstall_remove_selected_leftovers();
+    void uninstall_back_to_details();
+    void on_uninstall_task(int task_id);
+
+    // ---- exclusions page (exclusions_view.cpp)
+    void paint_exclusions(Canvas& c);
+    bool mouse_exclusions_down(POINT pt);
+    bool mouse_exclusions_move(POINT pt);
+    bool wheel_exclusions(int delta, POINT pt);
+    bool key_exclusions_down(UINT vk, bool ctrl, bool shift);
+    void exclusions_add_from_input();
+    void exclusions_remove(size_t index);
+
+    // ---- settings page (settings_view.cpp)
+    void paint_settings(Canvas& c);
+    bool mouse_settings_down(POINT pt);
+    bool mouse_settings_move(POINT pt);
+    bool wheel_settings(int delta, POINT pt);
+    void settings_toggle_option(int which);
+    void settings_import_rules(bool winapp3);
+    void settings_open_rules_folder();
+
+    // ---- app options dialog (app_options.cpp)
+    void open_app_options_dialog(size_t group_index);
+
+    // ---- data
+    HINSTANCE instance_ = nullptr;
+    HWND hwnd_ = nullptr;
+    AppModel model_;
+    bool model_ok_ = false;
+    Tray tray_;
+    HICON icon_big_ = nullptr;
+    HICON icon_small_ = nullptr;
+    HICON icon_sidebar_ = nullptr; // exact pixel size for the sidebar wordmark
+    bool tray_added_ = false;
+    Theme theme_;
+    UiFonts fonts_;
+    int dpi_ = 96;
+    int client_w_ = 0;
+    int client_h_ = 0;
+    bool start_minimized_ = false;
+    bool created_ = false;
+    bool closing_ = false;
+    std::wstring create_error_;
+    POINT mouse_{ -100000, -100000 };
+    bool mouse_tracking_ = false;
+    Layout lt_;
+    std::wstring status_;
+    bool status_sticky_ = false;
+
+    // navigation / pages
+    int page_ = PageClean;
+    int nav_hover_ = -1;
+    int focus_ = FocusNone;
+    bool caret_on_ = true;
+    std::unordered_set<std::wstring> enabled_set_;
+
+    // clean page state
+    std::vector<AppGroup> std_groups_;
+    struct StdRow {
+        bool header = true;
+        std::wstring label; // category header
+        size_t group_index = 0;
+    };
+    std::vector<StdRow> std_flat_;
+    int std_scroll_ = 0;
+    int std_selected_ = -1;
+    bool std_drag_scroll_ = false;
+    int drag_start_y_ = 0;
+    int drag_start_offset_ = 0;
+    TextEdit search_edit_;
+    std::vector<ExpertRow> expert_rows_;
+    std::map<std::wstring, std::vector<size_t>> expert_key_rules_;
+    std::map<std::wstring, bool> expanded_;
+    int expert_scroll_ = 0;
+    int expert_selected_rule_ = -1;
+    bool show_items_ = false;
+    int items_scroll_ = 0;
+    bool expert_drag_scroll_ = false;
+    std::string clean_filter_utf8_;
+
+    ScanPool pool_;
+    std::vector<RuleScanResult> scan_results_;
+    std::vector<bool> scan_result_valid_;
+    std::vector<size_t> scan_run_indices_;
+    std::vector<bool> scan_run_seen_;
+    std::vector<bool> scan_requested_;
+    size_t scan_gen_ = 0;
+    size_t scan_run_gen_ = 0;
+    bool scanning_ = false;
+    bool clean_after_scan_ = false;
+    std::wstring active_mode_ = L"manual";
+    int scan_done_count_ = 0;
+    int scan_total_count_ = 0;
+
+    std::shared_ptr<CleanShared> clean_shared_;
+    bool cleaning_ = false;
+    CleanReport last_report_;
+    std::wstring last_log_path_;
+    bool show_last_report_ = false;
+
+    // schedule page state
+    int sched_selected_ = -1;
+    int sched_list_scroll_ = 0;
+    int sched_editor_scroll_ = 0;
+    std::vector<TaskInfo> sched_tasks_;
+    std::wstring sched_status_;
+    bool sched_name_committed_ = false;
+    TextEdit sched_name_edit_;
+    int sched_focus_field_ = 0;
+    bool sched_drag_scroll_ = false;
+
+    // startup page state
+    std::vector<StartupEntry> startup_entries_;
+    int startup_selected_ = -1;
+    int startup_scroll_ = 0;
+    std::wstring startup_status_;
+
+    // uninstaller page state
+    std::vector<InstalledProgram> programs_;
+    std::vector<size_t> program_view_;
+    std::unordered_map<std::wstring, int> program_index_by_id_;
+    int uninst_selected_ = -1;
+    int uninst_scroll_ = 0;
+    TextEdit uninst_search_edit_;
+    std::vector<LeftoverItem> leftovers_;
+    int leftover_scroll_ = 0;
+    bool uninst_show_leftovers_ = false;
+    int uninst_task_stage_ = 0; // 0 idle, 1 waiting uninstaller, 2 scanning leftovers, 3 removing leftovers
+    std::wstring uninst_status_;
+    std::shared_ptr<UninstallShared> uninst_shared_;
+    int uninst_progress_program_ = -1;
+
+    // exclusions page state
+    TextEdit excl_edit_;
+    int excl_scroll_ = 0;
+    int excl_rule_scroll_ = 0;
+
+    // settings page state
+    int settings_scroll_ = 0;
+};

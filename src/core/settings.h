@@ -1,0 +1,53 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+struct ScheduleProfile {
+    std::wstring id;          // stable ascii slug ([a-z0-9_-])
+    std::wstring name;
+    bool enabled = false;
+    int frequency = 0;        // 0 daily, 1 every N days, 2 weekly, 3 at logon, 4 idle
+    int hour = 3;
+    int minute = 0;
+    int every_days = 3;
+    int weekday_mask = 0x7F;  // bit 0 Sunday .. bit 6 Saturday
+    int logon_delay_min = 5;
+    int idle_min = 10;
+    bool skip_on_battery = true;
+    bool skip_fullscreen = true;
+    bool notify = true;
+    std::vector<std::wstring> rule_ids; // chosen rule ids snapshot
+};
+
+struct AppSettings {
+    bool session_guard = true;
+    bool recycle_user_data = true;
+    bool show_undetected = false;
+    bool tray_on_close = true;
+    bool autostart = false;
+    bool keep_registry_backups = true;
+    bool expert_mode = false; // false = Standard (app levels), true = Expert (all rules)
+    int log_keep_days = 30;
+    int last_page = 0;
+
+    std::vector<std::wstring> enabled_rule_ids; // checked rules (persisted)
+    std::vector<std::wstring> exclusions;       // user exclusion lines
+    std::vector<ScheduleProfile> profiles;
+
+    const ScheduleProfile* find_profile(const std::wstring& id) const;
+    ScheduleProfile* find_profile(const std::wstring& id);
+};
+
+// Line-based INI:
+//   [settings] key=value scalars
+//   [enabled]  rule=<id>
+//   [exclusions] exclusion=<line>
+//   [profile:<id>] scalars + rule=<id> lines
+std::wstring settings_to_ini(const AppSettings& s);
+AppSettings settings_from_ini(const std::wstring& text, bool* ok = nullptr);
+
+// Default profile used for the first scheduled clean.
+ScheduleProfile make_default_profile();
+// Makes a unique ascii slug id from a display name (falls back to "profile").
+std::wstring make_profile_id(const std::wstring& name, const std::vector<ScheduleProfile>& existing);
