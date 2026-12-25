@@ -14,6 +14,32 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
 4. After edits: `cmd /c scripts\build.bat` must print `TEST_OK <n> checks` and
    `BUILD_OK` with zero warnings; then relaunch the app.
 
+## Context Zoom (hard method)
+
+- **Zoom in**: smallest repro, exact call site, verify locally. For
+  well-localized defects only.
+- **Zoom out**: before editing shared infrastructure (scan/clean pipeline
+  state, rule registries, platform IO caches, custom-drawn UI text caches),
+  enumerate every consumer and writer of the shared state and re-check
+  invariants: never hold a pointer into a container across nested calls that
+  can mutate it (swap/realloc — copy the value or re-fetch); cache keys must
+  include every dimension that changes the artifact unless provably
+  compensated at use; cached rasterized text must composite in the
+  renderer's blending space (DirectWrite ClearType = linear light, sRGB
+  transfer; gamma-space compositing produces rainbow fringes).
+- Symptom in several surfaces at once ⇒ shared layer (zoom out); in exactly
+  one place ⇒ zoom in. Full definition in the global rules and in
+  `windows_tools\AGENTS.md`.
+- Levels: N0 path/rule · N1 module/component · N2 scan/clean pipeline ·
+  N3 global state/config/session rules · N4 OS/permissions/schedules.
+  Declare the level; one hypothesis + prediction at a time, cheapest
+  refuting test first.
+- Mandatory zoom-out triggers: 2 failed attempts at one level; a measurement
+  contradicts the local code; the fix needs magic numbers/sleeps/special
+  cases; works isolated, fails integrated; same symptom elsewhere; previous
+  fix moved the problem. After 3 zoom-outs without progress, stop and hand
+  over the log.
+
 ## Safety Invariants (hard)
 
 - **Session Guard**: session rules are never in a schedule or `--auto-clean`
