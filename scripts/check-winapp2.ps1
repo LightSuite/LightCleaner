@@ -21,7 +21,7 @@ function Get-VersionInfo([string]$text) {
 }
 
 if (-not (Test-Path $local)) { throw "missing $local" }
-$localInfo = Get-VersionInfo (Get-Content $local -Raw -TotalCount 12 -ErrorAction SilentlyContinue)
+$localInfo = Get-VersionInfo (Get-Content $local -Raw -ErrorAction SilentlyContinue)
 
 $tmp = Join-Path $env:TEMP ("winapp2-check-" + [guid]::NewGuid().ToString('N') + ".ini")
 try {
