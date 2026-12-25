@@ -71,7 +71,7 @@ Portable: `LightCleaner-v<version>-win64.zip` is the standalone exe; no installe
 ## Usage
 
 - Run `LightCleaner.exe`. Pick levels per app in Standard mode or switch to Expert for individual rules, press **Analyze**, review sizes, press **Clean**.
-- Close hides to the tray (setting); `--minimized` starts in the tray. Left-click the tray icon to open the compact quick panel (Boost card, Open, Analyze, schedules); double-click opens the main window; right-click toggles **Show quick panel** or quits.
+- Close hides to the tray (setting); `--minimized` starts in the tray. Left-click the tray icon to open the compact quick panel (Boost card, Analyze, schedules, Open); double-click opens the main window; right-click toggles **Show quick panel** or quits.
 - Command line: `--version`, `--quit`, `--auto-clean --profile "<name>" [--quiet]`, `--analyze [--profile "<name>"] --json <path>`.
 - Data lives in `%APPDATA%\LightCleaner` (`config.ini`, `logs\`, `backups\registry\`, optional `rules\custom.ini`, `winapp3.ini`).
 

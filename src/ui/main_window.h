@@ -67,7 +67,7 @@ public:
     enum Page { PageClean = 0, PageBoost, PageSchedule, PageStartup, PageUninstaller, PageExclusions, PageSettings };
     enum FocusField { FocusNone = 0, FocusCleanSearch, FocusScheduleName, FocusUninstSearch, FocusExclInput };
 
-    bool create(HINSTANCE instance, bool start_minimized, std::wstring* error);
+    bool create(HINSTANCE instance, bool start_minimized, bool start_silent, std::wstring* error);
     void destroy();
     HWND hwnd() const { return hwnd_; }
     void open_show();   // second-instance activation
@@ -284,8 +284,9 @@ public:
     void open_log_file();
     std::vector<size_t> all_enabled_available_rules() const;
 
-    // ---- LightLink status bus (cleaner.state + refresh/analyze commands)
+    // ---- LightLink status bus (cleaner.state + refresh/analyze/boost commands)
     void publish_link_state();
+    void refresh_link_boost_temp(bool force);
     void poll_link_commands();
     void refresh_link_last_clean();
     void on_link_command(const char* cmd, const char* arg);
@@ -381,6 +382,7 @@ public:
     int client_w_ = 0;
     int client_h_ = 0;
     bool start_minimized_ = false;
+    bool silent_ = false; // --silent startup: no window, no tray until open_show
     bool created_ = false;
     bool closing_ = false;
     std::wstring create_error_;
@@ -391,6 +393,8 @@ public:
     bool status_sticky_ = false;
     bool link_ready_ = false;
     std::wstring link_last_clean_;
+    long long link_boost_temp_ = 0; // cached panel "Temporary files" total (bytes)
+    ULONGLONG link_boost_scan_tick_ = 0; // last boost-preview scan kick (GetTickCount64)
 
     // navigation / pages
     int page_ = PageClean;

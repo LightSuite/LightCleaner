@@ -80,6 +80,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     InitCommonControlsEx(&controls);
 
     bool start_minimized = false;
+    bool start_silent = false;
     bool auto_clean = false;
     bool quiet = false;
     bool quit_flag = false;
@@ -95,6 +96,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
             std::wstring arg = argv[i];
             if (arg == L"--minimized" || arg == L"--tray") {
                 start_minimized = true;
+            } else if (arg == L"--silent") {
+                start_silent = true;
             } else if (arg == L"--auto-clean") {
                 auto_clean = true;
             } else if (arg == L"--quiet") {
@@ -145,7 +148,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\LightCleaner.SingleInstance");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND existing = FindWindowW(MainWindow::kClassName, nullptr);
-        if (existing) {
+        if (existing && !start_silent) {
             if (IsIconic(existing))
                 ShowWindow(existing, SW_RESTORE);
             PostMessageW(existing, MainWindow::WM_APP_SHOW, 0, 0);
@@ -168,7 +171,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     {
         App app;
         std::wstring error;
-        if (app.init(instance, start_minimized, &error)) {
+        if (app.init(instance, start_minimized, start_silent, &error)) {
             app.run();
             app.shutdown();
         } else {

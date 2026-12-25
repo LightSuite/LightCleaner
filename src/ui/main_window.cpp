@@ -402,13 +402,14 @@ int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, 
     st.boost_result = std::move(result_fn);
     st.temp_text_fn = std::move(temp_fn);
     st.mem_pct = memory_usage_percent();
-    st.rows.push_back({ 1, false, L"Open LightCleaner", L"\uE8A7" });
     st.rows.push_back({ 2, false, L"Analyze now", L"\uE721" });
     if (!profiles.empty()) {
         st.rows.push_back({ 0, true, L"", L"" });
         for (size_t i = 0; i < profiles.size(); ++i)
             st.rows.push_back({ 100 + static_cast<int>(i), false, profiles[i], L"\uE823" });
     }
+    // Suite rule: the bottom row of every Light tray quick panel is always "Open Light<app>".
+    st.rows.push_back({ 1, false, L"Open LightCleaner", L"\uE8A7" });
     tray_layout(st);
 
     HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, kTrayMenuClass, L"LightCleaner", WS_POPUP | WS_CLIPCHILDREN,
@@ -474,10 +475,11 @@ int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, 
 
 } // namespace
 
-bool MainWindow::create(HINSTANCE instance, bool start_minimized, std::wstring* error)
+bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_silent, std::wstring* error)
 {
     instance_ = instance;
     start_minimized_ = start_minimized;
+    silent_ = start_silent;
     theme_ = load_theme(0);
 
     HDC screen = GetDC(nullptr);
@@ -524,7 +526,7 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, std::wstring* 
             *error = create_error_.empty() ? L"Could not load the rule database." : create_error_;
         return false;
     }
-    if (!start_minimized_) {
+    if (!start_minimized_ && !silent_) {
         ShowWindow(hwnd_, SW_SHOW);
         UpdateWindow(hwnd_);
         maybe_offer_shortcuts();
@@ -565,11 +567,18 @@ void MainWindow::open_show()
 {
     if (!hwnd_)
         return;
+    if (silent_) {
+        // Leaving --silent startup: restore the tray and republish visible=1.
+        silent_ = false;
+        if (!tray_added_)
+            tray_added_ = tray_.add(hwnd_, icon_big_, L"LightCleaner");
+    }
     if (IsIconic(hwnd_))
         ShowWindow(hwnd_, SW_RESTORE);
     else
         ShowWindow(hwnd_, SW_SHOW);
     SetForegroundWindow(hwnd_);
+    publish_link_state();
 }
 
 void MainWindow::request_auto_clean(const std::wstring& profile)
@@ -759,8 +768,9 @@ bool MainWindow::on_create(HINSTANCE instance)
         threads = 8;
     pool_.start(hwnd_, threads);
 
-    tray_added_ = tray_.add(hwnd_, icon_big_, L"LightCleaner");
-    if (page_ == PageBoost)
+    if (!silent_)
+        tray_added_ = tray_.add(hwnd_, icon_big_, L"LightCleaner");
+    if (page_ == PageBoost || silent_)
         start_boost_preview();
     apply_window_theme(hwnd_, theme_);
     RECT rc{};
@@ -1461,8 +1471,10 @@ void MainWindow::on_timer(UINT_PTR id)
 
 // ---- LightLink bus (main_window.cpp) --------------------------------------
 // Publishes a small maintenance snapshot for the LightSuite hub and drains
-// refresh/analyze commands from %LOCALAPPDATA%\LightSuite\link. Never starts
-// a clean from the bus.
+// refresh/analyze/show_window/boost commands from
+// %LOCALAPPDATA%\LightSuite\link. Boost reuses the panel Boost action exactly
+// (start_boost_clean: Safe rules only, no modal confirmation, no closing of
+// running apps); analyze never cleans.
 
 void MainWindow::refresh_link_last_clean()
 {
@@ -1537,7 +1549,44 @@ void MainWindow::publish_link_state()
     const std::wstring next_text = best_next > 0 ? format_local_datetime(best_next) : fallback;
     const std::string next_utf8 = wide_to_utf8(next_text);
     lightlink_state_set(&st, "next_clean", next_utf8.c_str());
+    lightlink_state_set(&st, "visible", silent_ ? "0" : "1");
+    // Boost card mirror: memory % is cheap (every publish); the temporary
+    // files total reuses the cached panel value (see refresh_link_boost_temp).
+    lightlink_state_set_int(&st, "boost_mem_pct", memory_usage_percent());
+    refresh_link_boost_temp(false);
+    lightlink_state_set_int(&st, "boost_temp_bytes", link_boost_temp_);
     lightlink_publish("cleaner", &st);
+}
+
+void MainWindow::refresh_link_boost_temp(bool force)
+{
+    // Exact panel computation: ready ? safe_boost_bytes() : last cached value.
+    // The expensive part is the preview scan (folders), so a new scan is
+    // kicked off-thread at most every 30 s (or on force), never on the UI
+    // thread; while scanning/cleaning the last value is reused.
+    if (scanning_ || cleaning_)
+        return;
+    if (safe_boost_scan_ready()) {
+        link_boost_temp_ = static_cast<long long>(safe_boost_bytes());
+        if (!force)
+            return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (!force && now - link_boost_scan_tick_ < 30000)
+        return;
+    // Never clobber a visible manual scan from a background refresh: only
+    // scan when silent, on the Boost page, or while the window is hidden.
+    const bool may_scan = silent_ || page_ == PageBoost || !hwnd_ || !IsWindowVisible(hwnd_);
+    if (!may_scan)
+        return;
+    const std::vector<size_t> idxs = safe_boost_rules();
+    if (idxs.empty())
+        return;
+    link_boost_scan_tick_ = now;
+    if (safe_boost_scan_ready())
+        start_analyze(idxs, L"boost", false); // forced rescan (preview skips ready scans)
+    else
+        start_boost_preview();
 }
 
 void MainWindow::poll_link_commands()
@@ -1558,12 +1607,28 @@ void MainWindow::on_link_command(const char* cmd, const char* arg)
     if (!cmd || closing_)
         return;
     if (std::strcmp(cmd, "refresh") == 0) {
-        // Re-sync read-only metadata (task status + latest log) and republish.
+        // Re-sync read-only metadata (task status + latest log + boost card)
+        // and republish.
         schedule_refresh_tasks();
         refresh_link_last_clean();
+        refresh_link_boost_temp(true);
         publish_link_state();
         if (hwnd_ && IsWindowVisible(hwnd_))
             InvalidateRect(hwnd_, nullptr, FALSE);
+    } else if (std::strcmp(cmd, "show_window") == 0) {
+        // Unsilence and surface the main window (same path as a second
+        // normal launch / tray Open).
+        open_show();
+    } else if (std::strcmp(cmd, "boost") == 0) {
+        // Same action as the panel Boost button (tray on_boost and the
+        // Boost page button both call start_boost_clean). That flow shows
+        // no modal confirmation: Safe rules only, it never closes running
+        // apps, queues behind an in-flight scan and logs mode "boost".
+        if (!hwnd_ || !IsWindowEnabled(hwnd_))
+            return;
+        start_boost_clean();
+        refresh_link_boost_temp(true);
+        publish_link_state();
     } else if (std::strcmp(cmd, "analyze") == 0) {
         // Same non-destructive scan as the Analyze button; never cleans and
         // never runs under a modal dialog or while busy.

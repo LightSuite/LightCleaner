@@ -5,10 +5,10 @@
 App::App() = default;
 App::~App() = default;
 
-bool App::init(HINSTANCE instance, bool start_minimized, std::wstring* error)
+bool App::init(HINSTANCE instance, bool start_minimized, bool start_silent, std::wstring* error)
 {
     window_ = std::make_unique<MainWindow>();
-    if (!window_->create(instance, start_minimized, error)) {
+    if (!window_->create(instance, start_minimized, start_silent, error)) {
         window_.reset();
         return false;
     }

@@ -14,6 +14,7 @@ flagged and skipped without admin). Custom-drawn Windows 11 style UI (DirectWrit
 | `build\LightCleaner.exe` | Launch the app |
 | `build\LightCleanerSetup.exe` | Installer UI (`--uninstall` for uninstaller UI; QA flags `--unattended --dir <path> --no-system [--no-shortcuts]`) |
 | `build\LightCleaner.exe --minimized` | Start hidden in the tray (`--tray` alias) |
+| `build\LightCleaner.exe --silent` | Start fully hidden: no window/tray/taskbar (`visible=0` in LightLink state; `show_window` command or second launch unsilences) |
 | `build\LightCleaner.exe --auto-clean --profile "<name>" [--quiet]` | Headless scheduled clean |
 | `build\LightCleaner.exe --analyze [--profile "<name>"] --json <path>` | Dry-run scan to JSON |
 | `build\LightCleaner.exe --quit` / `--version` | Close running instance / print version |

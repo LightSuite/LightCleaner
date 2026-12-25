@@ -15,7 +15,7 @@ class App {
 public:
     App();
     ~App();
-    bool init(HINSTANCE instance, bool start_minimized, std::wstring* error);
+    bool init(HINSTANCE instance, bool start_minimized, bool start_silent, std::wstring* error);
     void run();
     void shutdown();
     MainWindow* window() const { return window_.get(); }
