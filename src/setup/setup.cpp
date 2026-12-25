@@ -62,6 +62,7 @@ struct Options {
     std::wstring uninstall_dir;
     bool uninstall_remove_data = false;
     bool uninstall_continue = false;
+    bool auto_go = false;
 };
 
 Options g_opt;
@@ -76,6 +77,7 @@ struct SetupState {
     bool opt_launch = true;
     bool opt_remove_data = false;
     bool installed_before = false;
+    bool install_ok = false;
     std::wstring install_dir;
     std::wstring status;
     bool status_error = false;
@@ -473,12 +475,108 @@ bool elevate_and_relaunch(const std::wstring& extra_args)
     return true;
 }
 
+std::wstring parent_dir(const std::wstring& path)
+{
+    const size_t pos = path.find_last_of(L"\\/");
+    return pos == std::wstring::npos ? std::wstring() : path.substr(0, pos);
+}
+
+void allow_child_foreground(DWORD pid)
+{
+    if (pid != 0)
+        AllowSetForegroundWindow(pid);
+}
+
+bool spawn_direct(const std::wstring& exe, DWORD& pid)
+{
+    const std::wstring cmd = L"\"" + exe + L"\"";
+    std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
+    mutable_cmd.push_back(L'\0');
+    const std::wstring workdir = parent_dir(exe);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), mutable_cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        workdir.empty() ? nullptr : workdir.c_str(), &si, &pi))
+        return false;
+    pid = pi.dwProcessId;
+    allow_child_foreground(pid);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+bool spawn_with_shell_token(const std::wstring& exe, DWORD& pid)
+{
+    // Launch at the desktop shell's normal (non-elevated) integrity level by
+    // duplicating explorer's token. Deterministic, unlike passing the path
+    // through explorer.exe (which can fall back to opening Documents).
+    HWND shell = GetShellWindow();
+    if (!shell)
+        return false;
+    DWORD shell_pid = 0;
+    GetWindowThreadProcessId(shell, &shell_pid);
+    if (!shell_pid)
+        return false;
+    HANDLE shell_proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shell_pid);
+    if (!shell_proc)
+        return false;
+    HANDLE token = nullptr;
+    const bool opened = OpenProcessToken(shell_proc, TOKEN_DUPLICATE | TOKEN_QUERY, &token) != FALSE;
+    CloseHandle(shell_proc);
+    if (!opened || !token)
+        return false;
+    HANDLE primary = nullptr;
+    const bool duplicated =
+        DuplicateTokenEx(token, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary,
+                         &primary) != FALSE;
+    CloseHandle(token);
+    if (!duplicated || !primary)
+        return false;
+    const std::wstring cmd = L"\"" + exe + L"\"";
+    std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
+    mutable_cmd.push_back(L'\0');
+    const std::wstring workdir = parent_dir(exe);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    const bool created =
+        CreateProcessWithTokenW(primary, LOGON_WITH_PROFILE, exe.c_str(), mutable_cmd.data(), 0,
+                                nullptr, workdir.empty() ? nullptr : workdir.c_str(), &si, &pi) !=
+        FALSE;
+    CloseHandle(primary);
+    if (!created)
+        return false;
+    pid = pi.dwProcessId;
+    allow_child_foreground(pid);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
 void launch_app_unelevated(const std::wstring& exe)
 {
-    // explorer.exe runs the target at the normal (non-elevated) integrity
-    // level even when the installer itself is elevated.
-    std::wstring params = L"\"" + exe + L"\"";
-    ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+    DWORD pid = 0;
+    if (spawn_with_shell_token(exe, pid))
+        return;
+    if (!is_elevated() && spawn_direct(exe, pid))
+        return;
+    wchar_t win[MAX_PATH] = L"";
+    const UINT n = GetWindowsDirectoryW(win, static_cast<UINT>(std::size(win)));
+    if (n == 0 || n >= std::size(win))
+        return;
+    const std::wstring explorer = join_ws(win, L"explorer.exe");
+    const std::wstring cmd = L"\"" + explorer + L"\" \"" + exe + L"\"";
+    std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
+    mutable_cmd.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(explorer.c_str(), mutable_cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                       nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
 }
 
 // ------------------------------------------------------------------ UI ----
@@ -630,9 +728,8 @@ void do_install(SetupState& st)
     const bool system = !g_opt.no_system && g_opt.elevated;
     const bool ok = install_product(st.install_dir, st.opt_desktop, st.opt_start_menu, system, st.status,
                                     st.status_error);
+    st.install_ok = ok;
     st.stage = SetupState::Stage::Done;
-    if (ok && st.opt_launch)
-        launch_app_unelevated(join_ws(st.install_dir, L"LightCleaner.exe"));
     InvalidateRect(st.hwnd, nullptr, FALSE);
 }
 
@@ -643,6 +740,7 @@ void do_uninstall(SetupState& st)
         std::wstring args = L"--uninstall";
         if (st.opt_remove_data)
             args += L" --remove-data";
+        args += L" --auto";
         if (!elevate_and_relaunch(args)) {
             st.status = L"Administrator rights are required to uninstall.";
             st.status_error = true;
@@ -695,8 +793,11 @@ LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
             return pt.x >= r.left && pt.x < r.right && pt.y >= r.top - st->s(3) && pt.y < r.bottom + st->s(3);
         };
         if (st->stage == SetupState::Stage::Done) {
-            if (in(st->rc_primary))
+            if (in(st->rc_primary)) {
+                if (st->mode == SetupState::Mode::Install && st->install_ok && st->opt_launch)
+                    launch_app_unelevated(join_ws(st->install_dir, L"LightCleaner.exe"));
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
             return 0;
         }
         if (st->stage != SetupState::Stage::Idle)
@@ -739,6 +840,7 @@ LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                         extra += L" --no-launch";
                     if (!g_opt.dir_override.empty())
                         extra += L" --dir \"" + g_opt.dir_override + L"\"";
+                    extra += L" --auto";
                     if (!elevate_and_relaunch(extra)) {
                         st->status = L"Administrator rights are required to install for all users.";
                         st->status_error = true;
@@ -809,6 +911,8 @@ Options parse_options()
             o.no_launch = true;
         else if (a == L"--remove-data")
             o.uninstall_remove_data = true;
+        else if (a == L"--auto")
+            o.auto_go = true;
         else if (a == L"--uninstall-continue")
             o.uninstall_continue = true;
     }
@@ -922,6 +1026,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         return 1;
     }
     apply_window_theme(hwnd, st->theme);
+    if (g_opt.auto_go) {
+        UpdateWindow(hwnd);
+        if (st->mode == SetupState::Mode::Uninstall)
+            do_uninstall(*st);
+        else
+            do_install(*st);
+    }
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
