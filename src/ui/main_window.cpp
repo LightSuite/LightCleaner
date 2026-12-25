@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cwchar>
 #include <functional>
 #include <thread>
@@ -10,7 +11,9 @@
 
 #include "../app_version.h"
 #include "../core/format.h"
+#include "../core/schedule.h"
 #include "../core/session_guard.h"
+#include "../platform/lightlink.h"
 #include "../platform/process_state.h"
 #include "../platform/shell_integration.h"
 #include "../platform/storage.h"
@@ -39,6 +42,20 @@ const wchar_t* kOtherSubtitles[] = {
     L"Paths and registry keys that cleaning must never touch.",
     L"Safety, bundled database and application preferences.",
 };
+
+std::string wide_to_utf8(const std::wstring& text)
+{
+    if (text.empty())
+        return {};
+    int need = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0,
+                                   nullptr, nullptr);
+    if (need <= 0)
+        return {};
+    std::string out(static_cast<size_t>(need), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), need, nullptr,
+                        nullptr);
+    return out;
+}
 
 // ---- custom tray flyout (PC Manager style) --------------------------------
 constexpr wchar_t kTrayMenuClass[] = L"LightCleaner.TrayMenu";
@@ -751,6 +768,11 @@ bool MainWindow::on_create(HINSTANCE instance)
     client_w_ = rc.right - rc.left;
     client_h_ = rc.bottom - rc.top;
     relayout();
+    link_ready_ = lightlink_init("cleaner") != 0;
+    if (link_ready_) {
+        refresh_link_last_clean();
+        publish_link_state();
+    }
     SetTimer(hwnd_, 1, 530, nullptr);
     created_ = true;
     return true;
@@ -1411,6 +1433,8 @@ void MainWindow::on_char(wchar_t ch)
 void MainWindow::on_timer(UINT_PTR id)
 {
     if (id == 1) {
+        poll_link_commands();
+        publish_link_state();
         caret_on_ = !caret_on_;
         // Keep the footer (analysis/clean progress) refreshing while busy.
         if ((focus_ != FocusNone || scanning_ || cleaning_ || page_ == PageBoost) &&
@@ -1432,6 +1456,122 @@ void MainWindow::on_timer(UINT_PTR id)
         KillTimer(hwnd_, 4);
         if (model_.settings.tray_mini_layout)
             show_tray_menu(tray_click_pt_);
+    }
+}
+
+// ---- LightLink bus (main_window.cpp) --------------------------------------
+// Publishes a small maintenance snapshot for the LightSuite hub and drains
+// refresh/analyze commands from %LOCALAPPDATA%\LightSuite\link. Never starts
+// a clean from the bus.
+
+void MainWindow::refresh_link_last_clean()
+{
+    link_last_clean_.clear();
+    std::wstring pattern = logs_dir() + L"\\clean-*.txt";
+    WIN32_FIND_DATAW fd{};
+    HANDLE ff = FindFirstFileW(pattern.c_str(), &fd);
+    if (ff == INVALID_HANDLE_VALUE)
+        return;
+    std::wstring best;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            continue;
+        std::wstring name = fd.cFileName;
+        if (name.size() != 25 || name.compare(0, 6, L"clean-") != 0 || name.compare(21, 4, L".txt") != 0)
+            continue;
+        bool valid = true;
+        for (size_t i = 6; i < 21 && valid; ++i) {
+            if (i == 14) {
+                if (name[i] != L'-')
+                    valid = false;
+            } else if (name[i] < L'0' || name[i] > L'9') {
+                valid = false;
+            }
+        }
+        if (!valid)
+            continue;
+        const std::wstring slug = name.substr(6, 15);
+        if (slug > best)
+            best = slug;
+    } while (FindNextFileW(ff, &fd));
+    FindClose(ff);
+    if (best.size() == 15)
+        link_last_clean_ = best.substr(0, 4) + L"-" + best.substr(4, 2) + L"-" + best.substr(6, 2) + L" " +
+                           best.substr(9, 2) + L":" + best.substr(11, 2);
+}
+
+void MainWindow::publish_link_state()
+{
+    if (!link_ready_)
+        return;
+    LightLinkState st;
+    lightlink_state_clear(&st);
+    const bool busy = scanning_ || cleaning_;
+    const char* status = cleaning_ ? "cleaning" : (scanning_ ? "scanning" : "idle");
+    lightlink_state_set(&st, "busy", busy ? "1" : "0");
+    lightlink_state_set(&st, "status", status);
+    const std::string last = wide_to_utf8(link_last_clean_);
+    lightlink_state_set(&st, "last_clean", last.c_str());
+    bool scheduled = false;
+    for (const ScheduleProfile& p : model_.settings.profiles) {
+        if (p.enabled) {
+            scheduled = true;
+            break;
+        }
+    }
+    lightlink_state_set(&st, "schedule", scheduled ? "1" : "0");
+    const long long now = now_unix_seconds();
+    long long best_next = 0;
+    std::wstring fallback;
+    for (const ScheduleProfile& p : model_.settings.profiles) {
+        if (!p.enabled)
+            continue;
+        const long long next = schedule_next_run_unix(p, now);
+        if (next > 0) {
+            if (best_next == 0 || next < best_next)
+                best_next = next;
+        } else if (fallback.empty()) {
+            fallback = schedule_summary_text(p);
+        }
+    }
+    const std::wstring next_text = best_next > 0 ? format_local_datetime(best_next) : fallback;
+    const std::string next_utf8 = wide_to_utf8(next_text);
+    lightlink_state_set(&st, "next_clean", next_utf8.c_str());
+    lightlink_publish("cleaner", &st);
+}
+
+void MainWindow::poll_link_commands()
+{
+    if (!link_ready_ || closing_)
+        return;
+    lightlink_poll_commands(
+        "cleaner",
+        [](const char* cmd, const char* arg, void* user) {
+            static_cast<MainWindow*>(user)->on_link_command(cmd, arg);
+        },
+        this);
+}
+
+void MainWindow::on_link_command(const char* cmd, const char* arg)
+{
+    (void)arg;
+    if (!cmd || closing_)
+        return;
+    if (std::strcmp(cmd, "refresh") == 0) {
+        // Re-sync read-only metadata (task status + latest log) and republish.
+        schedule_refresh_tasks();
+        refresh_link_last_clean();
+        publish_link_state();
+        if (hwnd_ && IsWindowVisible(hwnd_))
+            InvalidateRect(hwnd_, nullptr, FALSE);
+    } else if (std::strcmp(cmd, "analyze") == 0) {
+        // Same non-destructive scan as the Analyze button; never cleans and
+        // never runs under a modal dialog or while busy.
+        if (!hwnd_ || scanning_ || cleaning_ || !IsWindowEnabled(hwnd_))
+            return;
+        focus_ = FocusNone;
+        start_analyze(all_enabled_available_rules(), L"manual", false);
+        publish_link_state();
     }
 }
 

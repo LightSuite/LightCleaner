@@ -283,6 +283,12 @@ public:
     void finish_clean();
     void open_log_file();
     std::vector<size_t> all_enabled_available_rules() const;
+
+    // ---- LightLink status bus (cleaner.state + refresh/analyze commands)
+    void publish_link_state();
+    void poll_link_commands();
+    void refresh_link_last_clean();
+    void on_link_command(const char* cmd, const char* arg);
     unsigned long long selected_scan_bytes(size_t* selected_rules = nullptr) const;
     void build_expert_rows();
     bool expert_group_checked(const std::wstring& key, size_t* on_count, size_t* total_count,
@@ -383,6 +389,8 @@ public:
     Layout lt_;
     std::wstring status_;
     bool status_sticky_ = false;
+    bool link_ready_ = false;
+    std::wstring link_last_clean_;
 
     // navigation / pages
     int page_ = PageClean;

@@ -901,6 +901,9 @@ void MainWindow::finish_clean()
         last_report_ = clean_shared_->report;
     }
     last_log_path_ = clean_shared_->log_path;
+    refresh_link_last_clean();
+    if (link_last_clean_.empty() && !last_report_.timestamp.empty())
+        link_last_clean_ = last_report_.timestamp;
     cleaning_ = false;
     clean_shared_.reset();
     const bool was_boost = active_mode_ == L"boost";
