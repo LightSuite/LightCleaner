@@ -217,6 +217,7 @@ public:
     void on_timer(UINT_PTR id);
     void on_tray_event();
     void show_tray_menu(POINT screen_pt);
+    void show_tray_context_menu(POINT screen_pt);
 
     void rebuild_fonts();
     void update_icons();
@@ -366,6 +367,8 @@ public:
     HICON icon_small_ = nullptr;
     HICON icon_sidebar_ = nullptr; // exact pixel size for the sidebar wordmark
     bool tray_added_ = false;
+    POINT tray_click_pt_{ 0, 0 };
+    DWORD last_tray_dblclick_tick_ = 0;
     Theme theme_;
     UiFonts fonts_;
     int dpi_ = 96;

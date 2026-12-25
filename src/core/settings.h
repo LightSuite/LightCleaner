@@ -25,6 +25,7 @@ struct AppSettings {
     bool recycle_user_data = true;
     bool show_undetected = false;
     bool tray_on_close = true;
+    bool tray_mini_layout = true; // left-click tray opens the compact flyout
     bool autostart = false;
     bool keep_registry_backups = true;
     bool suppress_alerts = false; // skip confirmation/alert popups for rule & level changes

@@ -122,6 +122,7 @@ std::wstring settings_to_ini(const AppSettings& s)
     append_kv(out, L"recycle_user_data", s.recycle_user_data);
     append_kv(out, L"show_undetected", s.show_undetected);
     append_kv(out, L"tray_on_close", s.tray_on_close);
+    append_kv(out, L"tray_mini_layout", s.tray_mini_layout);
     append_kv(out, L"autostart", s.autostart);
     append_kv(out, L"keep_registry_backups", s.keep_registry_backups);
     append_kv(out, L"suppress_alerts", s.suppress_alerts);
@@ -264,6 +265,8 @@ AppSettings settings_from_ini(const std::wstring& text, bool* ok)
                 parse_bool(value, s.show_undetected);
             } else if (key == L"tray_on_close") {
                 parse_bool(value, s.tray_on_close);
+            } else if (key == L"tray_mini_layout") {
+                parse_bool(value, s.tray_mini_layout);
             } else if (key == L"autostart") {
                 parse_bool(value, s.autostart);
             } else if (key == L"keep_registry_backups") {

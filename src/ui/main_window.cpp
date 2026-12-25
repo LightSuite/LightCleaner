@@ -63,6 +63,7 @@ struct TrayPopupState {
     int mem_pct = 0;
     int hover = -1;
     bool done = false;
+    bool armed = false;
     int chosen = 0;
     bool boost_requested = false;
     std::function<void()> on_boost;
@@ -238,6 +239,18 @@ LRESULT CALLBACK tray_menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         return TRUE;
     case WM_ERASEBKGND:
         return 1;
+    case WM_ACTIVATE:
+        if (st->armed && LOWORD(wparam) == WA_INACTIVE && !st->done) {
+            st->done = true;
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        if (st->armed && !st->done && reinterpret_cast<HWND>(lparam) != hwnd) {
+            st->done = true;
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+        return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         HDC dc = BeginPaint(hwnd, &ps);
@@ -275,6 +288,17 @@ LRESULT CALLBACK tray_menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         }
         return 0;
     }
+    case WM_RBUTTONUP:
+    case WM_MBUTTONUP: {
+        POINT pt{ static_cast<short>(LOWORD(lparam)), static_cast<short>(HIWORD(lparam)) };
+        RECT cr{};
+        GetClientRect(hwnd, &cr);
+        if (!rect_contains(cr, pt) && !st->done) {
+            st->done = true;
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+        return 0;
+    }
     case WM_TIMER:
         if (wparam == 1) {
             st->mem_pct = memory_usage_percent();
@@ -290,6 +314,11 @@ LRESULT CALLBACK tray_menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
                 }
             }
             InvalidateRect(hwnd, nullptr, FALSE);
+        } else if (wparam == 2) {
+            if (st->armed && !st->done && GetForegroundWindow() != hwnd && GetCapture() != hwnd) {
+                st->done = true;
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
         }
         return 0;
     case WM_KEYDOWN:
@@ -302,11 +331,13 @@ LRESULT CALLBACK tray_menu_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         }
         return 0;
     case WM_CLOSE:
+        st->done = true;
         ReleaseCapture();
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
         KillTimer(hwnd, 1);
+        KillTimer(hwnd, 2);
         st->done = true;
         return 0;
     default:
@@ -338,6 +369,9 @@ int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, 
                           std::function<bool()> busy_fn, std::function<std::wstring()> result_fn,
                           std::function<std::wstring()> temp_fn)
 {
+    static bool open = false;
+    if (open)
+        return 0;
     register_tray_menu_class();
     TrayPopupState st;
     st.theme = theme;
@@ -358,14 +392,13 @@ int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, 
         for (size_t i = 0; i < profiles.size(); ++i)
             st.rows.push_back({ 100 + static_cast<int>(i), false, profiles[i], L"\uE823" });
     }
-    st.rows.push_back({ 0, true, L"", L"" });
-    st.rows.push_back({ 3, false, L"Quit", L"\uE7E8" });
     tray_layout(st);
 
     HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, kTrayMenuClass, L"LightCleaner", WS_POPUP | WS_CLIPCHILDREN,
                                 0, 0, st.width, st.height, owner, nullptr, GetModuleHandleW(nullptr), &st);
     if (!hwnd)
         return 0;
+    open = true;
     apply_window_theme(hwnd, theme);
     if (HRGN rgn = CreateRoundRectRgn(0, 0, st.width + 1, st.height + 1, st.s(24), st.s(24)))
         SetWindowRgn(hwnd, rgn, TRUE);
@@ -377,16 +410,23 @@ int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, 
         work = mi.rcWork;
     else
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    int x = screen_pt.x - st.width / 2;
-    int y = screen_pt.y - st.height - st.s(8);
+    const int margin = st.s(8);
+    int x = work.right - st.width - margin;
+    int y = work.bottom - st.height - margin;
+    if (x < work.left)
+        x = work.left;
+    if (x + st.width > work.right)
+        x = work.right - st.width;
     if (y < work.top)
-        y = screen_pt.y + st.s(8);
-    x = std::clamp(x, static_cast<int>(work.left), std::max(static_cast<int>(work.left), static_cast<int>(work.right) - st.width));
-    y = std::clamp(y, static_cast<int>(work.top), std::max(static_cast<int>(work.top), static_cast<int>(work.bottom) - st.height));
+        y = work.top;
+    if (y + st.height > work.bottom)
+        y = work.bottom - st.height;
     SetWindowPos(hwnd, HWND_TOPMOST, x, y, st.width, st.height, SWP_SHOWWINDOW);
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
     SetCapture(hwnd);
+    st.armed = true;
+    SetTimer(hwnd, 2, 200, nullptr);
     if (st.boost_requested)
         SetTimer(hwnd, 1, 120, nullptr);
     InvalidateRect(hwnd, nullptr, FALSE);
@@ -409,6 +449,7 @@ int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, 
     ReleaseCapture();
     if (IsWindow(hwnd))
         DestroyWindow(hwnd);
+    open = false;
     if (saw_quit)
         PostQuitMessage(static_cast<int>(quit_code));
     return st.chosen;
@@ -621,12 +662,20 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
         return 0;
     case WM_TRAYICON: {
         const UINT ev = LOWORD(lparam);
-        if (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK) {
+        if (ev == WM_LBUTTONUP) {
+            if (GetTickCount() - last_tray_dblclick_tick_ > static_cast<DWORD>(GetDoubleClickTime())) {
+                GetCursorPos(&tray_click_pt_);
+                SetTimer(hwnd_, 4, static_cast<UINT>(GetDoubleClickTime()), nullptr);
+            }
+        } else if (ev == WM_LBUTTONDBLCLK) {
+            KillTimer(hwnd_, 4);
+            last_tray_dblclick_tick_ = GetTickCount();
             open_show();
         } else if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
+            KillTimer(hwnd_, 4);
             POINT pt{};
             GetCursorPos(&pt);
-            show_tray_menu(pt);
+            show_tray_context_menu(pt);
         }
         return 0;
     }
@@ -714,6 +763,7 @@ void MainWindow::on_destroy()
     KillTimer(hwnd_, 1);
     KillTimer(hwnd_, 2);
     KillTimer(hwnd_, 3);
+    KillTimer(hwnd_, 4);
     if (tray_added_) {
         tray_.remove();
         tray_added_ = false;
@@ -1378,6 +1428,10 @@ void MainWindow::on_timer(UINT_PTR id)
             auto_analyze_pending_ = false;
             start_analyze(all_enabled_available_rules(), L"manual", false);
         }
+    } else if (id == 4) {
+        KillTimer(hwnd_, 4);
+        if (model_.settings.tray_mini_layout)
+            show_tray_menu(tray_click_pt_);
     }
 }
 
@@ -1406,12 +1460,27 @@ void MainWindow::show_tray_menu(POINT screen_pt)
         open_show();
         switch_page(PageClean);
         start_analyze(all_enabled_available_rules(), L"manual", false);
-    } else if (chosen == 3) {
-        DestroyWindow(hwnd_);
     } else if (chosen >= 100 && chosen - 100 < static_cast<int>(model_.settings.profiles.size())) {
         open_show();
         switch_page(PageSchedule);
         schedule_select(chosen - 100);
+    }
+}
+
+void MainWindow::show_tray_context_menu(POINT screen_pt)
+{
+    constexpr int kIdShowMini = 1;
+    constexpr int kIdQuit = 2;
+    std::vector<ThemedMenuSpec> specs;
+    specs.emplace_back(L"Show quick panel", kIdShowMini, false, model_.settings.tray_mini_layout);
+    specs.emplace_back(L"", 0, true);
+    specs.emplace_back(L"Quit", kIdQuit);
+    const int cmd = show_themed_menu(hwnd_, theme_, fonts_, dpi_, screen_pt, specs);
+    if (cmd == kIdShowMini) {
+        model_.settings.tray_mini_layout = !model_.settings.tray_mini_layout;
+        persist_settings();
+    } else if (cmd == kIdQuit) {
+        PostMessageW(hwnd_, WM_APP_QUIT, 0, 0);
     }
 }
 
