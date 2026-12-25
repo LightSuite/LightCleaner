@@ -61,7 +61,9 @@ QA the installer without UAC using unattended flags (sandbox dir, no HKLM):
 hash, `Uninstall.exe`, Desktop/Start shortcuts exist), re-run for the update
 case, then `"<sandbox>\app\Uninstall.exe" --uninstall --unattended --dir
 "<sandbox>\app" --no-system` and poll until the dir, temp copy and shortcuts
-are gone. Visual check: launch setup UI and `--uninstall` UI, PrintWindow
+are gone. `--auto` is the internal self-elevated continuation flag; when `--auto`
+is used the installer exits right after the action, while the normal UI
+launches the installed app unelevated on Finish (checkbox on). Visual check: launch setup UI and `--uninstall` UI, PrintWindow
 capture class `LightCleaner.Setup`, close with WM_CLOSE.
 
 ## 4. Git and GitHub release

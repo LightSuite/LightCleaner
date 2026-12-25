@@ -229,16 +229,22 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
   self/System/Idle; best-effort, no standby-list admin call). Runs after the
   clean thread finishes; `finish_clean` records
   `"<bytes> freed · memory X% → Y%"` and keeps it on the Boost page/toast.
-- Tray menu is a **custom-drawn flyout window** (`LightCleaner.TrayMenu`,
+- Tray quick panel is a **custom-drawn flyout window** (`LightCleaner.TrayMenu`,
   `show_custom_tray_menu` in main_window.cpp), NOT a Win32 HMENU: header
   (accent lightning tile + LightCleaner/version), PC boost card (memory %,
   temporary files, accent Boost button) and rows (Open, Analyze now, schedule
-  profiles when present, Quit). It uses `Canvas`/`apply_window_theme`, rounded
-  window region, capture-outside-click close, Esc/Enter, and returns action ids
+  profiles when present); never put Quit in the flyout. It uses `Canvas`/
+  `apply_window_theme`, rounded window region, Esc/Enter, and returns action ids
   (`4` Boost runs `open_show(); switch_page(PageBoost); start_boost_clean();`,
-  `1` Open, `2` Analyze, `3` Quit, `100+i` schedule page/profile). Keep
-  `tray_layout` as the single source for paint + hit rects; it must stay
-  compact and clamp to the monitor work area near the cursor.
+  `1` Open, `2` Analyze, `100+i` schedule page/profile). Tray clicks: single
+  left click opens the flyout when `AppSettings::tray_mini_layout` is true
+  (default; when off left click does nothing), double click opens the main
+  window, right click shows `show_themed_menu` with a checked "Show quick panel"
+  toggle and Quit. Position it bottom-right of the monitor work area (8 px
+  margin, clamped); dismiss on any outside mouse button-up, deactivation,
+  capture loss, foreground poll, Esc and WM_CLOSE. Guard against double-open
+  and arm dismiss handlers only after showing/focusing. Keep `tray_layout` as
+  the single source for paint + hit rects.
 - One-click Boost while scan/review is in flight queues `boost_after_scan_`;
   do not kill/close apps or delete Privacy data from Boost.
 
@@ -291,13 +297,20 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
   depends on the built app; build-incremental rebuilds the setup when the app
   exe changes). Manifest stays `asInvoker`; Install/Uninstall self-elevate via
   `ShellExecuteExW runas` carrying the user's checkbox flags (`--no-desktop`,
-  `--no-startmenu`, `--no-launch`, `--dir`, `--remove-data`) plus `--elevated`.
+  `--no-startmenu`, `--no-launch`, `--dir`, `--remove-data`) plus `--elevated`
+  and `--auto`: the elevated copy runs Install/Uninstall directly without
+  waiting for another click.
 - Install: `SHCreateDirectoryExW` for the target dir (not CreateDirectory:
   parents may not exist), write payload to `<dir>\LightCleaner.exe`, copy self
   to `<dir>\Uninstall.exe` (skip when already that path), create shortcuts
   per options, close a running app first (`PostMessage(WM_APP_QUIT)`), write
-  HKLM Uninstall entry only when elevated and not `--no-system`, launch the
-  installed app at normal integrity through `explorer.exe "<exe>"`.
+  HKLM Uninstall entry only when elevated and not `--no-system`. The install
+  does not launch the app by itself: clicking Finish on the unelevated setup UI
+  closes it and, only when the install succeeded and "Launch LightCleaner after
+  installing" is checked, starts the installed exe at normal integrity by
+  duplicating explorer's shell token (`CreateProcessWithTokenW`; direct spawn
+  when not elevated, `explorer.exe "<exe>"` as last resort; `AllowSetForegroundWindow`
+  for the child).
 - Uninstall: never delete the install dir from the running Uninstall.exe.
   Always spawn the cleanup from `%TEMP%\LightCleanerUninstall.exe`
   (`--uninstall-continue "<dir>" <0|1> [--no-system]`, wait=false) and exit.

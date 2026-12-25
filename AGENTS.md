@@ -69,17 +69,22 @@ flagged and skipped without admin). Custom-drawn Windows 11 style UI (DirectWrit
     (IShellLinkW + FOLDERID_Desktop/FOLDERID_Programs).
 - `src\setup\setup.cpp` + `resources\LightCleanerSetup.rc` + `src\setup\setup.manifest`
   - self-contained installer/uninstaller; embeds `build\LightCleaner.exe` as
-    RCDATA 501; asInvoker manifest, self-elevates on Install/Uninstall; installs
+    RCDATA 501; asInvoker manifest, self-elevates on Install/Uninstall and
+    auto-continues the requested action (`--auto`) with the chosen flags; installs
     to `%ProgramFiles%\LightCleaner`, copies itself as `Uninstall.exe`, writes
-    the HKLM Uninstall key, creates shortcuts, optional launch via explorer.exe;
-    uninstall runs cleanup from `%TEMP%\LightCleanerUninstall.exe` and
-    self-deletes.
+    the HKLM Uninstall key, creates shortcuts; on Finish of a successful install
+    with "Launch LightCleaner after installing" checked it starts the installed
+    app unelevated by duplicating the desktop shell's token
+    (`CreateProcessWithTokenW`, explorer.exe fallback); uninstall runs cleanup
+    from `%TEMP%\LightCleanerUninstall.exe` and self-deletes.
 - `src\ui\` (custom-drawn Win32 UI):
   - `theme.*`, `text.*`, `gfx.*`, `ui_style.h`, `app_icon.*`, `tray.*`,
     `themed_menu.*`, `widgets.*`, `dialogs.*` - shared suite foundations, themed
     modal dialogs (never `MessageBoxW`).
   - `main_window.h/.cpp` - window, sidebar nav, header, layout, painters, input,
-    tray menu, background message routing.
+    custom tray flyout (`LightCleaner.TrayMenu`: left click opens the quick
+    panel when `tray_mini_layout` is on, double click opens the window, right
+    click shows the themed context menu), background message routing.
   - `clean_view.cpp` - Standard mode (All apps global level bar, per-app levels,
     Options dialog) and Expert mode (tri-state tree, search, details pane, items
     preview, exclude), Analyze/Clean engine (ScanPool workers, clean thread,

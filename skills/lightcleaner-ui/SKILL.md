@@ -57,11 +57,20 @@ Any UI change is incomplete until this gate passes.
   and `size / Temporary files`); status line (`<bytes> freed · memory X% → Y%`
   after boost, or hint / `Scanning...`); full-width accent `Boost` button
   (`Boosting...` while cleaning). `lt_.boost_card` / `lt_.boost_btn` are the
-  single layout source for paint and click. The tray menu is a custom-drawn
+  single layout source for paint and click. The tray flyout is a custom-drawn
   rounded flyout (`LightCleaner.TrayMenu`, 324 logical px wide) with header,
   a compact PC boost card (memory %, temporary files, Boost button), rows with
-  Fluent glyphs (Open, Analyze now, optional schedule profiles, Quit) and
-  hover states; never a classic Win32 popup menu.
+  Fluent glyphs (Open, Analyze now, optional schedule profiles) and hover
+  states; never a classic Win32 popup menu. Tray clicks: single left click
+  opens the flyout when `AppSettings::tray_mini_layout` is true (default; when
+  off left click does nothing), double click opens the main window, right click
+  uses `show_themed_menu` with checked "Show quick panel" toggle and Quit
+  (never put Quit in the flyout).
+  Position it bottom-right of the monitor work area (8 px margin, clamped),
+  and make it close reliably on outside click (any mouse button-up),
+  deactivation, capture loss, Esc and WM_CLOSE; guard against double-open and
+  arm dismiss handlers only after showing/focusing so creation cannot dismiss
+  it.
 
 ### Standard / Expert Clean page
 - Standard mode: global `All apps` bar (Off / 1 Minimal / 2 Standard / 3 Full)

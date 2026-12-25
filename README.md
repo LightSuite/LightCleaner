@@ -48,7 +48,7 @@ Native C++17 / Win32 portable toolkit with a custom light/dark UI following the 
 - **Scheduled cleaning**: per-user Windows Task Scheduler tasks (no admin), daily / every N days / weekly / at logon / when idle, skip on battery, skip in fullscreen apps, rule snapshot from the current Clean selection, tray notification, `--auto-clean --profile "<name>" --quiet` headless mode.
 - **Startup manager**: HKCU/HKLM Run and RunOnce (64/32-bit views) and Startup folders, Task Manager style StartupApproved enable/disable, delete with registry backup, open file location, open registry key, admin-required flags.
 - **Uninstaller + leftovers**: searchable installed-programs table, vendor uninstaller run with a pre-uninstall trace snapshot, leftover scan (folders, files, shortcuts, registry keys), review with checkboxes, remove to Recycle Bin with registry backups. Standalone "Scan leftovers" without uninstalling.
-- **Installer & uninstaller**: `LightCleaner-v<version>-win64-setup.exe` installs for all users to `Program Files\LightCleaner` (administrator rights requested on Install), creates Desktop and Start Menu shortcuts, copies `Uninstall.exe` and registers the app in Windows Settings > Apps. The uninstaller removes files, shortcuts, the autostart entry and the uninstall entry, and can optionally remove settings, logs and backups. Portable zip remains available.
+- **Installer**: `LightCleaner-v<version>-win64-setup.exe` installs for all users to `Program Files\LightCleaner` (administrator rights requested on Install), creates Desktop and Start Menu shortcuts, copies `Uninstall.exe` and registers the app in Windows Settings > Apps. On Finish it launches the installed app at normal (non-admin) rights when "Launch LightCleaner after installing" is checked. The uninstaller removes files, shortcuts, the autostart entry and the uninstall entry, and can optionally remove settings, logs and backups. Portable zip remains available.
 - **Shortcuts**: first launch offers to create Desktop and Start Menu shortcuts (once; if they already exist, for example after an update, nothing is asked and both are refreshed to the current exe). A Settings > Application row creates/removes them at any time.
 - **Exclusions**: user `PATH|...` and `REG|...` lines plus read-only Winapp2 rule exclusions.
 - **Settings**: Session Guard, Recycle Bin mode, registry backups, show undetected entries, tray behaviour, start with Windows, log retention, rule database imports, about/attribution.
@@ -71,7 +71,7 @@ Portable: `LightCleaner-v<version>-win64.zip` is the standalone exe; no installe
 ## Usage
 
 - Run `LightCleaner.exe`. Pick levels per app in Standard mode or switch to Expert for individual rules, press **Analyze**, review sizes, press **Clean**.
-- Close hides to the tray (setting); `--minimized` starts in the tray.
+- Close hides to the tray (setting); `--minimized` starts in the tray. Left-click the tray icon to open the compact quick panel (Boost card, Open, Analyze, schedules); double-click opens the main window; right-click toggles **Show quick panel** or quits.
 - Command line: `--version`, `--quit`, `--auto-clean --profile "<name>" [--quiet]`, `--analyze [--profile "<name>"] --json <path>`.
 - Data lives in `%APPDATA%\LightCleaner` (`config.ini`, `logs\`, `backups\registry\`, optional `rules\custom.ini`, `winapp3.ini`).
 

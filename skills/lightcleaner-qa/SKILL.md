@@ -117,9 +117,11 @@ description: How to verify LightCleaner safely (build, tests, sandbox auto-clean
 - Clicking Boost runs Safe rules only (temp/caches), then memory trim; verify
   status `"<bytes> freed · memory X% → Y%"`, temp size becomes 0 B, and no
   Privacy rules/close-apps prompt are triggered.
-- Tray menu: trigger `WM_TRAYICON` right-click and capture; `Boost (clean temp
-  + free RAM)` is the first/default item; Open/Analyze/Run schedule/Quit
-  follow. Restore the user's `config.ini` after UI tests (last_page/nav_version).
+- Tray: left-click opens the custom flyout (quick panel: Boost card, Open,
+  Analyze, schedules) when `tray_mini_layout` is on, double-click opens the
+  main window, right-click shows the themed menu (`Show quick panel` toggle +
+  Quit) and outside clicks/deactivation close the flyout. Restore the user's
+  `config.ini` after UI tests (last_page/nav_version/tray_mini_layout).
 
 ## Reporting
 
