@@ -212,7 +212,9 @@ void Canvas::end(int x, int y)
     }
     GdiFlush();
     BitBlt(target_, x, y, w_, h_, dc_, 0, 0, SRCCOPY);
-    // Flush before the cached surface is reused by a later begin().
+    // Flush before the cached surface is reused by a later begin(): a queued
+    // blit executing after the next frame's CPU writes composites stale and
+    // fresh frames (doubled glyphs on hover repaint).
     GdiFlush();
     cleanup();
 }
@@ -235,7 +237,7 @@ void Canvas::fill_rect(int l, int t, int r, int b, COLORREF color)
     if (r <= l || b <= t || !pixels_)
         return;
 
-    GdiFlush();
+    GdiFlush(); // pending GDI ops must complete before direct bit writes
     const uint32_t value = pixel_value(color);
     for (int y = t; y < b; ++y) {
         uint32_t* row = pixels_ + static_cast<size_t>(y) * static_cast<size_t>(stride_);
@@ -260,7 +262,7 @@ void Canvas::round_fill(int l, int t, int r, int b, int radius, COLORREF color)
         return;
     }
 
-    GdiFlush();
+    GdiFlush(); // pending GDI ops must complete before direct bit writes
     const int cr = GetRValue(color);
     const int cg = GetGValue(color);
     const int cb = GetBValue(color);
@@ -269,9 +271,19 @@ void Canvas::round_fill(int l, int t, int r, int b, int radius, COLORREF color)
     const int y1 = std::min(b, h_);
     const int x0 = std::max(l, 0);
     const int x1 = std::min(r, w_);
+    if (x1 <= x0 || y1 <= y0)
+        return; // rect fully outside the surface (e.g. left of the origin)
 
+    const uint32_t solid = (static_cast<uint32_t>(cr) << 16) | (static_cast<uint32_t>(cg) << 8) |
+                           static_cast<uint32_t>(cb);
     for (int y = y0; y < y1; ++y) {
         const int cy = y < t + radius ? t + radius : (y >= b - radius ? b - radius : -1);
+        if (cy < 0) {
+            // Middle band: fully covered row — bulk fill, no per-pixel cover math.
+            uint32_t* row = pixels_ + static_cast<size_t>(y) * static_cast<size_t>(stride_);
+            std::fill_n(row + x0, static_cast<size_t>(x1 - x0), solid);
+            continue;
+        }
         for (int x = x0; x < x1; ++x) {
             const int cx = x < l + radius ? l + radius : (x >= r - radius ? r - radius : -1);
             int cover = 16;

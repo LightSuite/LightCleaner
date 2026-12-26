@@ -74,6 +74,29 @@ bool any_process_running(const std::wstring& exe_name)
     return is_process_running(exe_name);
 }
 
+std::unordered_set<std::wstring> running_process_exe_names()
+{
+    std::unordered_set<std::wstring> names;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return names;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            std::wstring name = pe.szExeFile;
+            for (wchar_t& ch : name) {
+                if (ch >= L'A' && ch <= L'Z')
+                    ch = static_cast<wchar_t>(ch - L'A' + L'a');
+            }
+            if (!name.empty())
+                names.insert(std::move(name));
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return names;
+}
+
 namespace {
 
 std::vector<DWORD> process_ids_for(const std::vector<std::wstring>& exe_names)

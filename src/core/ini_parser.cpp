@@ -82,17 +82,15 @@ int parse_number(const std::wstring& text, size_t start)
 IniDocument parse_ini_text(const std::wstring& text)
 {
     IniDocument doc;
-    std::wstring input = text;
-    if (!input.empty() && input[0] == 0xFEFF)
-        input.erase(0, 1);
-
-    std::wstring::size_type start = 0;
+    // Parse in place over the caller's text (winapp2.ini is ~1.8 MB): only a
+    // BOM offset is skipped, never a full copy.
+    std::wstring::size_type start = (!text.empty() && text[0] == 0xFEFF) ? 1 : 0;
     int line_no = 0;
-    while (start < input.size()) {
-        std::wstring::size_type nl = input.find(L'\n', start);
-        std::wstring line = (nl == std::wstring::npos) ? input.substr(start)
-                                                       : input.substr(start, nl - start);
-        start = (nl == std::wstring::npos) ? input.size() : nl + 1;
+    while (start < text.size()) {
+        std::wstring::size_type nl = text.find(L'\n', start);
+        std::wstring line = (nl == std::wstring::npos) ? text.substr(start)
+                                                       : text.substr(start, nl - start);
+        start = (nl == std::wstring::npos) ? text.size() : nl + 1;
         ++line_no;
         if (!line.empty() && line.back() == L'\r')
             line.pop_back();

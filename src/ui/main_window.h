@@ -203,7 +203,7 @@ public:
     LRESULT handle_message(UINT msg, WPARAM wparam, LPARAM lparam);
     bool on_create(HINSTANCE instance);
     void on_destroy();
-    void on_paint(HDC dc);
+    void on_paint(HDC dc, const RECT* dirty = nullptr);
     void on_size();
     void on_dpi_changed(int new_dpi, const RECT* suggested);
     void on_theme_changed();
@@ -301,6 +301,12 @@ public:
     std::vector<size_t> safe_boost_rules() const;
     bool safe_boost_scan_ready() const;
     unsigned long long safe_boost_bytes() const;
+    // Shared one-snapshot-per-tick process list + boost caches. Getters are
+    // const (paint paths), so the cached state is mutable; the tick forces a
+    // fresh snapshot and a changed running-browser set invalidates the caches.
+    const std::unordered_set<std::wstring>& process_snapshot() const;
+    void refresh_process_snapshot();
+    void invalidate_boost_cache();
     void start_boost_preview();
     void start_boost_clean();
 
@@ -395,6 +401,18 @@ public:
     std::wstring link_last_clean_;
     long long link_boost_temp_ = 0; // cached panel "Temporary files" total (bytes)
     ULONGLONG link_boost_scan_tick_ = 0; // last boost-preview scan kick (GetTickCount64)
+    ULONGLONG link_last_poll_tick_ = 0; // last LightLink command poll (throttled to 1 s)
+    mutable bool process_snapshot_valid_ = false;
+    mutable std::unordered_set<std::wstring> process_snapshot_;
+    mutable std::unordered_set<std::wstring> process_snapshot_browsers_;
+    mutable bool boost_rules_valid_ = false;
+    mutable std::vector<size_t> boost_rules_cache_;
+    mutable bool boost_bytes_valid_ = false;
+    mutable unsigned long long boost_bytes_cache_ = 0;
+    ULONGLONG link_boost_temp_tick_ = 0; // last boost-temp recompute (GetTickCount64)
+    POINT last_hover_pt_{ -1, -1 };
+    ULONGLONG last_hover_paint_ms_ = 0;
+    bool hover_pending_ = false;
 
     // navigation / pages
     int page_ = PageClean;
@@ -447,6 +465,12 @@ public:
     // (lowest index) owns the item so totals and clean reports never count it
     // twice.
     mutable bool totals_dirty_ = true;
+    // Cached selection levels for paint (global bar + per-group rows):
+    // recomputing them walks the whole rule DB with allocations per frame.
+    mutable int cached_global_level_ = -2;
+    mutable bool global_level_dirty_ = true;
+    mutable std::vector<int> cached_group_levels_;
+    mutable bool group_levels_dirty_ = true;
     mutable std::vector<unsigned long long> effective_rule_bytes_;
     mutable std::vector<size_t> effective_rule_items_;
 

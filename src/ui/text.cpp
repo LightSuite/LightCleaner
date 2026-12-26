@@ -118,6 +118,20 @@ void clear_layout_cache()
     g_layout_cache.clear();
 }
 
+// Partial eviction when a cache fills: dropping only the oldest half avoids
+// the full-cache rebuild hitch a total clear causes mid-interaction.
+void evict_layout_cache_half()
+{
+    size_t to_erase = g_layout_cache.size() / 2;
+    auto it = g_layout_cache.begin();
+    while (it != g_layout_cache.end() && to_erase > 0) {
+        if (it->second.layout)
+            it->second.layout->Release();
+        it = g_layout_cache.erase(it);
+        --to_erase;
+    }
+}
+
 void clear_text_caches()
 {
     g_measure_cache.clear();
@@ -491,7 +505,7 @@ void text_draw(IDWriteBitmapRenderTarget* target, HDC canvas_dc, int canvas_widt
                 static_cast<int>(std::ceil(metrics.top + metrics.height)) + 4;
         }
         if (g_layout_cache.size() >= kMaxLayoutCache)
-            clear_layout_cache();
+            evict_layout_cache_half();
         cached = g_layout_cache.emplace(std::move(key), new_entry).first;
     }
 
@@ -505,6 +519,9 @@ void text_draw(IDWriteBitmapRenderTarget* target, HDC canvas_dc, int canvas_widt
     if (box_right <= box_left || box_bottom <= box_top)
         return;
 
+    // Flush before the seed blit: direct CPU writes to the canvas DIB must be
+    // visible to the GDI read below, or glyphs seed from a stale frame
+    // (doubled icons on hover repaint).
     GdiFlush();
     HDC target_dc = target->GetMemoryDC();
 
@@ -555,8 +572,14 @@ SIZE text_measure(const UiFont& font, const std::wstring& value)
         }
         layout->Release();
     }
-    if (g_measure_cache.size() >= kMaxMeasureCache)
-        g_measure_cache.clear();
+    if (g_measure_cache.size() >= kMaxMeasureCache) {
+        size_t to_erase = g_measure_cache.size() / 2;
+        auto it = g_measure_cache.begin();
+        while (it != g_measure_cache.end() && to_erase > 0) {
+            it = g_measure_cache.erase(it);
+            --to_erase;
+        }
+    }
     g_measure_cache.emplace(std::move(key), size);
     return size;
 }

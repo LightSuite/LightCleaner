@@ -31,6 +31,8 @@ public:
     ScanPool();
     ~ScanPool();
 
+    // Records the notify window / thread count only; workers spawn lazily on
+    // the first begin_generation()/enqueue() so an idle app holds no threads.
     void start(HWND notify_hwnd, int threads);
     void stop();
 
@@ -57,8 +59,14 @@ private:
     };
 
     void worker_loop();
+    void ensure_started();
+    // Stores a result under results_mutex_, truncating its item list when the
+    // global retained-items cap would be exceeded (bytes/counts are kept).
+    void store_result(size_t rule_index, RuleScanResult&& result, size_t generation);
 
     HWND hwnd_ = nullptr;
+    int thread_count_ = 0;
+    bool started_ = false;
     std::vector<std::thread> threads_;
     std::mutex mutex_;
     std::condition_variable cv_;
@@ -71,5 +79,6 @@ private:
 
     mutable std::mutex results_mutex_;
     size_t results_generation_ = 0;
+    size_t retained_items_ = 0; // sum of items.size() over results_ (bounded)
     std::map<size_t, RuleScanResult> results_;
 };

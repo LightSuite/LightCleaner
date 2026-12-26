@@ -16,6 +16,10 @@
 static char g_link_dir[MAX_PATH];
 static char g_state_dir[MAX_PATH];
 static volatile LONG g_cmd_counter = 0;
+static char g_inited_app[LIGHTLINK_KEY_MAX];
+static char g_last_app[LIGHTLINK_KEY_MAX];
+static char g_last_fields[LIGHTLINK_MAX_STATE_BYTES];
+static unsigned long long g_last_publish_tick = 0;
 
 static void ll_copy(char* dst, size_t cap, const char* src)
 {
@@ -106,6 +110,8 @@ int lightlink_init(const char* app_key)
     char cmd_dir[MAX_PATH];
     if (!ll_build_base())
         return 0;
+    if (app_key && strcmp(g_inited_app, app_key) == 0)
+        return 1; // already initialized for this key: skip the directory probes
     if (app_key && app_key[0]) {
         char cmd_root[MAX_PATH];
         if (!ll_join3(cmd_root, sizeof(cmd_root), g_link_dir, "\\cmd", ""))
@@ -117,6 +123,8 @@ int lightlink_init(const char* app_key)
         if (!ll_ensure_tree(cmd_dir))
             return 0;
     }
+    if (app_key && app_key[0])
+        ll_copy(g_inited_app, sizeof(g_inited_app), app_key);
     return 1;
 }
 
@@ -226,59 +234,69 @@ void lightlink_state_set_int(LightLinkState* state, const char* key, long long v
 
 int lightlink_publish(const char* app_key, const LightLinkState* state)
 {
+    /* Publishers may call this on a fast tick: serialize the caller fields
+       into a stack buffer and skip the file write while they are unchanged
+       (a slow heartbeat still refreshes "updated"). The reserved header
+       (version/app/pid/updated) is not part of the change comparison. */
+    enum { kHeartbeatMs = 2000 };
     char path[MAX_PATH];
     char tmp[MAX_PATH];
-    char* buf;
+    char fields[LIGHTLINK_MAX_STATE_BYTES];
+    char head[256];
     size_t used = 0;
+    size_t head_len;
     int i, ok;
     HANDLE file;
     DWORD written = 0;
+    unsigned long long now_tick;
     if (!app_key || !ll_valid_key(app_key) || !state)
         return 0;
     if (!lightlink_init(app_key))
         return 0;
-    buf = (char*)malloc(LIGHTLINK_MAX_STATE_BYTES);
-    if (!buf)
-        return 0;
-    used += (size_t)snprintf(buf + used, LIGHTLINK_MAX_STATE_BYTES - used,
-                             "version=%d\napp=%s\npid=%lu\nupdated=%lld\n", LIGHTLINK_VERSION, app_key,
-                             (unsigned long)GetCurrentProcessId(), lightlink_now_ms());
+    fields[0] = '\0';
     for (i = 0; i < state->count && used + LIGHTLINK_KEY_MAX + LIGHTLINK_VALUE_MAX + 4 < LIGHTLINK_MAX_STATE_BYTES;
          ++i) {
         if (!ll_valid_key(state->fields[i].key) || ll_is_reserved(state->fields[i].key))
             continue;
-        used += (size_t)snprintf(buf + used, LIGHTLINK_MAX_STATE_BYTES - used, "%s=%s\n",
+        used += (size_t)snprintf(fields + used, LIGHTLINK_MAX_STATE_BYTES - used, "%s=%s\n",
                                  state->fields[i].key, state->fields[i].value);
     }
+    now_tick = (unsigned long long)GetTickCount64();
+    if (strcmp(g_last_app, app_key) == 0 && strcmp(g_last_fields, fields) == 0 && g_last_publish_tick != 0 &&
+        now_tick - g_last_publish_tick < (unsigned long long)kHeartbeatMs)
+        return 1;
     if (!ll_join3(path, sizeof(path), g_state_dir, "\\", app_key) ||
-        !ll_join3(path, sizeof(path), path, ".state", "")) {
-        free(buf);
+        !ll_join3(path, sizeof(path), path, ".state", ""))
         return 0;
-    }
     {
         char tail[64];
         snprintf(tail, sizeof(tail), ".state.tmp%lu", (unsigned long)GetCurrentProcessId());
-        if (!ll_join3(tmp, sizeof(tmp), g_state_dir, "\\", app_key) || !ll_join3(tmp, sizeof(tmp), tmp, tail, "")) {
-            free(buf);
+        if (!ll_join3(tmp, sizeof(tmp), g_state_dir, "\\", app_key) || !ll_join3(tmp, sizeof(tmp), tmp, tail, ""))
             return 0;
-        }
     }
+    head_len = (size_t)snprintf(head, sizeof(head), "version=%d\napp=%s\npid=%lu\nupdated=%lld\n",
+                                LIGHTLINK_VERSION, app_key, (unsigned long)GetCurrentProcessId(),
+                                lightlink_now_ms());
     file = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE) {
-        free(buf);
+    if (file == INVALID_HANDLE_VALUE)
         return 0;
+    ok = WriteFile(file, head, (DWORD)head_len, &written, NULL) && written == (DWORD)head_len;
+    if (ok && used > 0) {
+        written = 0;
+        ok = WriteFile(file, fields, (DWORD)used, &written, NULL) && written == (DWORD)used;
     }
-    ok = WriteFile(file, buf, (DWORD)used, &written, NULL) && written == (DWORD)used;
     CloseHandle(file);
-    free(buf);
     if (!ok) {
         DeleteFileA(tmp);
         return 0;
     }
-    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) {
         DeleteFileA(tmp);
         return 0;
     }
+    ll_copy(g_last_app, sizeof(g_last_app), app_key);
+    memcpy(g_last_fields, fields, used + 1);
+    g_last_publish_tick = (unsigned long long)GetTickCount64();
     return 1;
 }
 

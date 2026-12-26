@@ -412,8 +412,13 @@ int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, 
     st.rows.push_back({ 1, false, L"Open LightCleaner", L"\uE8A7" });
     tray_layout(st);
 
+    // Unowned on purpose (nullptr parent, like the Suite/APM/Music tray
+    // panels): an owned window is grouped with its owner in the z-order, so
+    // foregrounding the panel raised the main window above whatever covered
+    // it. Lifetime is handled explicitly by the modal loop below.
+    (void)owner;
     HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, kTrayMenuClass, L"LightCleaner", WS_POPUP | WS_CLIPCHILDREN,
-                                0, 0, st.width, st.height, owner, nullptr, GetModuleHandleW(nullptr), &st);
+                                0, 0, st.width, st.height, nullptr, nullptr, GetModuleHandleW(nullptr), &st);
     if (!hwnd)
         return 0;
     open = true;
@@ -614,7 +619,7 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd_, &ps);
-        on_paint(dc);
+        on_paint(dc, &ps.rcPaint);
         EndPaint(hwnd_, &ps);
         return 0;
     }
@@ -770,7 +775,9 @@ bool MainWindow::on_create(HINSTANCE instance)
 
     if (!silent_)
         tray_added_ = tray_.add(hwnd_, icon_big_, L"LightCleaner");
-    if (page_ == PageBoost || silent_)
+    // No preview scan for a hidden/silent startup: Boost scans only when the
+    // Boost page is opened or a command explicitly requests one.
+    if (page_ == PageBoost)
         start_boost_preview();
     apply_window_theme(hwnd_, theme_);
     RECT rc{};
@@ -856,9 +863,10 @@ void MainWindow::on_size()
     if (client_w_ <= 0 || client_h_ <= 0)
         return;
     relayout();
+    // No synchronous UpdateWindow: WM_SIZE arrives in bursts during the
+    // modal sizing loop and each forced full paint makes resizing stutter.
+    // The invalidated region paints on the normal WM_PAINT cadence.
     InvalidateRect(hwnd_, nullptr, FALSE);
-    if (IsWindowVisible(hwnd_))
-        UpdateWindow(hwnd_);
 }
 
 void MainWindow::on_dpi_changed(int new_dpi, const RECT* suggested)
@@ -1226,13 +1234,24 @@ void MainWindow::rebuild_clean_lists()
         r.group_index = i;
         std_flat_.push_back(r);
     }
-    build_expert_rows();
+    // Expert rows are only built in Expert mode; in Standard mode they stay
+    // empty instead of quoting every rule at startup / on each rebuild.
+    if (model_.settings.expert_mode) {
+        build_expert_rows();
+    } else {
+        expert_rows_.clear();
+        expert_key_rules_.clear();
+    }
+    invalidate_boost_cache(); // rules may have been reloaded
+    global_level_dirty_ = true;
+    group_levels_dirty_ = true;
     int max_scroll = scroll_max(static_cast<int>(std_flat_.size()), 1);
     (void)max_scroll;
 }
 
 void MainWindow::on_mouse_move(POINT pt)
 {
+    const POINT prev = mouse_;
     mouse_ = pt;
     bool handled = false;
     if (page_ == PageClean)
@@ -1248,6 +1267,11 @@ void MainWindow::on_mouse_move(POINT pt)
     else if (page_ == PageSettings)
         handled = mouse_settings_move(pt);
     (void)handled;
+    (void)prev;
+    // Full repaint on every move (pre-rewrite behavior): hover highlights are
+    // painted from mouse_, and per-item/coalesced invalidation paths glitched
+    // direction-dependently. Keep this unconditional.
+    last_hover_pt_ = pt;
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -1443,6 +1467,7 @@ void MainWindow::on_char(wchar_t ch)
 void MainWindow::on_timer(UINT_PTR id)
 {
     if (id == 1) {
+        refresh_process_snapshot();
         poll_link_commands();
         publish_link_state();
         caret_on_ = !caret_on_;
@@ -1466,6 +1491,14 @@ void MainWindow::on_timer(UINT_PTR id)
         KillTimer(hwnd_, 4);
         if (model_.settings.tray_mini_layout)
             show_tray_menu(tray_click_pt_);
+    } else if (id == 9) {
+        // Coalesced hover repaint (see on_mouse_move).
+        KillTimer(hwnd_, 9);
+        if (hover_pending_) {
+            hover_pending_ = false;
+            last_hover_paint_ms_ = GetTickCount64();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
     }
 }
 
@@ -1555,24 +1588,36 @@ void MainWindow::publish_link_state()
     lightlink_state_set_int(&st, "boost_mem_pct", memory_usage_percent());
     refresh_link_boost_temp(false);
     lightlink_state_set_int(&st, "boost_temp_bytes", link_boost_temp_);
+    // Single changegate: lightlink_publish serializes internally and skips
+    // the file write while fields are unchanged (2 s heartbeat; the hub
+    // treats state older than 4 s as unlinked).
     lightlink_publish("cleaner", &st);
 }
 
 void MainWindow::refresh_link_boost_temp(bool force)
 {
     // Exact panel computation: ready ? safe_boost_bytes() : last cached value.
-    // The expensive part is the preview scan (folders), so a new scan is
-    // kicked off-thread at most every 30 s (or on force), never on the UI
-    // thread; while scanning/cleaning the last value is reused.
+    // Background publishes (force=false) never kick a scan; only an explicit
+    // command (force=true) or opening the Boost page starts one.
     if (scanning_ || cleaning_)
+        return;
+    // safe_boost_bytes walks the Safe rules and snapshots processes per
+    // browser rule; at publish cadence that dominated idle CPU. Cache the
+    // computed total for 5 s between publishes.
+    const ULONGLONG tick_now = GetTickCount64();
+    if (!force && link_boost_temp_tick_ != 0 && tick_now - link_boost_temp_tick_ < 5000)
         return;
     if (safe_boost_scan_ready()) {
         link_boost_temp_ = static_cast<long long>(safe_boost_bytes());
+        link_boost_temp_tick_ = tick_now;
         if (!force)
             return;
     }
+    // Background publishes may rescan for a fresh temp total, at most once
+    // every 30 s (and only where may_scan below allows); explicit commands
+    // (force) always may.
     const ULONGLONG now = GetTickCount64();
-    if (!force && now - link_boost_scan_tick_ < 30000)
+    if (!force && link_boost_scan_tick_ != 0 && now - link_boost_scan_tick_ < 30000)
         return;
     // Never clobber a visible manual scan from a background refresh: only
     // scan when silent, on the Boost page, or while the window is hidden.
@@ -1593,6 +1638,10 @@ void MainWindow::poll_link_commands()
 {
     if (!link_ready_ || closing_)
         return;
+    const ULONGLONG now = GetTickCount64();
+    if (link_last_poll_tick_ != 0 && now - link_last_poll_tick_ < 1000)
+        return; // the 530 ms tick polls LightLink commands at most once a second
+    link_last_poll_tick_ = now;
     lightlink_poll_commands(
         "cleaner",
         [](const char* cmd, const char* arg, void* user) {
@@ -1689,12 +1738,20 @@ void MainWindow::show_tray_context_menu(POINT screen_pt)
     }
 }
 
-void MainWindow::on_paint(HDC dc)
+void MainWindow::on_paint(HDC dc, const RECT* dirty)
 {
     if (client_w_ <= 0 || client_h_ <= 0)
         return;
     Canvas c;
-    if (!c.begin(dc, client_w_, client_h_, theme_.bg, dpi_))
+    (void)dirty;
+    // Always paint the full client surface at a zero origin. Partial
+    // dirty-rect paints (origin-offset sub-surfaces) glitched on hover,
+    // direction-dependently; full paints are immune by construction.
+    const int ox = 0;
+    const int oy = 0;
+    const int sw = client_w_;
+    const int sh = client_h_;
+    if (!c.begin(dc, sw, sh, theme_.bg, dpi_, ox, oy))
         return;
     draw_frame(c);
     if (page_ == PageClean)
@@ -1711,7 +1768,7 @@ void MainWindow::on_paint(HDC dc)
         paint_exclusions(c);
     else if (page_ == PageSettings)
         paint_settings(c);
-    c.end(0, 0);
+    c.end(ox, oy);
 }
 
 void MainWindow::draw_frame(Canvas& c)
@@ -1741,8 +1798,7 @@ void MainWindow::draw_sidebar(Canvas& c)
     const int left = s(12), right = lt_.sidebar.right - s(12);
     // Wordmark: accent tile at its exact pixel size (crisp at any DPI).
     if (icon_sidebar_) {
-        DrawIconEx(c.dc(), s(20), s(18), icon_sidebar_, s(24), s(24), 0, nullptr, DI_NORMAL);
-        c.sync_gdi();
+        DrawIconEx(c.dc(), s(20) - c.origin_x(), s(18) - c.origin_y(), icon_sidebar_, s(24), s(24), 0, nullptr, DI_NORMAL);
     }
     c.text(fonts_.wordmark, L"LightCleaner", RECT{ s(52), s(15), lt_.sidebar.right - s(8), s(45) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);

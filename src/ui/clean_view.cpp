@@ -421,7 +421,7 @@ void MainWindow::toggle_rule(size_t idx, bool on, bool ask_confirm)
         model_.set_enabled(rule.id, false, false);
         enabled_set_.erase(rule.id);
     }
-    totals_dirty_ = true;
+    totals_dirty_ = true; global_level_dirty_ = true; group_levels_dirty_ = true;
     persist_settings();
     schedule_auto_analyze();
 }
@@ -482,7 +482,7 @@ void MainWindow::set_rules_enabled(const std::vector<size_t>& indices, bool on, 
         }
     }
     if (changed) {
-        totals_dirty_ = true;
+        totals_dirty_ = true; global_level_dirty_ = true; group_levels_dirty_ = true;
         persist_settings();
         schedule_auto_analyze();
     }
@@ -517,7 +517,7 @@ void MainWindow::apply_group_level_impl(size_t group_index, CleanLevel level)
             enabled_set_.erase(r.id);
         }
     }
-    totals_dirty_ = true;
+    totals_dirty_ = true; global_level_dirty_ = true; group_levels_dirty_ = true;
 }
 
 void MainWindow::apply_group_level(size_t group_index, CleanLevel level)
@@ -548,6 +548,8 @@ int MainWindow::global_std_level() const
 {
     if (std_groups_.empty())
         return -1;
+    if (!global_level_dirty_)
+        return cached_global_level_;
     // Report level L when every app's current selection equals exactly the set
     // that level L would produce for that app. Apps whose reachable selection
     // for L is empty (for example session-only apps at level 2) match as long
@@ -574,9 +576,14 @@ int MainWindow::global_std_level() const
                 break;
             }
         }
-        if (all)
+        if (all) {
+            cached_global_level_ = lvl;
+            global_level_dirty_ = false;
             return lvl;
+        }
     }
+    cached_global_level_ = -2;
+    global_level_dirty_ = false;
     return -2;
 }
 
@@ -621,6 +628,7 @@ void MainWindow::schedule_auto_analyze()
     if (scan_gen_ == 0)
         return; // nothing analyzed yet: wait for an explicit Analyze click
     auto_analyze_pending_ = true;
+    boost_bytes_valid_ = false; // selection changed; next paint recomputes from cached rules
     SetTimer(hwnd_, 3, 650, nullptr);
 }
 
@@ -644,9 +652,10 @@ void MainWindow::start_analyze(const std::vector<size_t>& indices_in, const std:
     scan_results_.assign(n, RuleScanResult{});
     scan_result_valid_.assign(n, false);
     scan_requested_.assign(n, false);
-    totals_dirty_ = true;
+    totals_dirty_ = true; global_level_dirty_ = true; group_levels_dirty_ = true;
     for (size_t idx : indices)
         scan_requested_[idx] = true;
+    boost_bytes_valid_ = false;
     scan_run_indices_ = indices;
     scan_run_seen_.assign(indices.size(), false);
     scan_gen_ = pool_.begin_generation(model_.settings.exclusions);
@@ -676,7 +685,8 @@ void MainWindow::on_scan_update(size_t generation, long long rule_index)
             if (scan_result_valid_.size() != model_.rules.size())
                 scan_result_valid_.assign(model_.rules.size(), false);
             scan_result_valid_[idx] = true;
-            totals_dirty_ = true;
+            totals_dirty_ = true; global_level_dirty_ = true; group_levels_dirty_ = true;
+            boost_bytes_valid_ = false;
         }
         if (scanning_ && generation == scan_run_gen_) {
             for (size_t k = 0; k < scan_run_indices_.size(); ++k) {
@@ -776,7 +786,7 @@ void MainWindow::start_clean()
                 for (const AppProcess& existing : apps)
                     if (_wcsicmp(existing.exe, app.exe) == 0)
                         seen = true;
-                if (!seen && any_process_running(app.exe))
+                if (!seen && process_snapshot().count(lower_str(app.exe)))
                     apps.push_back(app);
             }
         }
@@ -922,7 +932,8 @@ void MainWindow::finish_clean()
     // Scanned items are gone now; force a fresh analysis before the next clean.
     std::fill(scan_result_valid_.begin(), scan_result_valid_.end(), false);
     std::fill(scan_requested_.begin(), scan_requested_.end(), false);
-    totals_dirty_ = true;
+    totals_dirty_ = true; global_level_dirty_ = true; group_levels_dirty_ = true;
+    boost_bytes_valid_ = false;
     if (was_boost)
         set_status(boost_status_);
     else
@@ -939,17 +950,56 @@ void MainWindow::open_log_file()
     ShellExecuteW(hwnd_, L"open", last_log_path_.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+const std::unordered_set<std::wstring>& MainWindow::process_snapshot() const
+{
+    if (process_snapshot_valid_)
+        return process_snapshot_;
+    static const wchar_t* kBrowsers[] = { L"chrome.exe", L"msedge.exe", L"firefox.exe",
+                                          L"brave.exe", L"opera.exe",  L"vivaldi.exe" };
+    process_snapshot_ = running_process_exe_names();
+    std::unordered_set<std::wstring> browsers;
+    for (const wchar_t* exe : kBrowsers) {
+        if (process_snapshot_.count(exe))
+            browsers.insert(exe);
+    }
+    if (browsers != process_snapshot_browsers_) {
+        process_snapshot_browsers_ = std::move(browsers);
+        boost_rules_valid_ = false;
+        boost_bytes_valid_ = false;
+    }
+    process_snapshot_valid_ = true;
+    return process_snapshot_;
+}
+
+void MainWindow::refresh_process_snapshot()
+{
+    process_snapshot_valid_ = false;
+    (void)process_snapshot();
+}
+
+void MainWindow::invalidate_boost_cache()
+{
+    boost_rules_valid_ = false;
+    boost_bytes_valid_ = false;
+}
+
 std::vector<size_t> MainWindow::safe_boost_rules() const
 {
+    if (boost_rules_valid_)
+        return boost_rules_cache_;
+    const std::unordered_set<std::wstring>& running = process_snapshot();
     std::vector<size_t> out;
     for (size_t i = 0; i < model_.rules.size(); ++i) {
         const Rule& rule = model_.rules[i];
         if (!rule_is_available(rule) || rule.risk != RiskClass::Safe)
             continue;
-        if (rule_blocked_by_running_browser(rule, any_process_running))
+        const std::wstring browser = browser_process_for_rule(rule);
+        if (!browser.empty() && running.count(browser))
             continue; // browser open: cleaning its profile data live breaks pages
         out.push_back(i);
     }
+    boost_rules_cache_ = out;
+    boost_rules_valid_ = true;
     return out;
 }
 
@@ -969,6 +1019,8 @@ bool MainWindow::safe_boost_scan_ready() const
 
 unsigned long long MainWindow::safe_boost_bytes() const
 {
+    if (boost_bytes_valid_)
+        return boost_bytes_cache_;
     if (scan_results_.size() != model_.rules.size())
         return 0;
     unsigned long long bytes = 0;
@@ -977,6 +1029,8 @@ unsigned long long MainWindow::safe_boost_bytes() const
             scan_result_valid_[idx])
             bytes += scan_results_[idx].bytes;
     }
+    boost_bytes_cache_ = bytes;
+    boost_bytes_valid_ = true;
     return bytes;
 }
 
@@ -1044,7 +1098,8 @@ void MainWindow::paint_boost(Canvas& c)
     const int col_gap = s(24);
     const int col_w = std::max(s(160), (x1 - x0 - col_gap) / 2);
     const bool scanning_boost = scanning_;
-    const std::wstring temp_text = scanning_boost ? L"Scanning..." : format_bytes(safe_boost_bytes());
+    const unsigned long long boost_bytes = scanning_boost ? 0 : safe_boost_bytes();
+    const std::wstring temp_text = scanning_boost ? L"Scanning..." : format_bytes(boost_bytes);
     auto metric = [&](int x, const std::wstring& value, const std::wstring& label, double frac) {
         const int bar_w = s(6), bar_h = s(64);
         c.round_fill(x, y, x + bar_w, y + bar_h, bar_w / 2,
@@ -1060,7 +1115,7 @@ void MainWindow::paint_boost(Canvas& c)
     };
     metric(x0, std::to_wstring(mem) + L"%", L"Memory usage", mem / 100.0);
     metric(x0 + col_w + col_gap, temp_text, L"Temporary files",
-           scanning_boost ? 0.35 : (safe_boost_bytes() > 0 ? 1.0 : 0.0));
+           scanning_boost ? 0.35 : (boost_bytes > 0 ? 1.0 : 0.0));
     y += s(64) + s(24);
 
     const std::wstring hint = !boost_status_.empty()
@@ -1144,6 +1199,14 @@ void MainWindow::paint_clean_standard(Canvas& c)
         return;
     }
     RECT view = inset_rect(card, s(2), s(2));
+    // Per-group levels are cached (dirty-flagged with the selection totals):
+    // deriving them per visible row per frame walks the whole rule DB.
+    if (group_levels_dirty_ || cached_group_levels_.size() != std_groups_.size()) {
+        cached_group_levels_.assign(std_groups_.size(), -2);
+        for (size_t gi = 0; gi < std_groups_.size(); ++gi)
+            cached_group_levels_[gi] = model_.group_level(std_groups_[gi]);
+        group_levels_dirty_ = false;
+    }
     for (int i = 0; i < static_cast<int>(std_flat_.size()); ++i) {
         RECT r = std_row_rect(i);
         if (r.bottom <= view.top || r.top >= view.bottom)
@@ -1167,7 +1230,9 @@ void MainWindow::paint_clean_standard(Canvas& c)
                          style_selected_card(theme_));
         }
 
-        int level = model_.group_level(g);
+        const int level = static_cast<size_t>(row.group_index) < cached_group_levels_.size()
+                              ? cached_group_levels_[static_cast<size_t>(row.group_index)]
+                              : -2;
         // Compute stats of available rules.
         int avail_rules = 0;
         int enabled_rules = 0;

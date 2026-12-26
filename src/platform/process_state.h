@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 // Returns true when the foreground window belongs to a fullscreen app/game
@@ -13,6 +14,10 @@ bool system_on_battery();
 // True when the foreground process is a browser/app from a list of exe names;
 // used to skip cleaning browser profile data while it is open.
 bool any_process_running(const std::wstring& exe_name);
+// One Toolhelp snapshot of running exe names, lower-cased. Callers that need
+// several process checks share this set instead of paying one
+// CreateToolhelp32Snapshot per name.
+std::unordered_set<std::wstring> running_process_exe_names();
 // Closes running processes by exe name (graceful WM_CLOSE, then terminate if
 // still alive after wait_ms). Used only by the explicit manual pre-clean prompt.
 void close_running_processes(const std::vector<std::wstring>& exe_names, int wait_ms = 1800);
