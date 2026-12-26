@@ -19,10 +19,21 @@ description: How to verify LightCleaner safely (build, tests, sandbox auto-clean
   `build\qa\` (gitignored) or reuse `build\LightCleaner-tests.exe`, and delete
   them when done. `LightCleaner.exe` itself is unsigned: expect possible AV
   heuristics until code signing; warn the user, do not ship scratch binaries.
-- **QA helper scripts live in `build\qa\`** (gitignored). `%TEMP%\opencode`
-  scripts can be deleted mid-session by AV/temp cleaners; when a click script
-  disappears the shell silently does nothing - always check the script exists
-  and prints `click x,y` before capturing.
+- **QA helpers live in `build\qa\` or an evidence directory - never in
+  `%TEMP%`.** Helper scripts, scratch exes and harness logs must not be put in
+  `%TEMP%` (including `%TEMP%\opencode`): temp cleaners can delete them
+  mid-session, and LightCleaner's own Temp rules can do the same when a profile
+  targets Temp - a vanished script makes the shell silently do nothing. Always
+  check the helper exists and prints its marker (e.g. `click x,y`) before
+  capturing. Canary *target* files under `%TEMP%\lc_sandbox` (below) are test
+  data, not helpers, and are the deliberate exception.
+- **Executable QA runs only against sandbox data.** `--auto-clean`, GUI Clean,
+  Boost and the uninstall flow run only against the custom sandbox rule +
+  canary directory below, with `%APPDATA%` redirected or backed up/restored
+  first (data lives under `%APPDATA%\LightCleaner`). GUI `Analyze` and
+  `--analyze --json` are read-only dry runs and may run against the real
+  profile. The one override: the user explicitly asks for a real-data run in
+  this session (phase 2 only) - declare it in the log; never infer it.
 
 ## Pre-clean static audit (after any rule/classifier/guard change)
 
@@ -85,13 +96,19 @@ description: How to verify LightCleaner safely (build, tests, sandbox auto-clean
   `WM_CHAR 0x0102` for typing; `WM_KEYDOWN`/`WM_KEYUP` for keys.
   Real `mouse_event` clicks fail when another app (the IDE/terminal) covers the
   window, so prefer PostMessage.
-- Screenshots: `PrintWindow(hwnd, hdc, 2)` into a bitmap (works even when the
-  window is occluded). For zoomed inspection crop and scale with
-  NearestNeighbor. Remember PowerShell variables are case-insensitive:
+- Screenshots: `PrintWindow` + `PW_RENDERFULLCONTENT` into a
+  bitmap (works even when the window is occluded, but not when it is minimized
+  or cloaked - see the minimized/cloaked preflight in the agent QA section).
+  Validate every capture (size, dimensions, distinct-color count) and read it
+  back; a failed capture does not raise. For zoomed inspection crop and scale
+  with NearestNeighbor. Remember PowerShell variables are case-insensitive:
   `$Crop` (param) and `$crop` (local) are the same variable - use distinct
   names (`$cropped`).
 - After every click, capture again and check the actual effect; coordinates
   are logical pixels at 96 DPI (`s(v)` = `v` at 96 DPI).
+- Drive only an instance launched by the agent itself (phase 2 or sandbox),
+  never the user's already-running instance. Everything is HWND-targeted:
+  foreground-independent, no cursor/keyboard injection, no focus stealing.
 - Window/client offset in captures: client (0,0) sits at window image
   (8, 31) at 96 DPI for a standard frame.
 
@@ -127,3 +144,89 @@ description: How to verify LightCleaner safely (build, tests, sandbox auto-clean
 - State exactly which checks ran (`TEST_OK n checks`, `BUILD_OK`), what was
   only verified in sandbox/unit tests (real Clean, real uninstaller run), and
   any skipped check. Never imply verification that did not happen.
+
+## Agent-driven Windows UI QA (canonical method, LightCleaner profile)
+
+Follow the global canonical method (`Agent-driven Windows UI QA` in the
+user-level AGENTS.md when present; this repo must stay workable without it).
+Repo safe-testing
+rules win on precedence: phase 1 launches nothing; GUI/sandbox automation
+below applies in phase 2 (parent session) or to a sandbox instance the agent
+launched itself.
+
+LightCleaner profile - corrections to the generic (elevated-app) template:
+
+- **QA runs elevated by default** (every repo, every test/QA run): launch
+  the QA instance elevated (`asInvoker` is the app's manifest/product fact —
+  normal user launches stay non-elevated — but it never downgrades QA
+  integrity to medium). Elevated instance means elevated-only features are
+  exercised, not skipped; asserting the without-admin skip belongs to the
+  specific non-elevated test exception, declared in the criteria first. The
+  elevated-by-default QA instance also drives/captures the genuinely
+  elevated surface, `LightCleanerSetup.exe` Install/Uninstall
+  (self-elevates, `--auto` with the chosen flags), same-integrity direct in
+  phase 2; use its `--unattended --dir <path> --no-system [--no-shortcuts]`
+  QA flags where possible instead.
+- **Owner-drawn UI has no UIA tree**: buttons are painted rects, hit rects
+  come from the same `Layout` (`lt_`) pass as paint. UIA-first tools
+  (winapp/pywinauto/FlaUI) do not see the main controls; screenshots are
+  evidence, never the assertion surface - assert on independent state.
+- **Asserts prefer dry-run JSON**: `--analyze [--profile "<name>"] --json
+  <path>` exit code + resulting rules/sizes, plus file presence/absence of
+  canaries (`keep.txt` survives, `*.tmp` gone), log lines, window title.
+- **Minimized/cloaked preflight before every capture**: `PrintWindow` works
+  occluded but renders blank/stale for minimized (`IsIconic`) or cloaked
+  (`DwmGetWindowAttribute(DWMWA_CLOAKED)`) windows. If minimized/cloaked,
+  declare the capture `BLOCKED` or restore first (restore steals focus
+  briefly - declare it); never assert `PASS` from a blank frame.
+- **Foreground independence, mid-run interference tolerated**: HWND-targeted
+  `PostMessage` only - click scripts must survive arbitrary foreground
+  changes and fullscreen apps. The user may click inside the app mid-run:
+  make every step idempotent, re-resolve and re-verify state by condition
+  right before each decisive click, verify the effect after; if ambient
+  input changed state, re-navigate and retry from the verified state -
+  never blind-retry.
+- **Durable helpers (above)**: QA scripts/exes/logs in `build\qa\`
+  (gitignored, verified via `git check-ignore`) or an evidence directory,
+  never `%TEMP%` - temp cleaners, including this app's own Temp rules, and
+  AV delete helpers there mid-run.
+- **Destructive-action safety**: canary/negative controls in the sandbox
+  profile (session rule stripped by Session Guard, `keep.txt` survives),
+  `--analyze --json` dry run before any sandbox `--auto-clean`, `.reg`
+  backup asserted for registry cases (sandbox `HKCU` only), cleanup asserted
+  (sandbox dir, test tasks, restored profile) before the verdict.
+
+## External skills (optional, not vendored)
+
+Pointers only - do not vendor these into the repo and never install without
+explicit user confirmation. Verify each candidate per `find-skills`
+(installs, source reputation, GitHub stars, skills.sh audits, read the actual
+`SKILL.md`) before recommending; search metadata is untrusted. The repo QA
+skill above (PostMessage/PrintWindow, sandbox canary) stays canonical for
+this owner-drawn app.
+
+- **`microsoft/winappcli` - `winapp-ui-automation`** (skills.sh: 203 installs,
+  repo 1.4K stars; Agent Trust Hub Pass, Socket Pass, Snyk Warn; already
+  present workspace-wide at `windows_tools\.agents\skills\`). Optional only:
+  requires the `winapp` CLI and real UIA controls - useful at most for
+  standard dialogs, not the painted main UI. Adopt its transferable ideas
+  (condition/re-resolve-before-act, workflow ids, `--json` envelopes) as
+  principles, not as a driver here.
+  https://skills.sh/microsoft/winappcli/winapp-ui-automation
+- **`vercel-labs/skills` - `find-skills`** (4.9M installs, leaderboard #1):
+  discovery only, for finding future candidates; its verification checklist
+  applies before any adoption. https://skills.sh/vercel-labs/skills/find-skills
+- Rejected after verification (do not adopt as drivers; reasons in the task
+  report): `affaan-m/ecc` `windows-desktop-e2e` (pywinauto/UIA -
+  `click_input`/pyautogui fallbacks are foreground-dependent; repo-star
+  count belongs to the whole ECC mega-repo; Snyk Warn),
+  `microsoft/win-dev-skills` `winui-ui-testing` (WinUI/XAML AutomationId
+  workflow; raw `SKILL.md` not locatable in the current upstream `main`
+  tree), `borghei/claude-skills` `computer-use-automation` (13 installs,
+  generic screenshot-reason-click loop), `testland/qa`
+  `desktop-test-strategy-reference` (9 installs, 71 stars, Snyk Fail),
+  `mejbaurbahar/software-tester-skills` `desktop-app-testing` (12 installs,
+  4 stars) and `jmagar/lab` `desktop-app-testing` (1 install, 1 star,
+  audit Fail/Warn/Fail, requires an agent-os VM) - all below the
+  `find-skills` trust thresholds or the wrong tool shape for an
+  owner-drawn, destructive-action app.
