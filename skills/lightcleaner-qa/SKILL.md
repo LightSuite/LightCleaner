@@ -74,8 +74,8 @@ description: How to verify LightCleaner safely (build, tests, sandbox auto-clean
    `%APPDATA%\LightCleaner\logs\`.
 5. Session Guard check: add a `Risk=session` custom rule targeting `keep.txt`
    to the same profile -> it is stripped, `keep.txt` survives.
-6. Cleanup: delete `%APPDATA%\LightCleaner`, the sandbox folder, test tasks
-   (`Get-ScheduledTask -TaskName 'LightCleaner Auto Clean*' | Unregister-ScheduledTask`).
+6. Cleanup (sandbox runs only, with `%APPDATA%` redirected or backed up first — never delete the user's real profile): delete the sandbox folder and test tasks
+   (`Get-ScheduledTask -TaskName 'LightCleaner Auto Clean*' | Unregister-ScheduledTask`); restore the backed-up profile afterwards.
 
 ## UI automation (without stealing the user's mouse)
 
@@ -107,8 +107,7 @@ description: How to verify LightCleaner safely (build, tests, sandbox auto-clean
   no overlapping text; Exclusions add/remove.
 - Minimum size 1000x640: `SetWindowPos(hwnd, 0, 40, 40, 1000, 640, SWP_NOZORDER)`.
 - Sidebar icon crisp (crop `8,36,230,56`, zoom 3x).
-- End: remove `build\qa` if no longer needed, reset `%APPDATA%\LightCleaner`,
-  remove test tasks, leave `build\LightCleaner.exe` running fresh.
+- End: remove `build\qa` if no longer needed, reset only the sandbox profile (backed up/redirected `%APPDATA%`, then restore), remove test tasks, leave `build\LightCleaner.exe` running fresh only in phase 2.
 
 ## Boost page QA (safe)
 

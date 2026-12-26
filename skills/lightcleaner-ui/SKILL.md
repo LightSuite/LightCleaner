@@ -183,8 +183,8 @@ Any UI change is incomplete until this gate passes.
 ## Mandatory Visual Gate
 
 1. Build: `cmd /c scripts\build.bat` -> `TEST_OK <n> checks`, `BUILD_OK`.
-2. Stop the old instance, relaunch `build\LightCleaner.exe`, verify title
-   `LightCleaner v<version>`.
+2. Phase 2 only (parent session): stop the old instance, relaunch `build\LightCleaner.exe`, verify title
+   `LightCleaner v<version>`. Phase 1 stops at build/tests and reports what was not verified live.
 3. Capture with PrintWindow (`%TEMP%` helper) and inspect:
    - Clean Standard (global bar, app rows, Options dialog, Session Guard
      confirmation cancel path keeps the app alive).
@@ -197,8 +197,9 @@ Any UI change is incomplete until this gate passes.
 4. Check both themes when touching colors: light is the dev default; dark uses
    the shared `load_theme` palette.
 5. Cleanup: remove temp captures/scripts, remove any test scheduled task
-   (`LightCleaner Auto Clean*`), reset `%APPDATA%\LightCleaner` if needed, and
-   leave the app running on the latest build.
+   (`LightCleaner Auto Clean*`), reset only the sandbox profile (`%APPDATA%`
+   redirected or backed up first — never delete the user's real profile), and
+   leave the app running on the latest build only in phase 2.
 
 ## Never Ship If
 

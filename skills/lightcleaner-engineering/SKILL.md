@@ -12,33 +12,13 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
    Win32 IO (sandbox-tested), `ui` = custom-drawn UI, `app_model` = data access.
 3. Keep changes minimal and add/adjust tests for core logic changes.
 4. After edits: `cmd /c scripts\build.bat` must print `TEST_OK <n> checks` and
-   `BUILD_OK` with zero warnings; then relaunch the app.
+   `BUILD_OK` with zero warnings; relaunch only in phase 2 (parent session).
 
-## Context Zoom (hard method)
+## Context Zoom
 
-- **Zoom in**: smallest repro, exact call site, verify locally. For
-  well-localized defects only.
-- **Zoom out**: before editing shared infrastructure (scan/clean pipeline
-  state, rule registries, platform IO caches, custom-drawn UI text caches),
-  enumerate every consumer and writer of the shared state and re-check
-  invariants: never hold a pointer into a container across nested calls that
-  can mutate it (swap/realloc — copy the value or re-fetch); cache keys must
-  include every dimension that changes the artifact unless provably
-  compensated at use; cached rasterized text must composite in the
-  renderer's blending space (DirectWrite ClearType = linear light, sRGB
-  transfer; gamma-space compositing produces rainbow fringes).
-- Symptom in several surfaces at once ⇒ shared layer (zoom out); in exactly
-  one place ⇒ zoom in. Full definition in the global rules and in
-  `windows_tools\AGENTS.md`.
-- Levels: N0 path/rule · N1 module/component · N2 scan/clean pipeline ·
-  N3 global state/config/session rules · N4 OS/permissions/schedules.
-  Declare the level; one hypothesis + prediction at a time, cheapest
-  refuting test first.
-- Mandatory zoom-out triggers: 2 failed attempts at one level; a measurement
-  contradicts the local code; the fix needs magic numbers/sleeps/special
-  cases; works isolated, fails integrated; same symptom elsewhere; previous
-  fix moved the problem. After 3 zoom-outs without progress, stop and hand
-  over the log.
+Method: condensed Context zoom in this repo's `AGENTS.md` (Portable agent rules) governs; an optional user-level fuller method may expand it when present. Do not fork the method here.
+LightCleaner delta only — shared state to enumerate before editing shared infrastructure: scan/clean pipeline state, rule registries, platform IO caches, custom-drawn UI text caches. Cached rasterized text must composite in the renderer's blending space (DirectWrite ClearType = linear light, sRGB transfer; gamma-space compositing produces rainbow fringes).
+Local levels: N0 path/rule · N1 module/component · N2 scan/clean pipeline · N3 global state/config/session rules · N4 OS/permissions/schedules.
 
 ## Safety Invariants (hard)
 
@@ -362,4 +342,4 @@ description: Hard implementation invariants for LightCleaner (safety model, rule
 - [ ] New/changed core logic covered in `src\tests\`.
 - [ ] Tests never touch real user data or registry outside
       `HKCU\Software\LightCleanerTests` / `%TEMP%\LightCleaner-tests-*`.
-- [ ] App rebuilt, relaunched, left running; docs/plan updated when behavior changes.
+- [ ] App rebuilt; relaunched/left running only in phase 2 (parent session); docs/plan updated when behavior changes.

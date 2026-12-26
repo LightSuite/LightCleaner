@@ -1,7 +1,7 @@
 # LightCleaner - Implementation Plan
 
 > Status: executing. Name: `LightCleaner` (repo target `LightSuite/LightCleaner`,
-> working folder `windows_tools\LightCleaner`). Decisions from the 2026-12-24
+> worked from this repo root wherever it is cloned). Decisions from the 2026-12-24
 > debate are resolved in section 12.
 
 ## 1. Vision

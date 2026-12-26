@@ -6,11 +6,22 @@ service, driver, telemetry or admin requirement (elevated-only features are
 flagged and skipped without admin). Custom-drawn Windows 11 style UI (DirectWrite
 + off-screen canvas, light/dark + accent follow the system).
 
+## Portable agent rules (self-contained)
+
+This repo is self-contained: these rules apply in any clone, on any machine, with any agent tool or none. Optional user-level or workspace-level rules may add to — never replace — this block; identical wording across layers is intentional (loaders merge texts, they do not enforce precedence), so a rule needed everywhere is repeated verbatim instead of referenced.
+
+- Precedence: explicit user request > safety/Safe testing > this file > active repo skill > memory/history (never normative).
+- Safe by default (phase 1): investigation, tests, subagents, audits and docs-only work do not launch/close/kill/elevate/install/schedule apps, send synthetic input, trigger UAC, or touch the user's live session. Pure tests, static review, sandbox runs and attach-only measurement only; report what was not verified live.
+- Delivery (phase 2): only the parent session, only for code changes, only with the user present or on explicit request in this session. Subagents never deliver; they hand back build + checks + what was not verified live. A phase-2 code edit ends with the local rebuild installed/running (the copy this machine actually runs) left open for the user to test, with checks reported. Docs/rules-only and audit tasks end at phase 1 with a plain report.
+- Context zoom in debugging, fixes and edits (micro/macro): zoom in (micro) = smallest repro and exact call site before changing code; zoom out (macro) = who contains/controls it, who consumes the result, and shared state (caches, registries, handles, config) before editing shared infrastructure. A symptom in several surfaces ⇒ shared layer, zoom out; in exactly one place ⇒ zoom in. Enumerate every consumer/writer and re-check aliasing, cache-key completeness and cross-context reuse. Declare the level when diagnosing (not for trivial edits). This condensed form is the portable method; a fuller method in optional user-level rules may expand it when present, never contradict it.
+- Git/language: never commit/push/tag/publish unless explicitly asked; Conventional Commits in English. Chat in Spanish; code, docs and artifacts in English.
+- Verification/tests by phase: while iterating, compile only (use the repo's fast/skip-tests build path when one exists) and run only the pure test exe when pure logic changed. The full gate — complete build, full test set, installer/sandbox and visual checks — runs at phase-2 delivery, pre-release or release only; never run slow or invasive suites per iteration. Report actual output; if a check was not run or failed, say so plainly.
+
 ## Commands
 
 | Command | Purpose |
 |---|---|
-| `scripts\build.bat` | Build `build\LightCleaner.exe`, `build\LightCleanerSetup.exe` (installer/uninstaller) and `build\LightCleaner-tests.exe`, run tests (`TEST_OK`, `BUILD_OK`) |
+| `scripts\build.bat` | Build `build\LightCleaner.exe`, `build\LightCleanerSetup.exe` (installer/uninstaller) and `build\LightCleaner-tests.exe`, run tests (`TEST_OK`, `BUILD_OK`). `scripts\build.bat skip-tests` = compile only, does not run tests (iteration fast path) |
 | `build\LightCleaner.exe` | Launch the app |
 | `build\LightCleanerSetup.exe` | Installer UI (`--uninstall` for uninstaller UI; QA flags `--unattended --dir <path> --no-system [--no-shortcuts]`) |
 | `build\LightCleaner.exe --minimized` | Start hidden in the tray (`--tray` alias) |
@@ -147,10 +158,12 @@ flagged and skipped without admin). Custom-drawn Windows 11 style UI (DirectWrit
 
 ## Delivery
 
-- Every change ends with the freshly built app running (`build\LightCleaner.exe`)
+- Delivery (phase 2 only, parent session; see Portable agent rules above):
+  for code changes, end with the freshly built app running (`build\LightCleaner.exe`)
   left open for inspection; report any check that was not run or failed.
-- Stop the running instance before building (the linker cannot overwrite the
-  running exe).
+  Subagents and docs-only tasks stop at phase 1.
+- Phase 2 only: stop the running instance before building (the linker cannot
+  overwrite the running exe). In phase 1, report the lock instead of killing it.
 
 ## Verification
 
@@ -176,3 +189,5 @@ flagged and skipped without admin). Custom-drawn Windows 11 style UI (DirectWrit
   PostMessage/PrintWindow, AV/temp-cleaner pitfalls.
 - `skills\lightcleaner-release\SKILL.md` - version, packaging, repo hygiene,
   git/GitHub prerelease workflow.
+- `docs\memory.md` - short non-normative handoff log (newest/current entries
+  operative; promote lasting invariants into this file or a skill).
