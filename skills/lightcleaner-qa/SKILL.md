@@ -13,6 +13,8 @@ input. This skill adds only LightCleaner cases. Repo Safe testing wins on
 precedence: phase 1 launches nothing; GUI/sandbox automation runs in
 phase 2 (parent) or on an agent-launched sandbox instance only.
 
+Lean QA default per edit: one build/test pass and, for a UI change, inspect only the changed surface (at most 1-2 captures); rely on existing regression assertions; full matrices, pixel sweeps and coverage audits are pre-release only. Never weaken or delete a test to pass.
+
 ## Ground rules (repo-specific)
 
 - **Never run Clean, a real schedule or the uninstaller against real user
