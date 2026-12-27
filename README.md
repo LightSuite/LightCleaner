@@ -42,6 +42,9 @@ Analyze, review sizes, Clean. Close hides to the tray (`--minimized` starts ther
 ## Screenshots
 
 <p align="center">
+  <img src="docs/screenshots/demo.gif" alt="LightCleaner levels, expert tree and boost" width="820">
+</p>
+<p align="center">
   <img src="docs/screenshots/main.png" alt="LightCleaner clean page in Standard mode" width="820">
 </p>
 <p align="center">
