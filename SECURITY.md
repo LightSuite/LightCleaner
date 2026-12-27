@@ -19,5 +19,5 @@ Include as much detail as possible:
   by explicit user action and parsed as plain text.
 - No telemetry, no network requests at runtime.
 - Deletions are guarded by the path/registry validation described in
-  `plan.md` section 4; the bundled Winapp2.ini snapshot is treated as opt-in
+  `docs\history\plan.md` §4; the bundled Winapp2.ini snapshot is treated as opt-in
   and classified by the built-in risk classifier.

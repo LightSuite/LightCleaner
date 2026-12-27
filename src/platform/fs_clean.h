@@ -7,8 +7,9 @@
 // validated by clean_plan before reaching here.
 bool fs_delete_file(const std::wstring& path, std::wstring& error);
 bool fs_remove_empty_dir(const std::wstring& path, std::wstring& error);
-// Sends files/dirs to the Recycle Bin (IFileOperation); falls back to permanent
-// delete when recycling fails. Returns number of paths processed.
+// Sends files/dirs to the Recycle Bin (IFileOperation); never escalates to
+// permanent delete on failure (returns 0/error; unqueued paths counted as
+// failed). Returns number of paths handed to the shell.
 size_t fs_recycle_paths(HWND owner, const std::vector<std::wstring>& paths,
                         std::wstring& error);
 // Recursively computes the size of a directory (no reparse traversal).
