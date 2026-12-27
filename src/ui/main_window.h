@@ -58,7 +58,10 @@ enum class ButtonKind { Neutral, Accent, Link, Danger, Ghost };
 
 class MainWindow {
 public:
-    static constexpr const wchar_t* kClassName = L"LightCleaner.MainWindow";
+    // Runtime class name: distinct in DEV mode so a DEV instance can coexist
+    // with the installed app (single-instance lookup by class).
+    static const wchar_t* class_name();
+    static std::wstring window_title();
     static constexpr UINT WM_APP_SHOW = WM_APP + 20;
     static constexpr UINT WM_APP_QUIT = WM_APP + 21;
     static constexpr UINT WM_APP_CLEAN = WM_APP + 41;

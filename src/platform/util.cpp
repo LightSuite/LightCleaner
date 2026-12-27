@@ -1,5 +1,8 @@
 #include "util.h"
 
+#include "../app_version.h"
+#include "../core/env_expand.h"
+
 #include <cstdio>
 #include <cwchar>
 #include <tlhelp32.h>
@@ -44,6 +47,9 @@ std::wstring windows_dir_from_api()
     if (n == 0 || n >= MAX_PATH) return L"";
     return std::wstring(buf, n);
 }
+
+bool g_lc_dev_mode = false;
+std::wstring g_lc_dev_root;
 
 } // namespace
 
@@ -333,4 +339,159 @@ HWND find_window_by_class(const wchar_t* class_name)
 {
     if (!class_name) return nullptr;
     return FindWindowW(class_name, nullptr);
+}
+
+void lc_set_dev_mode(bool dev)
+{
+    g_lc_dev_mode = dev;
+}
+
+bool lc_dev_mode()
+{
+    return g_lc_dev_mode;
+}
+
+const wchar_t* lc_data_folder_name()
+{
+    return g_lc_dev_mode ? L"LightCleaner-DEV" : L"LightCleaner";
+}
+
+bool lc_exe_name_is_dev(const std::wstring& exe_path)
+{
+    const size_t slash = exe_path.find_last_of(L"\\/");
+    std::wstring name = slash == std::wstring::npos ? exe_path : exe_path.substr(slash + 1);
+    for (wchar_t& c : name) {
+        if (c >= L'a' && c <= L'z')
+            c = static_cast<wchar_t>(c - L'a' + L'A');
+    }
+    return name.find(L"-DEV.") != std::wstring::npos;
+}
+
+std::wstring lc_data_root_path(const std::wstring& base_dir, bool dev)
+{
+    const wchar_t* leaf = dev ? L"LightCleaner-DEV" : L"LightCleaner";
+    if (base_dir.empty()) return leaf;
+    if (base_dir.back() == L'\\' || base_dir.back() == L'/') return base_dir + leaf;
+    return base_dir + L"\\" + leaf;
+}
+
+std::wstring lc_app_title(bool dev)
+{
+    std::wstring t = L"LightCleaner v" LIGHTCLEANER_VERSION_WIDE;
+    if (dev) t += L" (DEV)";
+    return t;
+}
+
+std::wstring lc_tray_tooltip(bool dev)
+{
+    return dev ? lc_app_title(true) : std::wstring(L"LightCleaner");
+}
+
+std::wstring lc_window_class(const wchar_t* prod_class, bool dev)
+{
+    std::wstring name = prod_class ? prod_class : L"";
+    if (!dev) return name;
+    const size_t dot = name.find(L'.');
+    if (dot == std::wstring::npos)
+        return name + L"-DEV";
+    return name.substr(0, dot) + L"-DEV" + name.substr(dot);
+}
+
+const wchar_t* lc_single_instance_mutex(bool dev)
+{
+    return dev ? L"Local\\LightCleaner-DEV.SingleInstance" : L"Local\\LightCleaner.SingleInstance";
+}
+
+const wchar_t* lc_auto_clean_mutex(bool dev)
+{
+    return dev ? L"Local\\LightCleaner-DEV.AutoClean" : L"Local\\LightCleaner.AutoClean";
+}
+
+const wchar_t* lc_app_user_model_id(bool dev)
+{
+    return dev ? L"LightSuite.LightCleaner-DEV" : L"LightSuite.LightCleaner";
+}
+
+const wchar_t* lc_runtime_window_class(const wchar_t* prod_class)
+{
+    static thread_local std::wstring cls;
+    cls = lc_window_class(prod_class, g_lc_dev_mode);
+    return cls.c_str();
+}
+
+bool lc_dev_root_is_sandbox(const std::wstring& root)
+{
+    std::wstring canon = canonicalize_path(root);
+    if (canon.empty()) return false;
+    if (path_has_reparse_segment(canon)) return false;
+    std::wstring temp = canonicalize_path(temp_dir());
+    if (temp.empty()) return false;
+    if (canon.size() <= temp.size() || !path_is_within(canon, temp)) return false;
+    // At least one component below %TEMP% must carry a "dev" marker so a
+    // plain temp folder (or an arbitrary user folder) is never accepted.
+    std::wstring rel = canon.substr(temp.size());
+    size_t start = 0;
+    while (start < rel.size()) {
+        size_t next = rel.find(L'\\', start);
+        if (next == std::wstring::npos) next = rel.size();
+        if (next > start) {
+            std::wstring comp = to_lower_ascii(rel.substr(start, next - start));
+            if (comp.find(L"dev") != std::wstring::npos) return true;
+        }
+        start = next + 1;
+    }
+    return false;
+}
+
+void lc_set_dev_root(const std::wstring& path)
+{
+    g_lc_dev_root.clear();
+    if (path.empty()) return;
+    if (!lc_dev_root_is_sandbox(path)) return;
+    g_lc_dev_root = canonicalize_path(path);
+}
+
+std::wstring lc_dev_root()
+{
+    return g_lc_dev_root;
+}
+
+bool lc_dev_root_resolved()
+{
+    return !g_lc_dev_root.empty();
+}
+
+bool path_has_reparse_segment(const std::wstring& path)
+{
+    if (path.empty()) return false;
+    std::wstring canon = canonicalize_path(path);
+    if (canon.empty()) return false;
+    // Walk each existing prefix.
+    std::wstring prefix;
+    size_t pos = 0;
+    if (canon.size() >= 3 && canon[1] == L':' && canon[2] == L'\\') {
+        prefix = canon.substr(0, 3);
+        if (is_reparse_point(prefix)) return true;
+        pos = 3;
+    } else if (canon.size() >= 2 && canon[0] == L'\\' && canon[1] == L'\\') {
+        // UNC: \\server\share
+        size_t s1 = canon.find(L'\\', 2);
+        if (s1 == std::wstring::npos) return false;
+        size_t s2 = canon.find(L'\\', s1 + 1);
+        size_t end = (s2 == std::wstring::npos) ? canon.size() : s2;
+        prefix = canon.substr(0, end);
+        if (is_reparse_point(prefix)) return true;
+        pos = end;
+        if (pos < canon.size() && canon[pos] == L'\\') ++pos;
+    } else {
+        return false;
+    }
+    while (pos < canon.size()) {
+        size_t next = canon.find(L'\\', pos);
+        if (next == std::wstring::npos) next = canon.size();
+        prefix = canon.substr(0, next);
+        if (is_reparse_point(prefix)) return true;
+        pos = next + 1;
+    }
+    return false;
 }

@@ -2,8 +2,8 @@
 
 #include <string>
 
-// Filesystem storage under %APPDATA%\LightCleaner and embedded resources.
-std::wstring storage_root();          // %APPDATA%\LightCleaner (created)
+// Filesystem storage under %APPDATA%\LightCleaner (DEV: \LightCleaner-DEV) and embedded resources.
+std::wstring storage_root();          // %APPDATA%\LightCleaner[-DEV] (created)
 std::wstring config_path();           // root\config.ini
 std::wstring logs_dir();              // root\logs (created)
 std::wstring backups_root();          // root\backups (created)

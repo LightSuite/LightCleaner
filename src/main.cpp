@@ -15,6 +15,8 @@
 #include "app.h"
 #include "app_version.h"
 #include "auto_clean.h"
+#include "platform/storage.h"
+#include "platform/util.h"
 #include "text.h"
 #include "ui/main_window.h"
 
@@ -75,7 +77,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
     enable_per_monitor_dpi();
     ComScope com;
-    SetCurrentProcessExplicitAppUserModelID(L"LightSuite.LightCleaner");
     INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&controls);
 
@@ -86,8 +87,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     bool quit_flag = false;
     bool version_flag = false;
     bool analyze_flag = false;
+    bool dev_mode = lc_exe_name_is_dev(exe_path());
     std::wstring profile_name;
     std::wstring json_path;
+    std::wstring dev_root_arg;
 
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -112,10 +115,55 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
                 profile_name = argv[++i];
             } else if (arg == L"--json" && i + 1 < argc) {
                 json_path = argv[++i];
+            } else if (arg == L"--dev") {
+                dev_mode = true;
+            } else if (arg == L"--dev-root" && i + 1 < argc) {
+                dev_root_arg = argv[++i];
             }
         }
         LocalFree(argv);
     }
+
+    lc_set_dev_mode(dev_mode);
+
+    if (dev_mode) {
+        // Refuse to run elevated in dev: the harness must never be elevated.
+        if (is_user_elevated()) {
+            MessageBoxW(nullptr,
+                        L"LightCleaner DEV must not run elevated. Aborting.",
+                        L"LightCleaner DEV", MB_ICONERROR | MB_OK);
+            return 1;
+        }
+        // Resolve the sandbox root (mandatory in dev).
+        std::wstring root = dev_root_arg;
+        if (root.empty()) {
+            root = temp_dir() + L"\\LightCleaner-dev-sandbox";
+        }
+        lc_set_dev_root(root);
+        std::wstring canon_root = lc_dev_root();
+        if (canon_root.empty()) {
+            MessageBoxW(nullptr,
+                        L"LightCleaner DEV could not resolve a valid sandbox root "
+                        L"(--dev-root). Aborting.",
+                        L"LightCleaner DEV", MB_ICONERROR | MB_OK);
+            return 1;
+        }
+        ensure_directory(canon_root);
+
+        // Fail closed: isolated storage must resolve to the DEV leaf.
+        const std::wstring appdata = appdata_dir();
+        const std::wstring expected = lc_data_root_path(appdata, true);
+        const std::wstring roaming = appdata.empty() ? std::wstring() : storage_root();
+        if (appdata.empty() || _wcsicmp(roaming.c_str(), expected.c_str()) != 0) {
+            MessageBoxW(nullptr,
+                        L"LightCleaner DEV could not resolve its isolated data folders. "
+                        L"Aborting instead of touching the installed app's data.",
+                        L"LightCleaner DEV", MB_ICONERROR | MB_OK);
+            return 1;
+        }
+    }
+
+    SetCurrentProcessExplicitAppUserModelID(lc_app_user_model_id(dev_mode));
 
     if (version_flag) {
         write_console_line(L"LightCleaner v" LIGHTCLEANER_VERSION_WIDE);
@@ -131,7 +179,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     }
 
     if (quit_flag) {
-        HWND existing = FindWindowW(MainWindow::kClassName, nullptr);
+        HWND existing = FindWindowW(MainWindow::class_name(), nullptr);
         if (existing)
             PostMessageW(existing, MainWindow::WM_APP_QUIT, 0, 0);
         return 0;
@@ -145,9 +193,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         return run_auto_clean_cli(profile_name, quiet);
     }
 
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\LightCleaner.SingleInstance");
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, lc_single_instance_mutex(dev_mode));
+    if (dev_mode && !mutex) {
+        // Fail closed: a DEV instance whose isolated mutex cannot be created
+        // must abort, never fall through toward the prod single-instance path.
+        MessageBoxW(nullptr,
+                    L"LightCleaner DEV could not create its single-instance mutex. "
+                    L"Aborting instead of risking the installed app's instance.",
+                    L"LightCleaner DEV", MB_ICONERROR | MB_OK);
+        return 1;
+    }
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND existing = FindWindowW(MainWindow::kClassName, nullptr);
+        HWND existing = FindWindowW(MainWindow::class_name(), nullptr);
         if (existing && !start_silent) {
             if (IsIconic(existing))
                 ShowWindow(existing, SW_RESTORE);

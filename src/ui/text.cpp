@@ -427,6 +427,10 @@ void text_draw(IDWriteBitmapRenderTarget* target, HDC canvas_dc, int canvas_widt
     FormatEntry* entry = get_format(font, horizontal, vertical);
     if (!entry || !entry->format)
         return;
+    // Copy the format pointer before any text_measure call below: measuring
+    // can create a new FormatEntry (push_back may reallocate g_formats),
+    // which would leave `entry` dangling at CreateTextLayout.
+    IDWriteTextFormat* dw_format = entry->format;
 
     LayoutKey key;
     key.face = font.face;
@@ -481,7 +485,7 @@ void text_draw(IDWriteBitmapRenderTarget* target, HDC canvas_dc, int canvas_widt
 
         IDWriteTextLayout* layout = nullptr;
         const HRESULT hr = g_factory->CreateTextLayout(
-            text->c_str(), static_cast<UINT32>(text->size()), entry->format,
+            text->c_str(), static_cast<UINT32>(text->size()), dw_format,
             static_cast<FLOAT>(layout_width),
             static_cast<FLOAT>(layout_height > 0 ? layout_height : 1), &layout);
         if (FAILED(hr) || !layout)

@@ -54,6 +54,10 @@ void MainWindow::settings_toggle_option(int which)
         st.tray_on_close = !st.tray_on_close;
         break;
     case 5: {
+        if (lc_dev_mode()) {
+            set_status(L"Disabled in DEV mode.");
+            break;
+        }
         bool target = !st.autostart;
         std::wstring err;
         if (startup_self_set_enabled(target, err)) {
@@ -65,6 +69,10 @@ void MainWindow::settings_toggle_option(int which)
         break;
     }
     case 6: {
+        if (lc_dev_mode()) {
+            set_status(L"Disabled in DEV mode.");
+            break;
+        }
         const bool have_both = desktop_shortcut_exists() && start_menu_shortcut_exists();
         if (have_both) {
             set_status(remove_app_shortcuts() ? L"Desktop and Start Menu shortcuts removed."
@@ -324,8 +332,17 @@ bool MainWindow::mouse_settings_down(POINT pt)
         }
         return true;
     }
+    // Hits mirror paint visibility (same predicate as begin_card): a card that
+    // is partly scrolled out of the viewport paints only its clipped box, so
+    // none of its rows/steppers/buttons/links may react to clicks.
+    const RECT view = lt_.set_card;
+    auto card_visible = [&](RECT card) {
+        return card.top >= view.top && card.bottom <= view.bottom;
+    };
     // Option rows: any click inside the row toggles its checkbox.
     auto hit_row = [&](RECT card, RECT box) {
+        if (!card_visible(card))
+            return false;
         RECT row{ card.left + s(2), box.top - s(18), card.right - s(2), box.top - s(18) + s(56) };
         return rect_contains(row, pt);
     };
@@ -361,35 +378,35 @@ bool MainWindow::mouse_settings_down(POINT pt)
         settings_toggle_option(6);
         return true;
     }
-    if (rect_contains(lt_.set_log_minus, pt)) {
+    if (card_visible(lt_.set_card_cleaning) && rect_contains(lt_.set_log_minus, pt)) {
         model_.settings.log_keep_days = std::max(0, model_.settings.log_keep_days - 5);
         persist_settings();
         InvalidateRect(hwnd_, nullptr, FALSE);
         return true;
     }
-    if (rect_contains(lt_.set_log_plus, pt)) {
+    if (card_visible(lt_.set_card_cleaning) && rect_contains(lt_.set_log_plus, pt)) {
         model_.settings.log_keep_days = std::min(365, model_.settings.log_keep_days + 5);
         persist_settings();
         InvalidateRect(hwnd_, nullptr, FALSE);
         return true;
     }
-    if (rect_contains(lt_.set_import_custom, pt)) {
+    if (card_visible(lt_.set_card_db) && rect_contains(lt_.set_import_custom, pt)) {
         settings_import_rules(false);
         return true;
     }
-    if (rect_contains(lt_.set_import_winapp3, pt)) {
+    if (card_visible(lt_.set_card_db) && rect_contains(lt_.set_import_winapp3, pt)) {
         settings_import_rules(true);
         return true;
     }
-    if (rect_contains(lt_.set_open_rules, pt)) {
+    if (card_visible(lt_.set_card_db) && rect_contains(lt_.set_open_rules, pt)) {
         settings_open_rules_folder();
         return true;
     }
-    if (rect_contains(lt_.set_repo_link, pt)) {
+    if (card_visible(lt_.set_card_about) && rect_contains(lt_.set_repo_link, pt)) {
         ShellExecuteW(hwnd_, L"open", L"https://github.com/LightSuite/LightCleaner", nullptr, nullptr, SW_SHOWNORMAL);
         return true;
     }
-    if (rect_contains(lt_.set_about_link, pt)) {
+    if (card_visible(lt_.set_card_about) && rect_contains(lt_.set_about_link, pt)) {
         ShellExecuteW(hwnd_, L"open", L"https://github.com/MoscaDotTo/Winapp2", nullptr, nullptr, SW_SHOWNORMAL);
         return true;
     }

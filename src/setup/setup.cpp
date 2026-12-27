@@ -91,6 +91,14 @@ struct SetupState {
     int s(int v) const { return MulDiv(v, dpi, 96); }
 };
 
+#ifdef LIGHTCLEANER_UX_HARNESS
+// Tests-only seams (render/UX harness; never compiled into the app). When set,
+// they replace the real install / uninstall / launch side effects.
+bool (*g_ux_setup_install)(SetupState&, const std::wstring&, bool, bool, bool, std::wstring&, bool&) = nullptr;
+bool (*g_ux_setup_uninstall)(SetupState&) = nullptr;
+void (*g_ux_setup_launch)(const std::wstring&) = nullptr;
+#endif
+
 std::wstring known_folder(REFKNOWNFOLDERID id)
 {
     PWSTR raw = nullptr;
@@ -581,18 +589,13 @@ void launch_app_unelevated(const std::wstring& exe)
 
 // ------------------------------------------------------------------ UI ----
 
-void paint_setup(SetupState& st)
+// Paints into the caller-provided DC/size; the WM_PAINT handler owns
+// BeginPaint/EndPaint (tests render calls this windowless into a DIB).
+void paint_setup(SetupState& st, HDC dc, int w, int h)
 {
-    PAINTSTRUCT ps;
-    HDC dc = BeginPaint(st.hwnd, &ps);
-    RECT rc{};
-    GetClientRect(st.hwnd, &rc);
-    const int w = rc.right, h = rc.bottom;
     Canvas c;
-    if (!c.begin(dc, w, h, st.theme.bg, st.dpi)) {
-        EndPaint(st.hwnd, &ps);
+    if (!c.begin(dc, w, h, st.theme.bg, st.dpi))
         return;
-    }
     const int pad = st.s(24);
     if (st.icon) {
         DrawIconEx(c.dc(), pad, pad, st.icon, st.s(44), st.s(44), 0, nullptr, DI_NORMAL);
@@ -649,7 +652,6 @@ void paint_setup(SetupState& st)
         st.rc_primary = btn;
         button(btn, uninstall ? L"Close" : L"Finish", true, false, st.hover_primary, true);
         c.end(0, 0);
-        EndPaint(st.hwnd, &ps);
         return;
     }
 
@@ -672,7 +674,6 @@ void paint_setup(SetupState& st)
         button(st.rc_secondary, L"Cancel", false, false, st.hover_secondary, st.stage == SetupState::Stage::Idle);
         button(st.rc_primary, L"Uninstall", false, true, st.hover_primary, st.stage == SetupState::Stage::Idle);
         c.end(0, 0);
-        EndPaint(st.hwnd, &ps);
         return;
     }
 
@@ -715,7 +716,6 @@ void paint_setup(SetupState& st)
     button(st.rc_secondary, L"Cancel", false, false, st.hover_secondary, idle);
     button(st.rc_primary, st.installed_before ? L"Update" : L"Install", true, false, st.hover_primary, idle);
     c.end(0, 0);
-    EndPaint(st.hwnd, &ps);
 }
 
 void do_install(SetupState& st)
@@ -725,6 +725,16 @@ void do_install(SetupState& st)
     st.status_error = false;
     InvalidateRect(st.hwnd, nullptr, FALSE);
     UpdateWindow(st.hwnd);
+#ifdef LIGHTCLEANER_UX_HARNESS
+    if (g_ux_setup_install) {
+        const bool fake_ok = g_ux_setup_install(st, st.install_dir, st.opt_desktop, st.opt_start_menu,
+                                                st.opt_launch, st.status, st.status_error);
+        st.install_ok = fake_ok;
+        st.stage = SetupState::Stage::Done;
+        InvalidateRect(st.hwnd, nullptr, FALSE);
+        return;
+    }
+#endif
     const bool system = !g_opt.no_system && g_opt.elevated;
     const bool ok = install_product(st.install_dir, st.opt_desktop, st.opt_start_menu, system, st.status,
                                     st.status_error);
@@ -735,6 +745,12 @@ void do_install(SetupState& st)
 
 void do_uninstall(SetupState& st)
 {
+#ifdef LIGHTCLEANER_UX_HARNESS
+    if (g_ux_setup_uninstall) {
+        g_ux_setup_uninstall(st);
+        return;
+    }
+#endif
     if (!g_opt.elevated && !g_opt.no_system) {
         // Elevate: rerun self as elevated uninstaller (carry the data option).
         std::wstring args = L"--uninstall";
@@ -773,9 +789,15 @@ LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     if (!st)
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     switch (msg) {
-    case WM_PAINT:
-        paint_setup(*st);
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        paint_setup(*st, dc, rc.right, rc.bottom);
+        EndPaint(hwnd, &ps);
         return 0;
+    }
     case WM_ERASEBKGND:
         return 1;
     case WM_MOUSEMOVE: {
@@ -794,8 +816,14 @@ LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         };
         if (st->stage == SetupState::Stage::Done) {
             if (in(st->rc_primary)) {
-                if (st->mode == SetupState::Mode::Install && st->install_ok && st->opt_launch)
+                if (st->mode == SetupState::Mode::Install && st->install_ok && st->opt_launch) {
+#ifdef LIGHTCLEANER_UX_HARNESS
+                    if (g_ux_setup_launch)
+                        g_ux_setup_launch(join_ws(st->install_dir, L"LightCleaner.exe"));
+                    else
+#endif
                     launch_app_unelevated(join_ws(st->install_dir, L"LightCleaner.exe"));
+                }
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
             return 0;

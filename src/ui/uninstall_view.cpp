@@ -8,6 +8,13 @@
 #include "../platform/uninstall.h"
 #include "../platform/util.h"
 
+#ifdef LIGHTCLEANER_UX_HARNESS
+// Tests-only seam (render/flow harness, never compiled into the app): when set,
+// uninstaller/leftover tasks complete synchronously instead of spawning threads,
+// so windowless flows never need to wait on or post to a real HWND.
+bool g_ux_uninstall_sync = true;
+#endif
+
 namespace {
 
 std::wstring lower_u(const std::wstring& s)
@@ -66,6 +73,11 @@ void MainWindow::uninstall_filter()
 
 void MainWindow::uninstall_start_selected()
 {
+    if (lc_dev_mode()) {
+        uninst_status_ = L"Disabled in DEV mode.";
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
     if (uninst_task_stage_ != 0)
         return;
     if (uninst_selected_ < 0 || uninst_selected_ >= static_cast<int>(programs_.size()))
@@ -94,6 +106,24 @@ void MainWindow::uninstall_start_selected()
     uninst_status_.clear();
     uninst_show_leftovers_ = false;
     leftovers_.clear();
+#ifdef LIGHTCLEANER_UX_HARNESS
+    if (g_ux_uninstall_sync) {
+        std::wstring err;
+        bool ok = false;
+        try {
+            ok = run_program_uninstaller(shared->program, err);
+        } catch (...) {
+            err = L"Unexpected error while starting the uninstaller.";
+        }
+        {
+            std::lock_guard<std::mutex> lock(shared->m);
+            shared->ok = ok;
+            shared->error = err;
+        }
+        on_uninstall_task(1);
+        return;
+    }
+#endif
     HWND hwnd = hwnd_;
     std::thread([shared, hwnd]() {
         std::wstring err;
@@ -127,6 +157,21 @@ void MainWindow::uninstall_scan_leftovers_selected()
     uninst_task_stage_ = 2;
     uninst_progress_program_ = uninst_selected_;
     uninst_status_.clear();
+#ifdef LIGHTCLEANER_UX_HARNESS
+    if (g_ux_uninstall_sync) {
+        LeftoverScanResult res;
+        try {
+            res = scan_leftovers(shared->program, shared->snapshot);
+        } catch (...) {
+        }
+        {
+            std::lock_guard<std::mutex> lock(shared->m);
+            shared->leftovers = res;
+        }
+        on_uninstall_task(2);
+        return;
+    }
+#endif
     HWND hwnd = hwnd_;
     std::thread([shared, hwnd]() {
         LeftoverScanResult res;
@@ -178,6 +223,21 @@ void MainWindow::uninstall_remove_selected_leftovers()
         backup_dir = make_backup_dir(model_.settings.log_keep_days);
     const bool recycle = model_.settings.recycle_user_data;
     const std::wstring mode = L"uninstall:" + shared->program.display_name;
+#ifdef LIGHTCLEANER_UX_HARNESS
+    if (g_ux_uninstall_sync) {
+        CleanReport report;
+        try {
+            report = remove_leftovers(selected, recycle, backup_dir, mode);
+        } catch (...) {
+        }
+        {
+            std::lock_guard<std::mutex> lock(shared->m);
+            shared->report = report;
+        }
+        on_uninstall_task(3);
+        return;
+    }
+#endif
     HWND hwnd = hwnd_;
     std::thread([shared, selected, recycle, backup_dir, mode, hwnd]() {
         CleanReport report;
@@ -222,6 +282,21 @@ void MainWindow::on_uninstall_task(int task_id)
         // Uninstaller exited: scan for leftovers now.
         uninst_task_stage_ = 2;
         uninst_status_ = L"Uninstaller finished. Scanning for leftovers...";
+#ifdef LIGHTCLEANER_UX_HARNESS
+        if (g_ux_uninstall_sync) {
+            LeftoverScanResult res;
+            try {
+                res = scan_leftovers(shared->program, shared->snapshot);
+            } catch (...) {
+            }
+            {
+                std::lock_guard<std::mutex> lock(shared->m);
+                shared->leftovers = res;
+            }
+            on_uninstall_task(2);
+            return;
+        }
+#endif
         HWND hwnd = hwnd_;
         std::thread([shared, hwnd]() {
             LeftoverScanResult res;
@@ -453,7 +528,8 @@ void MainWindow::paint_uninstall(Canvas& c)
     y += s(26);
 
     auto field = [&](const wchar_t* label, const std::wstring& value) {
-        if (value.empty() || y + s(36) > lt_.uninst_btn_uninstall.top - s(52))
+        // Keep clear of the wrapped (up to 3-line) status block above the buttons.
+        if (value.empty() || y + s(36) > lt_.uninst_btn_uninstall.top - s(68))
             return;
         c.text(fonts_.section, label, RECT{ x0, y, x1, y + s(16) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
@@ -482,10 +558,10 @@ void MainWindow::paint_uninstall(Canvas& c)
     }
     if (status.empty())
         status = L"Runs the vendor uninstaller, then scans for leftovers. You review before anything else is removed.";
-    c.text(fonts_.small_strong, status,
-           RECT{ x0, lt_.uninst_btn_uninstall.top - s(26), x1, lt_.uninst_btn_uninstall.top - s(4) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-           is_error ? theme_.bad : (uninst_task_stage_ != 0 ? theme_.accent : theme_.text2));
+    // Wrap (up to 3 lines) instead of ellipsizing mid-sentence.
+    draw_wrapped(c, fonts_.small_strong, status,
+                 RECT{ x0, lt_.uninst_btn_uninstall.top - s(58), x1, lt_.uninst_btn_uninstall.top - s(4) },
+                 is_error ? theme_.bad : (uninst_task_stage_ != 0 ? theme_.accent : theme_.text2), s(18), 3);
 
     bool busy = uninst_task_stage_ != 0;
     paint_btn(c, lt_.uninst_btn_leftovers, L"Scan leftovers", ButtonKind::Neutral,

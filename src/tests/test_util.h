@@ -14,3 +14,4 @@ void test_data();
 void test_platform();
 void test_system();
 void test_levels();
+void test_dev();

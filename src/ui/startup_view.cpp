@@ -26,6 +26,10 @@ void MainWindow::startup_refresh()
 
 void MainWindow::startup_toggle_selected()
 {
+    if (lc_dev_mode()) {
+        startup_status_ = L"Disabled in DEV mode.";
+        return;
+    }
     if (startup_selected_ < 0 || startup_selected_ >= static_cast<int>(startup_entries_.size()))
         return;
     StartupEntry entry = startup_entries_[static_cast<size_t>(startup_selected_)];
@@ -40,6 +44,10 @@ void MainWindow::startup_toggle_selected()
 
 void MainWindow::startup_delete_selected()
 {
+    if (lc_dev_mode()) {
+        startup_status_ = L"Disabled in DEV mode.";
+        return;
+    }
     if (startup_selected_ < 0 || startup_selected_ >= static_cast<int>(startup_entries_.size()))
         return;
     const StartupEntry entry = startup_entries_[static_cast<size_t>(startup_selected_)];
@@ -251,12 +259,19 @@ bool MainWindow::mouse_startup_down(POINT pt)
         startup_delete_selected();
         return true;
     }
+    // Disabled buttons (no selection / no file / no registry key) never act.
+    const bool has_sel = startup_selected_ >= 0 && startup_selected_ < static_cast<int>(startup_entries_.size());
     if (rect_contains(lt_.startup_btn_location, pt)) {
-        startup_open_location();
+        if (has_sel) {
+            const StartupEntry& e = startup_entries_[static_cast<size_t>(startup_selected_)];
+            if (e.is_folder_item || !e.file_path.empty())
+                startup_open_location();
+        }
         return true;
     }
     if (rect_contains(lt_.startup_btn_reg, pt)) {
-        startup_open_registry();
+        if (has_sel && !startup_entries_[static_cast<size_t>(startup_selected_)].reg_key.empty())
+            startup_open_registry();
         return true;
     }
     return false;

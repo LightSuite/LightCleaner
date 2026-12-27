@@ -1,6 +1,7 @@
 #include "clean_plan.h"
 
 #include "env_expand.h"
+#include "../platform/util.h"
 
 #include <cwchar>
 #include <vector>
@@ -279,6 +280,18 @@ std::wstring delete_target_block_reason(const std::wstring& path, bool allow_sha
     if (!is_abs_path(canonical))
         return L"path is not absolute";
 
+    // DEV sandbox wall: every deletion target must resolve inside the injected
+    // sandbox root. Fails closed when the root is missing; reparse segments
+    // are never followed.
+    if (lc_dev_mode()) {
+        if (!lc_dev_root_resolved())
+            return L"DEV sandbox root is not configured";
+        if (path_has_reparse_segment(canonical))
+            return L"reparse point in path is not allowed (DEV)";
+        if (!path_is_within(canonical, lc_dev_root()))
+            return L"path is outside the DEV sandbox root";
+    }
+
     bool unc = false;
     int depth = depth_below_root(canonical, unc);
     if (depth <= 0)
@@ -313,6 +326,8 @@ std::wstring delete_target_block_reason(const std::wstring& path, bool allow_sha
 
 std::wstring registry_target_block_reason(const std::wstring& key_path)
 {
+    if (lc_dev_mode())
+        return L"registry deletes are disabled in DEV mode";
     std::wstring trimmed = trim_ws(key_path);
     if (trimmed.empty())
         return L"empty registry path";

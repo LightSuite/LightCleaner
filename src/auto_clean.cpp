@@ -144,7 +144,7 @@ int run_profile_clean(AppModel& model, const ScheduleProfile& profile, bool quie
 
 int run_auto_clean_cli(const std::wstring& profile_name, bool quiet)
 {
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\LightCleaner.AutoClean");
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, lc_auto_clean_mutex(lc_dev_mode()));
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (mutex)
             CloseHandle(mutex);

@@ -499,6 +499,10 @@ HRESULT build_definition(ITaskDefinition* def, const ScheduleProfile& profile, c
 bool task_upsert(const ScheduleProfile& profile, const std::wstring& exe_path, std::wstring& error)
 {
     error.clear();
+    if (lc_dev_mode()) {
+        error = L"Disabled in DEV mode.";
+        return false;
+    }
     if (profile.name.empty()) {
         error = L"Profile name is empty.";
         return false;
@@ -581,6 +585,10 @@ bool task_upsert(const ScheduleProfile& profile, const std::wstring& exe_path, s
 bool task_delete(const std::wstring& profile_name, std::wstring& error)
 {
     error.clear();
+    if (lc_dev_mode()) {
+        error = L"Disabled in DEV mode.";
+        return false;
+    }
     ComPtr<ITaskService> service;
     ComPtr<ITaskFolder> folder;
     if (!get_root_folder(service, folder, error))
@@ -602,6 +610,10 @@ bool task_delete(const std::wstring& profile_name, std::wstring& error)
 bool task_run_now(const std::wstring& profile_name, std::wstring& error)
 {
     error.clear();
+    if (lc_dev_mode()) {
+        error = L"Disabled in DEV mode.";
+        return false;
+    }
     ComPtr<ITaskService> service;
     ComPtr<ITaskFolder> folder;
     if (!get_root_folder(service, folder, error))

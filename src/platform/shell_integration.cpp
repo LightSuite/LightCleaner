@@ -53,6 +53,8 @@ bool create_shell_link(const std::wstring& lnk_path, const std::wstring& target,
                        const std::wstring& working_dir, const std::wstring& description,
                        const std::wstring& icon_path, int icon_index)
 {
+    if (lc_dev_mode())
+        return false;
     if (lnk_path.empty() || target.empty())
         return false;
     IShellLinkW* link = nullptr;
@@ -86,6 +88,8 @@ bool create_shell_link(const std::wstring& lnk_path, const std::wstring& target,
 
 bool delete_shortcut(const std::wstring& lnk_path)
 {
+    if (lc_dev_mode())
+        return false;
     if (lnk_path.empty())
         return true;
     if (DeleteFileW(lnk_path.c_str()))
@@ -105,6 +109,8 @@ bool start_menu_shortcut_exists()
 
 bool create_app_shortcuts()
 {
+    if (lc_dev_mode())
+        return false;
     const std::wstring exe = exe_path();
     if (exe.empty())
         return false;
@@ -118,6 +124,8 @@ bool create_app_shortcuts()
 
 bool remove_app_shortcuts()
 {
+    if (lc_dev_mode())
+        return false;
     const bool a = delete_shortcut(desktop_shortcut_path());
     const bool b = delete_shortcut(start_menu_shortcut_path());
     return a && b;

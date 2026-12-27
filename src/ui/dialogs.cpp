@@ -9,6 +9,10 @@
 #include "ui_style.h"
 #include "widgets.h"
 
+// Runtime class name helper (platform/util.h); declared here so the windowless
+// render harness can keep its util.h macro fakes scoped after dialogs.cpp.
+const wchar_t* lc_runtime_window_class(const wchar_t* prod_class);
+
 std::wstring clipboard_get_text()
 {
     std::wstring out;
@@ -48,7 +52,6 @@ void clipboard_set_text(const std::wstring& text)
 
 namespace {
 
-constexpr wchar_t kDialogClass[] = L"LightCleaner.Dialog";
 constexpr int kIdOk = 101;
 constexpr int kIdCancel = 102;
 constexpr UINT_PTR kCaretTimer = 1;
@@ -364,7 +367,7 @@ void register_dialog_class()
     wc.lpfnWndProc = dialog_proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = kDialogClass;
+    wc.lpszClassName = lc_runtime_window_class(L"LightCleaner.Dialog");
     wc.style = CS_HREDRAW | CS_VREDRAW;
     RegisterClassExW(&wc);
     registered = true;
@@ -402,8 +405,8 @@ int run_dialog(HWND owner, DialogState& st)
 {
     register_dialog_class();
     compute_size(st);
-    HWND hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, kDialogClass, st.title.c_str(),
-                                WS_POPUP | WS_CLIPCHILDREN, 0, 0, st.width, st.height,
+    HWND hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, lc_runtime_window_class(L"LightCleaner.Dialog"),
+                                st.title.c_str(), WS_POPUP | WS_CLIPCHILDREN, 0, 0, st.width, st.height,
                                 owner, nullptr, GetModuleHandleW(nullptr), &st);
     if (!hwnd)
         return -1;
