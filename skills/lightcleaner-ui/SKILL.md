@@ -145,6 +145,29 @@ only the LightCleaner specifics.
    (`LightCleaner Auto Clean*`); reset only the sandbox profile
    (`%APPDATA%` redirected/backed up first — never the real profile).
 
+## Windowless render gate (phase 1, tests-only exe)
+
+- Build via `scripts\build.bat` (`build\LightCleaner-render.exe`), then run
+  `build\LightCleaner-render.exe --render build\qa\renders [screen]`: paints
+  the real UI code with fake in-memory state (no window, no scan/clean, no
+  real scheduler/startup/uninstall/process enumeration), one child process
+  per variant (light/dark × 96/144 DPI). The probe/blank checks fail loud
+  when DirectWrite text renders nothing.
+- Every visual change (layout, paint, theme, dialog, page) is reviewed from
+  these PNGs before "done": open each affected screen/case in both themes
+  (and both DPIs when sizes/fonts move) and report defects found; never
+  claim a visual change done from code alone. Phase-1 renders do not replace
+  the phase-2 live capture above (window, input, real data stay unchecked).
+- PNG renders are lossless-compressed; pixel assertions are against decoded pixels.
+- Flow harness (same tests-only exe, windowless): `build\LightCleaner-render.exe --flows build\qa\flows [flow]`
+  drives real hit-tests/handlers with fake state (no window, no OS input):
+  `clean-standard`, `clean-expert`, `boost`, `schedule`, `startup`,
+  `uninstaller`, `exclusions`, `settings`, `nav-jump`, `dialogs`, `tray`,
+  `setup-render`, `edges`; prints `FLOW_STEP <flow> NN <name> PASS|FAIL`,
+  writes `flow-*.png` per step, exits nonzero on FAIL. Modal/HWND-only parts
+  (dialog/tray/AppOptions loops, setup click-through) are listed under
+  `FLOWS_NOT_COVERED` — report them as not covered, never as PASS.
+
 ## Never ship if
 
 - A control overlaps/clips text at default or minimum size.
@@ -153,3 +176,8 @@ only the LightCleaner specifics.
 - `session` rules appear checked by default, in a schedule, or unconfirmed.
 - Tests fail, warnings ignored, temp artifacts remain, or the running exe
   is not the fresh build (phase 2).
+
+
+## Coverage inventory
+
+Every window/page/dialog/button/menu/shortcut listed from code with its status (probado / falla / no cubrible / pendiente) and code/harness reference: `docs\qa-coverage.md`. Keep it updated when a control or harness item is added; it is a reference map, not a per-iteration ritual.

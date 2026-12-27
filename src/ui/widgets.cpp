@@ -239,30 +239,73 @@ void draw_text_edit(Canvas& c, const UiFont& font, const TextEdit& edit, RECT re
     if (edit.text.empty()) {
         c.text(font, shown, inner, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, color);
     } else {
-        // Horizontal scroll so the caret stays visible.
+        // Horizontal scroll so the caret stays visible. Only the visible
+        // slice is drawn (like a real EDIT): text_draw does not clip to the
+        // rect, so drawing the full string shifted by `scroll` would paint
+        // glyphs left of the edit box over neighbouring controls.
         SIZE full = c.text_size(font, edit.text);
         int avail = inner.right - inner.left;
+        if (avail <= 0)
+            return;
         int scroll = 0;
+        size_t first = 0, last = edit.text.size();
+        RECT draw_rect = inner;
         if (full.cx > avail) {
             SIZE before = c.text_size(font, edit.text.substr(0, edit.caret));
-            int caret_x = before.cx;
-            scroll = std::max(0, caret_x - avail + c.s(12));
+            scroll = std::min(std::max(0, static_cast<int>(before.cx) - avail + c.s(12)),
+                              static_cast<int>(full.cx) - avail);
+            // First character at or after the scroll point.
+            size_t lo = 0, hi = edit.text.size();
+            while (lo < hi) {
+                const size_t mid = lo + (hi - lo) / 2;
+                if (c.text_size(font, edit.text.substr(0, mid)).cx >= scroll)
+                    hi = mid;
+                else
+                    lo = mid + 1;
+            }
+            first = lo;
+            while (first < last && edit.text[first] >= 0xDC00 && edit.text[first] <= 0xDFFF)
+                ++first; // do not split a surrogate pair
+            const int offset = c.text_size(font, edit.text.substr(0, first)).cx - scroll;
+            // The slice may extend `offset` px into the right padding (still
+            // inside the edit box) so the tail is not short by one character.
+            const int ext = std::min(offset, c.s(10));
+            // Last character whose slice still fits inside the edit rect.
+            lo = first;
+            hi = edit.text.size();
+            while (lo < hi) {
+                const size_t mid = lo + (hi - lo + 1) / 2;
+                if (offset + c.text_size(font, edit.text.substr(first, mid - first)).cx <= avail + ext + 3)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+            last = lo;
+            while (last > first && edit.text[last] >= 0xDC00 && edit.text[last] <= 0xDFFF)
+                --last;
+            draw_rect.left = inner.left + offset;
+            // Slack in the layout width only: glyphs keep their positions,
+            // but a layout box ending exactly at the slice can clip the
+            // last glyph (measure vs layout metric rounding).
+            draw_rect.right = inner.right + ext + c.s(24);
         }
         int clip_l = inner.left, clip_r = inner.right;
         // Draw selection highlight.
         if (focused && edit.has_selection()) {
             size_t lo = std::min(edit.caret, edit.anchor), hi = std::max(edit.caret, edit.anchor);
-            SIZE a = c.text_size(font, edit.text.substr(0, lo));
-            SIZE b = c.text_size(font, edit.text.substr(0, hi));
-            int x1 = inner.left + a.cx - scroll;
-            int x2 = inner.left + b.cx - scroll;
-            int mid = (rect.top + rect.bottom) / 2;
-            c.fill_rect(std::max(clip_l, x1), mid - c.s(9), std::min(clip_r, x2), mid + c.s(9),
-                        blend_color(accent, bg, 0.35));
+            if (hi > first && lo < last) {
+                SIZE a = c.text_size(font, edit.text.substr(0, std::max(lo, first)));
+                SIZE b = c.text_size(font, edit.text.substr(0, std::min(hi, last)));
+                int x1 = inner.left + a.cx - scroll;
+                int x2 = inner.left + b.cx - scroll;
+                int mid = (rect.top + rect.bottom) / 2;
+                c.fill_rect(std::max(clip_l, x1), mid - c.s(9), std::min(clip_r, x2), mid + c.s(9),
+                            blend_color(accent, bg, 0.35));
+            }
         }
-        c.text(font, edit.text, RECT{ clip_l - scroll, inner.top, clip_r + full.cx + scroll, inner.bottom },
+        c.text(font, edit.text.substr(first, last - first), draw_rect,
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, text_color);
-        if (focused) {
+        if (focused && edit.caret >= first && edit.caret <= last) {
             SIZE before = c.text_size(font, edit.text.substr(0, edit.caret));
             int caret_x = inner.left + before.cx - scroll;
             if (caret_x >= clip_l - 1 && caret_x <= clip_r)

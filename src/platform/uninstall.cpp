@@ -921,6 +921,13 @@ CleanReport remove_leftovers(const std::vector<LeftoverItem>& items, bool recycl
                 ++skipped;
                 continue;
             }
+            if (lc_dev_mode()) {
+                if (!lc_dev_root_resolved() || path_has_reparse_segment(canon) ||
+                    !path_is_within(canon, lc_dev_root())) {
+                    ++skipped;
+                    continue;
+                }
+            }
             const bool admin_needed = fs.item->requires_admin || under_machine_directory(canon);
             if (admin_needed && !elevated) {
                 ++skipped;
@@ -970,6 +977,10 @@ CleanReport remove_leftovers(const std::vector<LeftoverItem>& items, bool recycl
     for (const LeftoverItem& item : items) {
         if (!item.selected || item.kind != LeftoverItem::Kind::RegKey)
             continue;
+        if (lc_dev_mode()) {
+            ++skipped;
+            continue;
+        }
         const std::wstring key = normalize_reg_key(item.path);
         if (key.empty() || leftover_reg_forbidden(key) || is_self_reg(key)) {
             ++skipped;

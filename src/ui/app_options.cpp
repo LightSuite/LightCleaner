@@ -5,10 +5,9 @@
 #include <windowsx.h>
 
 #include "../core/format.h"
+#include "../platform/util.h"
 
 namespace {
-
-constexpr wchar_t kAppOptionsClass[] = L"LightCleaner.AppOptions";
 
 struct AppOptionsState {
     MainWindow* owner = nullptr;
@@ -33,18 +32,13 @@ struct AppOptionsState {
     int s(int v) const { return MulDiv(v, dpi, 96); }
 };
 
-void app_options_paint(AppOptionsState& st)
+// Paints into the caller-provided DC/size; the WM_PAINT handler owns
+// BeginPaint/EndPaint (tests render calls this windowless into a DIB).
+void app_options_paint(AppOptionsState& st, HDC dc, int w, int h)
 {
-    PAINTSTRUCT ps;
-    HDC dc = BeginPaint(st.hwnd, &ps);
-    RECT rc;
-    GetClientRect(st.hwnd, &rc);
-    const int w = rc.right, h = rc.bottom;
     Canvas c;
-    if (!c.begin(dc, w, h, st.theme.card, st.dpi)) {
-        EndPaint(st.hwnd, &ps);
+    if (!c.begin(dc, w, h, st.theme.card, st.dpi))
         return;
-    }
     const int pad = st.s(20);
     c.text(st.fonts.title, st.title, RECT{ pad, st.s(16), w - pad, st.s(42) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, st.theme.text);
@@ -64,8 +58,10 @@ void app_options_paint(AppOptionsState& st)
         st.scroll = max_scroll;
 
     POINT mouse{ -100000, -100000 };
-    GetCursorPos(&mouse);
-    ScreenToClient(st.hwnd, &mouse);
+    if (st.hwnd) {
+        GetCursorPos(&mouse);
+        ScreenToClient(st.hwnd, &mouse);
+    }
 
     // Clip vertically by skipping rows outside the list; rows are drawn on the
     // card background so a partially visible row is approximated by its rect.
@@ -132,7 +128,6 @@ void app_options_paint(AppOptionsState& st)
     bool hover_done = rect_contains(st.rc_done, mouse);
     st.owner->paint_btn(c, st.rc_done, L"Done", ButtonKind::Accent, hover_done);
     c.end(0, 0);
-    EndPaint(st.hwnd, &ps);
 }
 
 LRESULT CALLBACK app_options_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -148,9 +143,15 @@ LRESULT CALLBACK app_options_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
     if (!st)
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     switch (msg) {
-    case WM_PAINT:
-        app_options_paint(*st);
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        app_options_paint(*st, dc, rc.right, rc.bottom);
+        EndPaint(hwnd, &ps);
         return 0;
+    }
     case WM_ERASEBKGND:
         return 1;
     case WM_MOUSEMOVE: {
@@ -247,11 +248,17 @@ void register_app_options_class()
     wc.lpfnWndProc = app_options_proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = kAppOptionsClass;
+    wc.lpszClassName = lc_runtime_window_class(L"LightCleaner.AppOptions");
     wc.style = CS_HREDRAW | CS_VREDRAW;
     RegisterClassExW(&wc);
     registered = true;
 }
+
+#ifdef LIGHTCLEANER_UX_HARNESS
+// Tests-only seam (render/UX harness, never compiled into the app): receives
+// the fully built per-app options state instead of showing a modal window.
+bool (*g_ux_app_options_driver)(MainWindow&, AppOptionsState&) = nullptr;
+#endif
 
 } // namespace
 
@@ -287,6 +294,15 @@ void MainWindow::open_app_options_dialog(size_t group_index)
         return ra.display_name < rb.display_name;
     });
 
+#ifdef LIGHTCLEANER_UX_HARNESS
+    if (g_ux_app_options_driver && g_ux_app_options_driver(*this, *st)) {
+        delete st;
+        rebuild_clean_lists();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
+#endif
+
     int w = s(560), h = s(560);
     RECT owner_rc{};
     GetWindowRect(hwnd_, &owner_rc);
@@ -305,9 +321,9 @@ void MainWindow::open_app_options_dialog(size_t group_index)
             y = mi.rcWork.top;
     }
 
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, kAppOptionsClass, st->title.c_str(),
-                               WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, x, y, w, h, hwnd_, nullptr,
-                               GetModuleHandleW(nullptr), st);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, lc_runtime_window_class(L"LightCleaner.AppOptions"),
+                               st->title.c_str(), WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, x, y, w, h, hwnd_,
+                               nullptr, GetModuleHandleW(nullptr), st);
     if (!dlg) {
         delete st;
         return;

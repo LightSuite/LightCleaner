@@ -776,9 +776,35 @@ void MainWindow::start_clean()
         return;
     }
 
+    // Manual cleaning is destructive: confirm once with the exact item count
+    // and size before anything runs (schedules and one-click Boost never ask;
+    // suppress_alerts skips alert popups but never the close-apps prompt).
+    if (!schedule_mode && active_mode_ != L"boost" && !model_.settings.suppress_alerts) {
+        unsigned long long bytes = 0;
+        size_t items = 0;
+        for (const Job& job : jobs) {
+            for (const ScanItem& it : job.scan.items) {
+                bytes += it.size;
+                ++items;
+            }
+        }
+        std::wstring msg = L"Clean " + format_count(items) + (items == 1 ? L" item" : L" items") + L" (" +
+                           format_bytes(bytes) + L") in " + std::to_wstring(jobs.size()) +
+                           (jobs.size() == 1 ? L" rule" : L" rules") + L"?\n\n";
+        msg += model_.settings.recycle_user_data
+                   ? L"Privacy and aggressive files go to the Recycle Bin instead of being deleted permanently."
+                   : L"Privacy and aggressive files are deleted permanently.";
+        int r = dialog_message(hwnd_, theme_, dpi_, L"Clean now", msg, { L"Clean now", L"Cancel" }, -1, 0);
+        if (r != 0) {
+            set_status(L"Cleaning cancelled.");
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return;
+        }
+    }
+
     // Manual cleaning: offer to close running apps that hold selected targets
     // (schedules/auto-clean and one-click Boost never close anything).
-    if (!schedule_mode && active_mode_ != L"boost") {
+    if (!lc_dev_mode() && !schedule_mode && active_mode_ != L"boost") {
         std::vector<AppProcess> apps;
         for (const Job& job : jobs) {
             for (const AppProcess& app : app_processes_for_rule(job.rule)) {
@@ -918,7 +944,7 @@ void MainWindow::finish_clean()
     clean_shared_.reset();
     const bool was_boost = active_mode_ == L"boost";
     show_last_report_ = !was_boost;
-    if (was_boost) {
+    if (was_boost && !lc_dev_mode()) {
         release_working_sets();
         const int mem_after = memory_usage_percent();
         boost_status_ = format_bytes(last_report_.bytes) + L" freed  \u00B7  memory " +
@@ -1286,14 +1312,18 @@ void MainWindow::paint_clean_standard(Canvas& c)
             }
         }
 
-        // App name + Custom badge + description.
+        // App name + Custom badge + description. Reserve the badge width in
+        // the name rect so a long name ellipsizes before the badge instead
+        // of running underneath it.
         int name_x = r.left + s(14);
-        c.text(fonts_.body_strong, g.name, RECT{ name_x, r.top + s(6), std::max(name_x + s(40), static_cast<int>(size_rect.left) - s(8)), r.top + s(28) },
+        const bool show_custom = level == -1;
+        const int custom_bw = show_custom ? c.text_size(fonts_.small_strong, L"Custom").cx + s(14) : 0;
+        int name_right = static_cast<int>(size_rect.left) - s(8) - (show_custom ? custom_bw + s(10) : 0);
+        c.text(fonts_.body_strong, g.name, RECT{ name_x, r.top + s(6), std::max(name_x + s(40), name_right), r.top + s(28) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
-        if (level == -1) {
+        if (show_custom) {
             SIZE ns = c.text_size(fonts_.body_strong, g.name);
-            int bw = c.text_size(fonts_.small_strong, L"Custom").cx + s(14);
-            int bx = std::min(name_x + ns.cx + s(10) + bw, size_rect.left - s(6));
+            int bx = std::min(name_x + static_cast<int>(ns.cx) + s(10) + custom_bw, static_cast<int>(size_rect.left) - s(6));
             paint_badge(c, bx, r.top + s(17), L"Custom", theme_.warn,
                         blend_color(theme_.card, theme_.warn, theme_.dark ? 0.18 : 0.12));
         }
@@ -1767,6 +1797,9 @@ bool MainWindow::mouse_clean_down(POINT pt, bool ctrl, bool shift)
             last_report_ = CleanReport{};
             status_.clear();
         } else {
+            // Painted disabled when nothing is selected: never activates.
+            if (all_enabled_available_rules().empty())
+                return true;
             focus_ = FocusNone;
             start_analyze(all_enabled_available_rules(), L"manual", true);
         }
@@ -2082,10 +2115,11 @@ bool MainWindow::on_expert_click(POINT pt, bool ctrl, bool shift)
                     idxs.push_back(idx);
                     const Rule& r = model_.rules[idx];
                     // Batch selection follows Standard defaults: aggressive,
-                    // Winapp3 and sign-out rules are excluded without prompts.
+                    // Winapp3 and sign-in rules are never enabled in batches,
+                    // even with Session Guard off (no prompt, no selection).
                     if (r.risk == RiskClass::Aggressive || r.source == RuleSource::Winapp3)
                         continue;
-                    if (r.risk == RiskClass::Session && model_.settings.session_guard)
+                    if (r.risk == RiskClass::Session)
                         continue;
                     eligible.push_back(idx);
                 }

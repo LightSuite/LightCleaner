@@ -167,6 +167,25 @@ if ($guiOnlySources.Count -gt 0 -and (Test-NeedsLink $exe $guiObjects @('build\L
     Write-Host 'app up to date'
 }
 
+# DEV sandbox copy: never kill a running DEV instance; warn and keep going.
+$devExe = 'build\LightCleaner-DEV.exe'
+if (Test-Path $exe) {
+    $needDevCopy = -not (Test-Path $devExe)
+    if (-not $needDevCopy) {
+        $srcItem = Get-Item $exe
+        $devItem = Get-Item $devExe
+        $needDevCopy = ($srcItem.LastWriteTime -gt $devItem.LastWriteTime) -or ($srcItem.Length -ne $devItem.Length)
+    }
+    if ($needDevCopy) {
+        try {
+            Copy-Item -LiteralPath $exe -Destination $devExe -Force -ErrorAction Stop
+            Write-Host '  COPY build\LightCleaner-DEV.exe'
+        } catch {
+            Write-Host "warning: could not update build\LightCleaner-DEV.exe ($($_.Exception.Message)); keeping existing copy"
+        }
+    }
+}
+
 $testExe = 'build\LightCleaner-tests.exe'
 if ($testOnlySources.Count -gt 0 -and (Test-NeedsLink $testExe $testObjects @())) {
     Write-Host '  LINK build\LightCleaner-tests.exe'
@@ -174,6 +193,32 @@ if ($testOnlySources.Count -gt 0 -and (Test-NeedsLink $testExe $testObjects @())
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } elseif ($testOnlySources.Count -gt 0) {
     Write-Host 'tests up to date'
+}
+
+# ---- Windowless render + UX harness (tests only; unity-includes every UI
+# TU + ScanPool + setup so render_cleaner.cpp can supply hermetic fakes for
+# dialogs, scan/clean, scheduler, startup, uninstaller, storage and shell;
+# their normal objects are excluded from this link) ----
+$renderSources = @('src\tests\render\render_cleaner.cpp')
+try {
+    $renderOnlyObjects = Build-ObjectSet $renderSources 'render'
+} catch {
+    Write-Host "error: $($_.Exception.Message)"
+    exit 1
+}
+# All UI translation units and ScanPool are unity-included by render_cleaner.cpp
+# (with tests-side fakes), so only these helper TUs link separately.
+$renderUiSources = @('src\ui\theme.cpp', 'src\ui\text.cpp', 'src\ui\gfx.cpp', 'src\ui\widgets.cpp',
+                     'src\ui\app_icon.cpp', 'src\ui\tray.cpp', 'src\ui\themed_menu.cpp')
+$renderObjects = $sharedObjects + $renderOnlyObjects + @((Get-ObjPath 'src\app_model.cpp')) +
+    ($renderUiSources | ForEach-Object { Get-ObjPath $_ })
+$renderExe = 'build\LightCleaner-render.exe'
+if (Test-NeedsLink $renderExe $renderObjects @('build\LightCleaner.res')) {
+    Write-Host '  LINK build\LightCleaner-render.exe'
+    & g++ @cxxflags "-specs=$root\scripts\no-default-manifest.specs" -static-libgcc -static-libstdc++ -o $renderExe $renderObjects 'build\LightCleaner.res' @ldlibs
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+} else {
+    Write-Host 'render up to date'
 }
 
 # ---- Setup / uninstaller (embeds build\LightCleaner.exe as RCDATA 501) ----

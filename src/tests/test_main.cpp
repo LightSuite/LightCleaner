@@ -29,6 +29,7 @@ int main()
     test_platform();
     test_system();
     test_levels();
+    test_dev();
     if (g_failures == 0) {
         std::printf("TEST_OK %d checks\n", g_checks);
         return 0;

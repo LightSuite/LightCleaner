@@ -144,7 +144,7 @@ void remove_tree_best_effort(const std::wstring& path, int depth)
 
 std::wstring storage_root()
 {
-    std::wstring root = join_path(appdata_dir(), L"LightCleaner");
+    std::wstring root = lc_data_root_path(appdata_dir(), lc_dev_mode());
     ensure_directory(root);
     return root;
 }

@@ -58,7 +58,6 @@ std::string wide_to_utf8(const std::wstring& text)
 }
 
 // ---- custom tray flyout (PC Manager style) --------------------------------
-constexpr wchar_t kTrayMenuClass[] = L"LightCleaner.TrayMenu";
 
 struct TrayRow {
     int id = 0;
@@ -374,7 +373,7 @@ void register_tray_menu_class()
     wc.lpfnWndProc = tray_menu_proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = kTrayMenuClass;
+    wc.lpszClassName = lc_runtime_window_class(L"LightCleaner.TrayMenu");
     RegisterClassExW(&wc);
     registered = true;
 }
@@ -417,8 +416,11 @@ int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, 
     // foregrounding the panel raised the main window above whatever covered
     // it. Lifetime is handled explicitly by the modal loop below.
     (void)owner;
-    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, kTrayMenuClass, L"LightCleaner", WS_POPUP | WS_CLIPCHILDREN,
-                                0, 0, st.width, st.height, nullptr, nullptr, GetModuleHandleW(nullptr), &st);
+    const wchar_t* tray_cls = lc_runtime_window_class(L"LightCleaner.TrayMenu");
+    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, tray_cls,
+                                lc_dev_mode() ? L"LightCleaner (DEV)" : L"LightCleaner",
+                                WS_POPUP | WS_CLIPCHILDREN, 0, 0, st.width, st.height, nullptr, nullptr,
+                                GetModuleHandleW(nullptr), &st);
     if (!hwnd)
         return 0;
     open = true;
@@ -480,6 +482,16 @@ int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, 
 
 } // namespace
 
+const wchar_t* MainWindow::class_name()
+{
+    return lc_runtime_window_class(L"LightCleaner.MainWindow");
+}
+
+std::wstring MainWindow::window_title()
+{
+    return lc_app_title(lc_dev_mode());
+}
+
 bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_silent, std::wstring* error)
 {
     instance_ = instance;
@@ -505,7 +517,7 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_sil
     wc.hIcon = icon_big_;
     wc.hIconSm = icon_small_;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = kClassName;
+    wc.lpszClassName = class_name();
     RegisterClassExW(&wc);
 
     RECT work{};
@@ -518,8 +530,8 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_sil
     int x = work.left + ((work.right - work.left) - w) / 2;
     int y = work.top + ((work.bottom - work.top) - h) / 2;
 
-    std::wstring title = L"LightCleaner v" LIGHTCLEANER_VERSION_WIDE;
-    hwnd_ = CreateWindowExW(0, kClassName, title.c_str(), WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr,
+    std::wstring title = window_title();
+    hwnd_ = CreateWindowExW(0, class_name(), title.c_str(), WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr,
                             instance, this);
     if (!hwnd_) {
         if (error)
@@ -541,6 +553,8 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_sil
 
 void MainWindow::maybe_offer_shortcuts()
 {
+    if (lc_dev_mode())
+        return;
     const bool have_desktop = desktop_shortcut_exists();
     const bool have_start = start_menu_shortcut_exists();
     if (have_desktop && have_start) {
@@ -576,7 +590,7 @@ void MainWindow::open_show()
         // Leaving --silent startup: restore the tray and republish visible=1.
         silent_ = false;
         if (!tray_added_)
-            tray_added_ = tray_.add(hwnd_, icon_big_, L"LightCleaner");
+            tray_added_ = tray_.add(hwnd_, icon_big_, lc_tray_tooltip(lc_dev_mode()));
     }
     if (IsIconic(hwnd_))
         ShowWindow(hwnd_, SW_RESTORE);
@@ -774,7 +788,7 @@ bool MainWindow::on_create(HINSTANCE instance)
     pool_.start(hwnd_, threads);
 
     if (!silent_)
-        tray_added_ = tray_.add(hwnd_, icon_big_, L"LightCleaner");
+        tray_added_ = tray_.add(hwnd_, icon_big_, lc_tray_tooltip(lc_dev_mode()));
     // No preview scan for a hidden/silent startup: Boost scans only when the
     // Boost page is opened or a command explicitly requests one.
     if (page_ == PageBoost)
@@ -785,10 +799,13 @@ bool MainWindow::on_create(HINSTANCE instance)
     client_w_ = rc.right - rc.left;
     client_h_ = rc.bottom - rc.top;
     relayout();
-    link_ready_ = lightlink_init("cleaner") != 0;
-    if (link_ready_) {
-        refresh_link_last_clean();
-        publish_link_state();
+    link_ready_ = false;
+    if (!lc_dev_mode()) {
+        link_ready_ = lightlink_init("cleaner") != 0;
+        if (link_ready_) {
+            refresh_link_last_clean();
+            publish_link_state();
+        }
     }
     SetTimer(hwnd_, 1, 530, nullptr);
     created_ = true;
@@ -1511,6 +1528,8 @@ void MainWindow::on_timer(UINT_PTR id)
 
 void MainWindow::refresh_link_last_clean()
 {
+    if (lc_dev_mode())
+        return; // DEV never consumes or publishes LightLink state
     link_last_clean_.clear();
     std::wstring pattern = logs_dir() + L"\\clean-*.txt";
     WIN32_FIND_DATAW fd{};
@@ -1547,7 +1566,7 @@ void MainWindow::refresh_link_last_clean()
 
 void MainWindow::publish_link_state()
 {
-    if (!link_ready_)
+    if (lc_dev_mode() || !link_ready_)
         return;
     LightLinkState st;
     lightlink_state_clear(&st);
@@ -1596,6 +1615,8 @@ void MainWindow::publish_link_state()
 
 void MainWindow::refresh_link_boost_temp(bool force)
 {
+    if (lc_dev_mode())
+        return;
     // Exact panel computation: ready ? safe_boost_bytes() : last cached value.
     // Background publishes (force=false) never kick a scan; only an explicit
     // command (force=true) or opening the Boost page starts one.
@@ -1636,7 +1657,7 @@ void MainWindow::refresh_link_boost_temp(bool force)
 
 void MainWindow::poll_link_commands()
 {
-    if (!link_ready_ || closing_)
+    if (lc_dev_mode() || !link_ready_ || closing_)
         return;
     const ULONGLONG now = GetTickCount64();
     if (link_last_poll_tick_ != 0 && now - link_last_poll_tick_ < 1000)
@@ -1653,7 +1674,7 @@ void MainWindow::poll_link_commands()
 void MainWindow::on_link_command(const char* cmd, const char* arg)
 {
     (void)arg;
-    if (!cmd || closing_)
+    if (lc_dev_mode() || !cmd || closing_)
         return;
     if (std::strcmp(cmd, "refresh") == 0) {
         // Re-sync read-only metadata (task status + latest log + boost card)

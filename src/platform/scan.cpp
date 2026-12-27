@@ -470,6 +470,12 @@ RuleCleanResult clean_rule(const Rule& rule, const RuleScanResult& scan, bool re
 
         if (item.kind == ScanItem::Kind::File || item.kind == ScanItem::Kind::Dir) {
             const bool is_dir = item.kind == ScanItem::Kind::Dir;
+            // Re-check the wall at clean time: a fabricated/stale ScanItem must
+            // not bypass delete_target_block_reason (DEV sandbox + denylist).
+            if (!delete_target_block_reason(item.path, rule.allow_shallow, rule.allow_system).empty()) {
+                res.skipped++;
+                continue;
+            }
             if (!elevated && path_requires_admin(item.path)) {
                 res.skipped++;
                 continue;
@@ -498,6 +504,11 @@ RuleCleanResult clean_rule(const Rule& rule, const RuleScanResult& scan, bool re
         }
 
         if (item.kind == ScanItem::Kind::RegValue || item.kind == ScanItem::Kind::RegKey) {
+            // Re-check the wall at clean time.
+            if (!registry_target_block_reason(item.path).empty()) {
+                res.skipped++;
+                continue;
+            }
             if (!elevated && reg_path_requires_admin(item.path)) {
                 res.skipped++;
                 continue;

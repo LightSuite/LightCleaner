@@ -234,6 +234,10 @@ std::vector<StartupEntry> enumerate_startup_entries()
 bool startup_set_enabled(const StartupEntry& entry, bool enabled, std::wstring& error)
 {
     error.clear();
+    if (lc_dev_mode()) {
+        error = L"Disabled in DEV mode.";
+        return false;
+    }
     std::wstring key = entry.approval_key;
     if (key.empty())
         key = entry.is_folder_item ? std::wstring(kApprovedFolder)
@@ -263,6 +267,10 @@ bool startup_set_enabled(const StartupEntry& entry, bool enabled, std::wstring& 
 bool startup_delete_entry(const StartupEntry& entry, const std::wstring& backup_dir, std::wstring& error)
 {
     error.clear();
+    if (lc_dev_mode()) {
+        error = L"Disabled in DEV mode.";
+        return false;
+    }
     if (entry.is_folder_item) {
         if (entry.requires_admin && !is_user_elevated()) {
             error = L"Requires administrator";
@@ -372,6 +380,10 @@ bool startup_self_is_enabled(std::wstring& exe_out)
 bool startup_self_set_enabled(bool enable, std::wstring& error)
 {
     error.clear();
+    if (lc_dev_mode()) {
+        error = L"Disabled in DEV mode.";
+        return false;
+    }
     if (enable) {
         const std::wstring command = L"\"" + exe_path() + L"\"";
         if (!reg_write_string(kSelfRunKey, kSelfValue, command)) {

@@ -1,4 +1,5 @@
 #include "notify.h"
+#include "util.h"
 
 #include <shellapi.h>
 
@@ -76,14 +77,14 @@ bool show_tray_notification(HWND owner, HICON icon, const std::wstring& title,
     }
 
     HINSTANCE instance = GetModuleHandleW(nullptr);
-    static const wchar_t* const kClassName = L"LightCleanerNotifyWnd";
+    const wchar_t* notify_class = lc_runtime_window_class(L"LightCleanerNotifyWnd");
     WNDCLASSW wc{};
     wc.lpfnWndProc = notify_wnd_proc;
     wc.hInstance = instance;
-    wc.lpszClassName = kClassName;
+    wc.lpszClassName = notify_class;
     RegisterClassW(&wc); // Fails harmlessly when already registered.
 
-    HWND hwnd = CreateWindowExW(0, kClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
+    HWND hwnd = CreateWindowExW(0, notify_class, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
                                 instance, nullptr);
     if (!hwnd)
         return false;

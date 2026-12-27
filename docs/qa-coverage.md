@@ -1,0 +1,156 @@
+# LightCleaner - QA coverage inventory (derived from code)
+
+Source of truth: `src\ui\*.cpp`, `src\setup\setup.cpp`, `src\tests\render\render_cleaner.cpp`.
+Harnesses: `build\LightCleaner-render.exe --flows build\qa\flows` (13 flows, 95 steps, 95 PNG; one variant per step) and `--render build\qa\renders` (172 PNG, light/dark x 96/144). Pure tests: `scripts\build.bat` -> `TEST_OK 1492 checks`.
+Status: **probado** = driven by a flow step (or pure test) asserting real state/handler; **falla** = known defect; **no cubrible** = windowless cannot drive it (modal HWND loop, native OS UI, real OS effects); **pendiente** = drivable/not yet covered.
+Counts: 98 rows — probado 58, falla 0, no cubrible 7, pendiente 33.
+Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop, tray flyout HWND proc/foreground/capture dismiss/taskbar click, AppOptions loop, setup.exe/Uninstaller click-through, real scan/clean/delete, Task Scheduler, startup registry, uninstaller process, UAC, live window input.
+
+## Main window shell / navigation
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| Sidebar 7 nav items (Clean, Boost, Schedule, Startup, Uninstaller, Exclusions, Settings) | `main_window.cpp:1301-1313` (hit), `:1817` (paint), `:1185` (switch_page) | probado | `nav-jump 02,04`, `nav-jump 03` (selection preserved), `boost 01` |
+| Page title/subtitle + relayout at min size | `main_window.cpp:915-1183`, `:1854` | probado | every flow asserts page/title; renders `*-min` |
+| Window min size / DPI change / theme change | `main_window.cpp:651,889,907` | pendiente | renders cover DPI variants; live `WM_DPICHANGED`/`WM_SETTINGCHANGE` not driven |
+| Close to tray vs quit (`tray_on_close`) | `main_window.cpp:744-750` | pendiente | toggle covered (`settings 06`); actual WM_CLOSE branch not driven |
+| Ctrl+F focus search, Esc unfocus/cancel clean, Ctrl+V/C clipboard, Enter in edits | `main_window.cpp:1376-1446` | pendiente | only Enter in schedule name driven (`schedule 02`); Esc during clean, Ctrl+F, clipboard not driven |
+| Mouse wheel per page | `main_window.cpp:1343-1363` | pendiente | wheel not driven in any flow |
+| LightLink state publish / commands (`refresh`, `analyze`, `boost`) | `main_window.cpp:1529-1711` | pendiente | DEV wall disables Link; not driven windowless |
+
+## Clean page (Standard / Expert) + clean engine
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| Mode toggle Standard / Expert | `clean_view.cpp:1746-1764` | probado | `clean-expert 01` |
+| Expert search box (type filter, clear restores) | `clean_view.cpp:1765, 1461-1481` | probado | `clean-expert 05` |
+| Header Analyze button | `clean_view.cpp:1770-1776` | probado | `clean-standard 12`, `clean-expert 09` |
+| Footer action: Analyze→Clean / Stop / Cancel clean / Dismiss report | `clean_view.cpp:1779-1807` | probado | `clean-standard 13,14,15`, `edges 01` |
+| Footer "View log" link (`open_log_file`) | `clean_view.cpp:1808, 970` | pendiente | not driven (ShellExecute) |
+| Standard global All apps bar Off/1/2/3 | `clean_view.cpp:1817-1825` | probado | `clean-standard 02-06,09,10` |
+| Standard per-app row pills Off/1/2/3 | `clean_view.cpp:1939-1946` | probado | `clean-standard 11` |
+| Standard per-app `Options` button -> AppOptions modal | `clean_view.cpp:1930-1935`, `app_options.cpp:265` | no cubrible | render only (`setup-render 05,06`); modal loop listed not covered |
+| Standard row selection highlight | `clean_view.cpp:1929` | pendiente | no flow asserts `std_selected_` |
+| Standard/expert scrollbar drag + wheel | `clean_view.cpp:1829-1841,1903-1916,1964-1990,1994-2024` | pendiente | not driven |
+| Expert ALL RULES row (safe-only batch; second click clears) | `clean_view.cpp:1908-1915`, `2076-2110` | probado | `clean-expert 07` |
+| Expert category/group chevron expand-collapse | `clean_view.cpp:2090-2110` | probado | `clean-expert 02,03` |
+| Expert rule checkbox (single-rule confirm for aggressive/session) | `clean_view.cpp:2095-2100`, `406-427` | probado | `clean-expert 04,06`, `clean-standard 08` |
+| Expert details: View items toggle + item preview checkbox | `clean_view.cpp:1849-1853,1854-1873,1875-1896` | pendiente | only "Exclude..." prompt driven (`dialogs 05`) |
+| Expert details: Exclude... prompt -> PATH exclusion | `clean_view.cpp:1854-1873` | probado | `dialogs 05` |
+| Expert keyboard Up/Down/Space | `clean_view.cpp:2026-2074` | probado | `clean-expert 08` |
+| 3-button aggressive batch dialog (Cancel/Skip/Include) | `clean_view.cpp:429-489` | probado | `dialogs 04` (fake dialog boundary); HWND dialog no cubrible |
+| Session Guard confirmations (rule/group/global Full) | `clean_view.cpp:376-390,523-545,590-621` | probado | `clean-standard 04,05,06`, `clean-expert 06` |
+| Clean confirm dialog (Cancel/Accept) | `clean_view.cpp:782-803` | probado | `clean-standard 13,14` |
+| Close running apps prompt (2 buttons, manual clean only) | `clean_view.cpp:807-839` | pendiente | only static code; not driven (DEV wall + fake process set exists) |
+| Clean progress / cancel / finish report | `clean_view.cpp:715-968` | probado | `clean-standard 14,15`, renders `clean-std/scanning` |
+| Clean with no selected items -> status | `clean_view.cpp:772-777` | probado | `edges 01` (no queue), `boost 04` |
+
+## Boost
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| Boost page entry preview scan | `clean_view.cpp:1063-1072` | probado | `boost 01,02` |
+| Boost button (no dialog, Safe-only, starts clean) | `clean_view.cpp:1097-1104, 1073-1096` | probado | `boost 03`; guard re-entry via `lc_dev_mode`/busy |
+| Boost with no safe rules -> status only | `clean_view.cpp:1073-1096` | probado | `boost 04` |
+| Memory metric 0% / 100% render | `clean_view.cpp:1106-1158` | probado | `edges 13,14`; renders `boost/mem0,mem100` |
+
+## Schedule
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| New profile (unique default name, selects it) | `schedule_view.cpp:355,107-129` | probado | `schedule 01` (unique-name loop not exercised with collisions) |
+| Profile list select + scrollbar + wheel | `schedule_view.cpp:360-384,497-511` | pendiente | not driven |
+| Profile name edit (type, Enter commits, rename replaces task) | `schedule_view.cpp:389-394`, `main_window.cpp:1405-1413` | probado | `schedule 02` (rename while disabled); rename while enabled / empty name not driven |
+| Enabled checkbox (upsert/delete task + status) | `schedule_view.cpp:395-400,73-105` | probado | `schedule 03,07` |
+| Frequency pills (daily / every N days / weekly / logon / idle) | `schedule_view.cpp:401-409` | probado | `schedule 04` (daily + every N days); weekly/logon/idle pills not driven |
+| Hour / minute / days steppers with clamps | `schedule_view.cpp:410-434` | probado | `schedule 04`, `edges 05` (23:59 clamp) |
+| Delay-after-logon / idle steppers | `schedule_view.cpp:431-434` | pendiente | not driven |
+| Weekday toggles (last active day locked) | `schedule_view.cpp:435-446` | probado | `edges 05` |
+| Skip on battery / fullscreen / Notify checkboxes | `schedule_view.cpp:447-461` | pendiente | not driven |
+| Use Clean selection (session rules stripped) | `schedule_view.cpp:462-475` | probado | `schedule 05` |
+| Run now (empty-rules status, busy status, starts analyze+clean) | `schedule_view.cpp:476-479,153-177` | pendiente | not driven |
+| Open Task Scheduler | `schedule_view.cpp:480-483` | pendiente | ShellExecute, not driven |
+| Delete + confirm dialog (Cancel/Accept, task_delete) | `schedule_view.cpp:484-487,131-151` | probado | `schedule 06,07` |
+| Delete with no profile (no-op) | `schedule_view.cpp:133-134` | probado | `edges 04` |
+| Task Scheduler error status line | `schedule_view.cpp:51-71,322-342` | pendiente | only render `schedule/error`; no failure injection in flows |
+
+## Startup
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| Refresh button | `startup_view.cpp:223-227` | pendiente | not driven |
+| Entry list select | `startup_view.cpp:237-251` | probado | `startup 01` |
+| Entry list scrollbar + wheel | `startup_view.cpp:228-235,286-296` | pendiente | not driven |
+| Toggle enable/disable (admin-blocked) | `startup_view.cpp:252-257,25-50` | probado | `startup 02,03`, `edges 07` |
+| Delete... + confirm dialog (Cancel/Accept) | `startup_view.cpp:258-261,57` | probado | `startup 04,05` |
+| Open file location / Open registry | `startup_view.cpp:264-276,72-99` | pendiente | ShellExecute, not driven |
+| Empty list (buttons disabled) | `startup_view.cpp:206-218` | probado | `edges 06` |
+
+## Uninstaller
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| Refresh button | `uninstall_view.cpp:575-581` | pendiente | not driven |
+| Search box + live filter | `uninstall_view.cpp:584-589`, `main_window.cpp:1461-1481`, `uninstall_view.cpp:34-72` | pendiente | not driven |
+| Program list select | `uninstall_view.cpp:600-613` | probado | `uninstaller 02` |
+| Program list scrollbar + wheel | `uninstall_view.cpp:591-599,658-678` | pendiente | not driven |
+| Uninstall... + confirm (Cancel/Accept, no-uninstaller guard) | `uninstall_view.cpp:645-648,74-144` | probado | `uninstaller 03,04`; no-uninstaller status guard (`:86-89`) not driven |
+| Scan leftovers + Back to details | `uninstall_view.cpp:641-644,617-621` | probado | `uninstaller 07`, `edges 09` |
+| Leftover item checkbox toggle | `uninstall_view.cpp:628-636` | pendiente | not driven |
+| Remove leftovers + confirm (empty selection status, Cancel/Accept) | `uninstall_view.cpp:622-625,191-260` | probado | `uninstaller 05,06`; empty-selection status not driven |
+| Empty list / long names / empty leftovers render | `uninstall_view.cpp` | probado | `edges 08,09`, renders `uninstall/*` |
+
+## Exclusions
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| Input box focus/type | `exclusions_view.cpp:137-142` | probado | `exclusions 01` |
+| Add exclusion button (valid -> add + clear + status) | `exclusions_view.cpp:144-147,8-30` | probado | `exclusions 01`, `edges 10,11` |
+| Duplicate rejected + status | `exclusions_view.cpp:20-26` | probado | `exclusions 02` |
+| Invalid rejected + status | `exclusions_view.cpp:13-16` | probado | `exclusions 03` |
+| Enter in input adds exclusion | `main_window.cpp:1405-1408` | pendiente | not driven |
+| Per-row Remove button (visible rows only) | `exclusions_view.cpp:159-174` | probado | `exclusions 04` |
+| Scrollbar/wheel user + rule-exclusions read-only lists | `exclusions_view.cpp:148-190,200-224` | pendiente | not driven |
+| Empty state / long path render | `exclusions_view.cpp:66-69,70-86` | probado | `edges 10,11`, renders `exclusions/*` |
+
+## Settings
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| Scroll to cards (card fully visible predicate) | `settings_view.cpp:163-174`, `:322-334` | probado | `settings 01-09` (reveal helper), `edges 12`; regression `edges 13` (hidden rows / partial-card buttons inert) |
+| Session Guard row (confirm dialog on off; on clears session rules) | `settings_view.cpp:17-42,340-343` | probado | `settings 01` |
+| Recycle Bin / Registry backups / Suppress alerts rows | `settings_view.cpp:43-55,344-355` | probado | `settings 02,03,04` |
+| Show undetected Winapp2 entries row | `settings_view.cpp:49-52,356-359` | probado | `settings 05` |
+| Close to tray row | `settings_view.cpp:53-55,360-363` | probado | `settings 06` |
+| Start with Windows row (DEV status) | `settings_view.cpp:56-70,364-367` | probado | `settings 07` |
+| Shortcuts row | `settings_view.cpp:71-85,368-371` | probado | `settings 08` |
+| Log & backup retention stepper (0..365, step 5) | `settings_view.cpp:372-383` | probado | `settings 09`, `edges 12` |
+| Import custom rules... / Import Winapp3.ini... | `settings_view.cpp:98-141,384-391` | pendiente | modal file dialog; fake OFN exists but not driven |
+| Open rules folder | `settings_view.cpp:143-150,392-395` | pendiente | ShellExecute, not driven |
+| GitHub repository / Winapp2.ini project links | `settings_view.cpp:396-403` | pendiente | ShellExecute, not driven |
+| Wheel scroll | `settings_view.cpp:413-421` | pendiente | not driven |
+| Scrollbar gutter click | `settings_view.cpp:326-334` | pendiente | not driven |
+
+## Dialogs, tray flyout, AppOptions, setup
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| `dialog_message`: 2/3 buttons, auto width, danger/primary paint | `dialogs.cpp:100-218` | probado | `dialogs 01,02` render/layout; real HWND loop no cubrible |
+| `dialog_prompt`: label + edit + buttons layout | `dialogs.cpp:158-218,480-497` | probado | `dialogs 03` |
+| Dialog button hit, Esc=cancel, Enter=default, prompt empty-OK guard, Alt+F4 owner restore | `dialogs.cpp:253-356,404-448` | no cubrible | modal HWND loop not driven (`FLOWS_NOT_COVERED`); handler logic reviewed only |
+| First-run shortcut prompt (`maybe_offer_shortcuts`) | `main_window.cpp:554-575` | no cubrible | modal dialog at startup |
+| Tray flyout layout/hit/paint (Boost card, rows, separators) | `main_window.cpp:96-231` | probado | `tray 01`, renders `tray/normal,boosting` |
+| Tray flyout Boost button + re-entry guard + result status | `main_window.cpp:96-106,200-205,294-296` | probado | `tray 02,03` |
+| Tray flyout row actions (Analyze now / profile / Open LightCleaner) | `main_window.cpp:1732-1742` | pendiente | hit/layout only (`tray 01`); dispatch not driven |
+| Tray flyout Esc/Enter, outside click, deactivate/capture/timer dismiss, HWND proc | `main_window.cpp:258-358` | no cubrible | modal HWND loop |
+| Tray icon left/double/right routing; `TrayMiniLayout` toggle; themed right-click menu (Show quick panel + Quit) | `main_window.cpp:708-726,1507-1510,1745-1760`, `tray.cpp:3-47` | no cubrible | native tray icon + popup menu |
+| AppOptions modal window (row toggle, scroll, wheel, Done, Esc/Enter) | `app_options.cpp:150-239` | no cubrible | render only (`setup-render 05,06`); modal loop |
+| Setup installer/uninstaller UI (checkboxes, Install/Update/Uninstall/Cancel/Finish, progress, error, Done) | `setup\setup.cpp:640-905` | no cubrible | render only (`setup-render 01-04`); HWND click-through + UAC |
+| Setup unattended mode | `setup\setup.cpp` (`--unattended`) | pendiente | pure/sandbox installer tests not in flow harness |
+| Headless CLI (`--auto-clean`, `--analyze --json`, `--version`, `--minimized/--silent/--tray/--quit`) | `main.cpp`, `auto_clean.cpp` | pendiente | not exercised by windowless flows; CLI flags need a launched exe |
+
+## UX review notes (2026-12-27)
+
+- Contradiction fixed: Settings hit-testing disagreed with paint visibility. `settings_view.cpp` painted only fully visible cards (`begin_card`) but `mouse_settings_down` hit rows/steppers/buttons/links through their scrolled layout rects (including rows above the viewport over the page header and invisible buttons of a partly visible card). Root fix: same `card.top >= view.top && card.bottom <= view.bottom` predicate in `mouse_settings_down` (`settings_view.cpp:322-410`). Regression: new `edges 13 settings-hidden-hits-mirror-paint` (scrolled-out Recycle row inert; partly visible RULE DATABASE import button inert); `settings` flow now scrolls each card into view before clicking (previously it clicked controls that were not painted at scroll 0).
+- Finding (not changed): in DEV the painted flyout header shows `v<ver>` without the `(DEV)` suffix even though the window title / tray tip carry it (`main_window.cpp:159`, `:421`).
+- Pending manual: clean/close-apps prompt, real scan/clean, uninstaller process, Tray Scheduler task error path, LightLink.
