@@ -1,16 +1,16 @@
 # LightCleaner - QA coverage inventory (derived from code)
 
 Source of truth: `src\ui\*.cpp`, `src\setup\setup.cpp`, `src\tests\render\render_cleaner.cpp`.
-Harnesses: `build\LightCleaner-render.exe --flows build\qa\flows` (13 flows, 95 steps, 95 PNG; one variant per step) and `--render build\qa\renders` (172 PNG, light/dark x 96/144). Pure tests: `scripts\build.bat` -> `TEST_OK 1492 checks`.
+Harnesses: `build\LightCleaner-render.exe --flows build\qa\flows` (15 flows, 123 steps, 123 PNG; one variant per step) and `--render build\qa\renders` (53 PNG lean, 212 PNG full light/dark x 96/144 matrix). Pure tests: `scripts\build.bat` -> `TEST_OK 4468 checks`.
 Status: **probado** = driven by a flow step (or pure test) asserting real state/handler; **falla** = known defect; **no cubrible** = windowless cannot drive it (modal HWND loop, native OS UI, real OS effects); **pendiente** = drivable/not yet covered.
-Counts: 98 rows — probado 58, falla 0, no cubrible 7, pendiente 33.
-Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop, tray flyout HWND proc/foreground/capture dismiss/taskbar click, AppOptions loop, setup.exe/Uninstaller click-through, real scan/clean/delete, Task Scheduler, startup registry, uninstaller process, UAC, live window input.
+Counts: 114 rows — probado 72, falla 0, no cubrible 9, pendiente 33.
+Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop, tray flyout HWND proc/foreground/capture dismiss/taskbar click, AppOptions loop, setup.exe/Uninstaller click-through, real scan/clean/delete, Task Scheduler, startup registry, uninstaller process, UAC, live window input, real optimize registry writes, shell handler deletion/backup, cache rebuild and Explorer restart, real debloat registry/service/task mutations, Appx removal/reinstall (winget), OneDrive uninstaller.
 
 ## Main window shell / navigation
 
 | Control / surface | Code | Status | Evidence / gap |
 |---|---|---|---|
-| Sidebar 7 nav items (Clean, Boost, Schedule, Startup, Uninstaller, Exclusions, Settings) | `main_window.cpp:1301-1313` (hit), `:1817` (paint), `:1185` (switch_page) | probado | `nav-jump 02,04`, `nav-jump 03` (selection preserved), `boost 01` |
+| Sidebar 9 nav items (Clean, Boost, Optimize, Debloat, Schedule, Startup, Uninstaller, Exclusions, Settings) | `main_window.cpp` `kNavCount`, hit/paint/switch_page, `nav_version=4` migration | probado | `nav-jump 02,04` (pages=9), `nav-jump 03` (selection preserved), `boost 01`, `optimize 01`, `debloat 01` |
 | Page title/subtitle + relayout at min size | `main_window.cpp:915-1183`, `:1854` | probado | every flow asserts page/title; renders `*-min` |
 | Window min size / DPI change / theme change | `main_window.cpp:651,889,907` | pendiente | renders cover DPI variants; live `WM_DPICHANGED`/`WM_SETTINGCHANGE` not driven |
 | Close to tray vs quit (`tray_on_close`) | `main_window.cpp:744-750` | pendiente | toggle covered (`settings 06`); actual WM_CLOSE branch not driven |
@@ -53,6 +53,33 @@ Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop
 | Boost button (no dialog, Safe-only, starts clean) | `clean_view.cpp:1097-1104, 1073-1096` | probado | `boost 03`; guard re-entry via `lc_dev_mode`/busy |
 | Boost with no safe rules -> status only | `clean_view.cpp:1073-1096` | probado | `boost 04` |
 | Memory metric 0% / 100% render | `clean_view.cpp:1106-1158` | probado | `edges 13,14`; renders `boost/mem0,mem100` |
+
+## Optimize
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| 23 tweak rows in 5 category cards (Explorer, System, Gaming, Services, Memory/Disk/Shutdown); apply/revert + original restore | `optimize_view.cpp` `optimize_toggle`, `core/tune.*`, `platform/tune.*` | probado | `optimize 02,03,05,06,12`; catalog/service-op/state checks + test-key apply/revert in `test_tune.cpp`; SCM service ops use `service_name` (read path tested) |
+| Admin guard for HKLM tweaks | `optimize_view.cpp` `optimize_toggle` | probado | `optimize 04`; platform elevation guard in `test_tune.cpp` |
+| Advanced tweak confirmation (cancel/apply) | `optimize_view.cpp` `optimize_toggle` | probado | `optimize 06` |
+| Check Safe preview (marks eligible safe tweaks, unmark/re-mark) then staggered Apply Safe progress + Revert all | `optimize_view.cpp` `optimize_apply_safe`, `optimize_apply_tick`, `optimize_toggle`, `optimize_revert_all`, `main_window.cpp` timer 6 | probado | `optimize 07,08,09,10,11`; renders `optimize-preview/applying` |
+| Rebuild icon/thumbnail caches + Restart Explorer confirmations in bottom bar | `optimize_view.cpp` `optimize_rebuild_cache`, `optimize_restart_explorer`, `platform/shell_health.cpp` | probado | `optimize 12,13` (fake boundary); real Explorer stop/start/cache delete not covered |
+| Bottom summary bar (Check Safe / Revert all / Rebuild caches / Restart Explorer, mirrors Debloat) at min height + min hidden-hit mirror + wheel scroll clamp + scrollbar thumb drag | `main_window.cpp` relayout/on_mouse_move/on_lbutton_up, `optimize_view.cpp` | probado | `optimize 14,15` (bottom bar clicks at scroll 0; thumb drag up lowers offset, flag clears on mouse up); renders `optimize-min/scrolled` |
+| Real optimize registry writes, service SCM start-type changes, `tune_state.ini`, cache delete, Explorer restart | `platform/tune.cpp`, `platform/shell_health.cpp` | no cubrible | platform tests cover test-key writes/revert/DEV wall and read-only SCM query; live OS/Explorer/service effects not driven |
+| Optimize renders normal/scrolled/min/preview/applying | `src/tests/render/render_cleaner.cpp` | probado | `optimize-normal/scrolled/min/preview/applying` light/dark x 96/144 |
+
+## Debloat
+
+| Control / surface | Code | Status | Evidence / gap |
+|---|---|---|---|
+| 87-row catalog in 10 category cards + status/availability refresh | `core/debloat.*`, `platform/debloat.cpp`, `ui/debloat_view.cpp` | probado | `debloat 01`; catalog invariants/ownership/codec in `test_debloat.cpp`; read-only live refresh probe in `test_debloat.cpp` |
+| Safe row apply/revert + saved original | `ui/debloat_view.cpp` `debloat_toggle`, `platform/debloat.cpp` | probado | `debloat 02,03`; raw registry type/key-cleanup apply/revert in `test_debloat.cpp` |
+| Admin guard | `ui/debloat_view.cpp` | probado | `debloat 04` |
+| Advanced row confirm (cancel/apply) | `ui/debloat_view.cpp` | probado | `debloat 05` |
+| App removal confirm + unavailable row inert | `ui/debloat_view.cpp` | probado | `debloat 06,07` |
+| Drifted row restore (Restore pending badge) | `ui/debloat_view.cpp`, `platform/debloat.cpp` | probado | `debloat 08` |
+| Check Safe preview (marks rows, unmark/re-mark) then staggered Apply Safe progress + Revert all | `ui/debloat_view.cpp` `debloat_apply_safe`, `debloat_apply_tick`, `debloat_toggle`, `debloat_revert_all`, `main_window.cpp` timer 5 | probado | `debloat 09,10,11,13`; renders `debloat-preview/applying`; preset count 38 enforced in `test_debloat.cpp` |
+| Sticky summary bar + wheel scroll + scrollbar thumb drag at min height | `main_window.cpp` relayout/on_mouse_move/on_lbutton_up, `ui/debloat_view.cpp` | probado | `debloat 12` (thumb drag up lowers offset, flag clears on mouse up); renders `debloat-min/scrolled` |
+| Real registry/service/task mutations, Appx removal/reinstall (winget), OneDrive uninstaller | `platform/debloat.cpp`, `platform/system_tasks.cpp` | no cubrible | platform tests cover read-only refresh, test-key raw types, DEV wall; live OS/Appx/OneDrive effects not driven |
 
 ## Schedule
 
@@ -153,4 +180,7 @@ Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop
 
 - Contradiction fixed: Settings hit-testing disagreed with paint visibility. `settings_view.cpp` painted only fully visible cards (`begin_card`) but `mouse_settings_down` hit rows/steppers/buttons/links through their scrolled layout rects (including rows above the viewport over the page header and invisible buttons of a partly visible card). Root fix: same `card.top >= view.top && card.bottom <= view.bottom` predicate in `mouse_settings_down` (`settings_view.cpp:322-410`). Regression: new `edges 13 settings-hidden-hits-mirror-paint` (scrolled-out Recycle row inert; partly visible RULE DATABASE import button inert); `settings` flow now scrolls each card into view before clicking (previously it clicked controls that were not painted at scroll 0).
 - Finding (not changed): in DEV the painted flyout header shows `v<ver>` without the `(DEV)` suffix even though the window title / tray tip carry it (`main_window.cpp:159`, `:421`).
-- Pending manual: clean/close-apps prompt, real scan/clean, uninstaller process, Tray Scheduler task error path, LightLink.
+- Optimize (2026-12-27): page keeps default Windows visuals/previews; `optimize` flow covers fake registry apply/revert, admin guard, advanced confirm, dead-handler clean guard/cancel/accept/no-op, cache rebuild/Explorer restart confirmations, min-height hidden-hit and wheel clamp. Real registry writes/backups and Explorer restart remain platform-test-only/not covered by the windowless flow.
+- Elevation/autostart (2026-12-27): production GUI `runas` self-relaunch, UAC-decline message, elevated autostart task and legacy Run migration are outside the windowless harness (manual/live verification only); subtitles bumped to 12 px (`small`/`small_strong`), renders re-checked light-96.
+- Debloat (2026-12-28): 9th nav page with 87 reversible rows / 10 cards, Safe preset via two-step `Check Safe` (marks eligible rows, review/edit marks, button becomes `Apply Safe (N)`) then apply (no app removal), Advanced confirms, Appx/OneDrive reinstall warnings, sticky summary bar and drifted "Restore pending" state; `debloat` flow covers 13 steps. Safe apply is staggered one row per 25 ms timer tick with a progress indicator (`Applying safe tweaks done/total · current title`, thin progress bar, disabled buttons/rows) so the UI stays responsive; Appx refresh query is cached (120 s) and invalidated on Appx/OneDrive mutations. Optimize/Debloat row metadata uses plain secondary text labels (Admin/Advanced/Will apply; no Expl/Out/Reboot pills); Debloat header subtitle has no dash. Hardened Optimize engine stores raw registry types/bytes, write-ahead state (`.bak`), stable op identities, key-created cleanup and no silent default revert (confirmation). Live Appx/OneDrive/service/task mutations not exercised in tests.
+- Pending manual: clean/close-apps prompt, real scan/clean, uninstaller process, Tray Scheduler task error path, LightLink, real optimize apply/revert/shell-clean/cache-rebuild/Explorer restart, real debloat registry/service/task/Appx/OneDrive apply+restore.
