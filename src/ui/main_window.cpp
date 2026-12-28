@@ -1011,7 +1011,8 @@ void MainWindow::relayout()
         if (optimize_scroll_ < 0)
             optimize_scroll_ = 0;
         lt_.opt_card = RECT{ cx0, top, cx1, tweak_bottom };
-        lt_.opt_scroll = RECT{ cx1 - s(16), top + s(12), cx1 - s(6), tweak_bottom - s(12) };
+        lt_.opt_scroll = RECT{ cx1 - s(kScrollTrackInset + kScrollTrackWidth), top + s(12), cx1 - s(kScrollTrackInset), tweak_bottom - s(12) };
+        const int opt_card_r = cx1 - s(kScrollContentInset);
         lt_.opt_cat_card.assign(kTuneCategoryCount, RECT{});
         lt_.opt_tweak_row.assign(tweaks.size(), RECT{});
         lt_.opt_tweak_check.assign(tweaks.size(), RECT{});
@@ -1024,7 +1025,7 @@ void MainWindow::relayout()
                 y += card_gap;
             first_cat = false;
             const int h = head_h + counts[c] * row_h + s(8);
-            lt_.opt_cat_card[static_cast<size_t>(c)] = RECT{ cx0, y, cx1, y + h };
+            lt_.opt_cat_card[static_cast<size_t>(c)] = RECT{ cx0, y, opt_card_r, y + h };
             y += h;
         }
         lt_.opt_summary = RECT{ cx0, summary_top, cx1, bottom };
@@ -1088,7 +1089,8 @@ void MainWindow::relayout()
         if (debloat_scroll_ < 0)
             debloat_scroll_ = 0;
         lt_.deb_card = RECT{ cx0, top, cx1, list_bottom };
-        lt_.deb_scroll = RECT{ cx1 - s(16), top + s(12), cx1 - s(6), list_bottom - s(12) };
+        lt_.deb_scroll = RECT{ cx1 - s(kScrollTrackInset + kScrollTrackWidth), top + s(12), cx1 - s(kScrollTrackInset), list_bottom - s(12) };
+        const int deb_card_r = cx1 - s(kScrollContentInset);
         lt_.deb_cat_card.assign(kDebloatCategoryCount, RECT{});
         lt_.deb_row.assign(tweaks.size(), RECT{});
         lt_.deb_check.assign(tweaks.size(), RECT{});
@@ -1101,7 +1103,7 @@ void MainWindow::relayout()
                 y += card_gap;
             first_cat = false;
             const int h = head_h + counts[c] * row_h + s(8);
-            lt_.deb_cat_card[static_cast<size_t>(c)] = RECT{ cx0, y, cx1, y + h };
+            lt_.deb_cat_card[static_cast<size_t>(c)] = RECT{ cx0, y, deb_card_r, y + h };
             y += h;
         }
         int ry[kDebloatCategoryCount] = {};
@@ -1156,8 +1158,8 @@ void MainWindow::relayout()
             lt_.tree_head = RECT{ lt_.tree_card.left, content_top, lt_.tree_card.right, content_top + s(30) };
             lt_.tree_body = RECT{ lt_.tree_card.left + s(1), content_top + s(30), lt_.tree_card.right - s(1),
                                   body_bottom - s(1) };
-            lt_.tree_scroll = RECT{ lt_.tree_body.right - s(14), lt_.tree_body.top + s(2),
-                                    lt_.tree_body.right - s(4), lt_.tree_body.bottom - s(4) };
+            lt_.tree_scroll = RECT{ lt_.tree_body.right - s(kScrollTrackInset + kScrollTrackWidth), lt_.tree_body.top + s(2),
+                                    lt_.tree_body.right - s(kScrollTrackInset), lt_.tree_body.bottom - s(4) };
             lt_.details_card = RECT{ lt_.tree_card.right + s(8), content_top, cx1, body_bottom };
             int d_h = body_bottom - content_top;
             lt_.details_btn_view = RECT{ lt_.details_card.left + s(12), body_bottom - s(12) - s(30),
@@ -1167,18 +1169,18 @@ void MainWindow::relayout()
             int items_top = content_top + d_h * 56 / 100;
             lt_.details_items = RECT{ lt_.details_card.left + s(1), items_top, lt_.details_card.right - s(1),
                                       lt_.details_btn_view.top - s(8) };
-            lt_.details_items_scroll = RECT{ lt_.details_items.right - s(14), lt_.details_items.top + s(2),
-                                             lt_.details_items.right - s(4), lt_.details_items.bottom - s(2) };
+            lt_.details_items_scroll = RECT{ lt_.details_items.right - s(kScrollTrackInset + kScrollTrackWidth), lt_.details_items.top + s(2),
+                                             lt_.details_items.right - s(kScrollTrackInset), lt_.details_items.bottom - s(2) };
         } else {
             lt_.std_list = RECT{ cx0, content_top, cx1, body_bottom };
-            lt_.std_scroll = RECT{ cx1 - s(16), content_top + s(4), cx1 - s(6), body_bottom - s(4) };
+            lt_.std_scroll = RECT{ cx1 - s(kScrollTrackInset + kScrollTrackWidth), content_top + s(4), cx1 - s(kScrollTrackInset), body_bottom - s(4) };
         }
     } else if (page_ == PageSchedule) {
         lt_.sched_list_card = RECT{ cx0, top, cx0 + s(268), bottom };
         lt_.sched_list = RECT{ lt_.sched_list_card.left + s(1), lt_.sched_list_card.top + s(8),
                                lt_.sched_list_card.right - s(1), bottom - s(52) };
-        lt_.sched_scroll = RECT{ lt_.sched_list.right - s(14), lt_.sched_list.top + s(2),
-                                 lt_.sched_list.right - s(4), lt_.sched_list.bottom - s(2) };
+        lt_.sched_scroll = RECT{ lt_.sched_list.right - s(kScrollTrackInset + kScrollTrackWidth), lt_.sched_list.top + s(2),
+                                 lt_.sched_list.right - s(kScrollTrackInset), lt_.sched_list.bottom - s(2) };
         lt_.sched_new = RECT{ lt_.sched_list_card.left + s(12), bottom - s(12) - s(30),
                               lt_.sched_list_card.right - s(12), bottom - s(12) };
         lt_.sched_editor_card = RECT{ lt_.sched_list_card.right + s(8), top, cx1, bottom };
@@ -1244,8 +1246,8 @@ void MainWindow::relayout()
         lt_.startup_head = RECT{ lt_.startup_card.left, top, lt_.startup_card.right, top + s(30) };
         lt_.startup_body = RECT{ lt_.startup_card.left + s(1), top + s(30), lt_.startup_card.right - s(1),
                                  lt_.startup_card.bottom - s(1) };
-        lt_.startup_scroll = RECT{ lt_.startup_body.right - s(16), lt_.startup_body.top + s(2),
-                                   lt_.startup_body.right - s(4), lt_.startup_body.bottom - s(4) };
+        lt_.startup_scroll = RECT{ lt_.startup_body.right - s(kScrollTrackInset + kScrollTrackWidth), lt_.startup_body.top + s(2),
+                                   lt_.startup_body.right - s(kScrollTrackInset), lt_.startup_body.bottom - s(4) };
         lt_.startup_detail = RECT{ cx0, bottom - s(92), cx1, bottom };
         const int bh = s(30), byy = lt_.startup_detail.top + s(12);
         lt_.startup_btn_reg = RECT{ lt_.startup_detail.right - s(12) - s(148), byy,
@@ -1263,8 +1265,8 @@ void MainWindow::relayout()
         lt_.uninst_head = RECT{ lt_.uninst_card.left, top, lt_.uninst_card.right, top + s(70) };
         lt_.uninst_body = RECT{ lt_.uninst_card.left + s(1), top + s(70), lt_.uninst_card.right - s(1),
                                 bottom - s(1) };
-        lt_.uninst_scroll = RECT{ lt_.uninst_body.right - s(16), lt_.uninst_body.top + s(2),
-                                  lt_.uninst_body.right - s(4), lt_.uninst_body.bottom - s(4) };
+        lt_.uninst_scroll = RECT{ lt_.uninst_body.right - s(kScrollTrackInset + kScrollTrackWidth), lt_.uninst_body.top + s(2),
+                                  lt_.uninst_body.right - s(kScrollTrackInset), lt_.uninst_body.bottom - s(4) };
         lt_.uninst_detail = RECT{ lt_.uninst_card.right + s(8), top, cx1, bottom };
         const int bh = s(32);
         lt_.uninst_btn_leftovers = RECT{ lt_.uninst_detail.left + s(12), bottom - s(12) - bh,
@@ -1285,13 +1287,13 @@ void MainWindow::relayout()
         lt_.excl_list_card = RECT{ cx0, top + s(44), cx1, top + s(44) + card_h };
         lt_.excl_list = RECT{ lt_.excl_list_card.left + s(1), lt_.excl_list_card.top + s(30),
                               lt_.excl_list_card.right - s(1), lt_.excl_list_card.bottom - s(1) };
-        lt_.excl_scroll = RECT{ lt_.excl_list.right - s(16), lt_.excl_list.top + s(2), lt_.excl_list.right - s(4),
-                                lt_.excl_list.bottom - s(4) };
+        lt_.excl_scroll = RECT{ lt_.excl_list.right - s(kScrollTrackInset + kScrollTrackWidth), lt_.excl_list.top + s(2),
+                                lt_.excl_list.right - s(kScrollTrackInset), lt_.excl_list.bottom - s(4) };
         lt_.excl_rule_card = RECT{ cx0, lt_.excl_list_card.bottom + s(8), cx1, bottom };
         lt_.excl_rule_list = RECT{ lt_.excl_rule_card.left + s(1), lt_.excl_rule_card.top + s(30),
                                    lt_.excl_rule_card.right - s(1), lt_.excl_rule_card.bottom - s(1) };
-        lt_.excl_rule_scroll = RECT{ lt_.excl_rule_list.right - s(16), lt_.excl_rule_list.top + s(2),
-                                     lt_.excl_rule_list.right - s(4), lt_.excl_rule_list.bottom - s(4) };
+        lt_.excl_rule_scroll = RECT{ lt_.excl_rule_list.right - s(kScrollTrackInset + kScrollTrackWidth), lt_.excl_rule_list.top + s(2),
+                                     lt_.excl_rule_list.right - s(kScrollTrackInset), lt_.excl_rule_list.bottom - s(4) };
     } else if (page_ == PageSettings) {
         // Windows 11 Settings style: scrollable cards with title + description
         // rows. All rects are derived here from settings_scroll_ so paint and
@@ -1316,21 +1318,23 @@ void MainWindow::relayout()
         if (settings_scroll_ < 0)
             settings_scroll_ = 0;
         lt_.set_card = RECT{ cx0, top, cx1, bottom };
-        lt_.set_scroll = RECT{ cx1 - s(16), top + s(4), cx1 - s(6), bottom - s(4) };
+        lt_.set_scroll = RECT{ cx1 - s(kScrollTrackInset + kScrollTrackWidth), top + s(4),
+                               cx1 - s(kScrollTrackInset), bottom - s(4) };
+        const int card_r = cx1 - s(kScrollContentInset);
         const int bx = cx0 + s(18);
         auto place_check = [&](RECT& box, int row_top) {
             box = RECT{ bx, row_top + s(18), bx + s(20), row_top + s(38) };
         };
         int y = top + s(14) - settings_scroll_;
-        lt_.set_card_update = RECT{ cx0, y, cx1, y + card_update_h };
+        lt_.set_card_update = RECT{ cx0, y, card_r, y + card_update_h };
         {
             const int bw = s(190), bh = s(32);
             const int by = lt_.set_card_update.top + head_h + (row_h - bh) / 2;
-            lt_.set_update_btn = RECT{ cx1 - s(18) - bw, by, cx1 - s(18), by + bh };
+            lt_.set_update_btn = RECT{ card_r - s(18) - bw, by, card_r - s(18), by + bh };
         }
         y = lt_.set_card_update.bottom + card_gap;
 
-        lt_.set_card_safety = RECT{ cx0, y, cx1, y + card_safety_h };
+        lt_.set_card_safety = RECT{ cx0, y, card_r, y + card_safety_h };
         int ry = lt_.set_card_safety.top + head_h;
         place_check(lt_.set_session_guard, ry);
         place_check(lt_.set_recycle, ry + row_h);
@@ -1338,12 +1342,12 @@ void MainWindow::relayout()
         place_check(lt_.set_suppress_alerts, ry + 3 * row_h);
         y = lt_.set_card_safety.bottom + card_gap;
 
-        lt_.set_card_cleaning = RECT{ cx0, y, cx1, y + card_cleaning_h };
+        lt_.set_card_cleaning = RECT{ cx0, y, card_r, y + card_cleaning_h };
         ry = lt_.set_card_cleaning.top + head_h;
         place_check(lt_.set_show_undetected, ry);
         {
             const int st_w = s(28), st_val = s(52);
-            const int sx = cx1 - s(20) - (st_w * 2 + st_val);
+            const int sx = card_r - s(20) - (st_w * 2 + st_val);
             const int sy = ry + row_h + s(16);
             lt_.set_log_minus = RECT{ sx, sy, sx + st_w, sy + s(28) };
             lt_.set_log_val = RECT{ sx + st_w, sy, sx + st_w + st_val, sy + s(28) };
@@ -1351,14 +1355,14 @@ void MainWindow::relayout()
         }
         y = lt_.set_card_cleaning.bottom + card_gap;
 
-        lt_.set_card_apps = RECT{ cx0, y, cx1, y + card_apps_h };
+        lt_.set_card_apps = RECT{ cx0, y, card_r, y + card_apps_h };
         ry = lt_.set_card_apps.top + head_h;
         place_check(lt_.set_tray, ry);
         place_check(lt_.set_autostart, ry + row_h);
         place_check(lt_.set_shortcuts, ry + 2 * row_h);
         y = lt_.set_card_apps.bottom + card_gap;
 
-        lt_.set_card_db = RECT{ cx0, y, cx1, y + card_db_h };
+        lt_.set_card_db = RECT{ cx0, y, card_r, y + card_db_h };
         {
             const int by = lt_.set_card_db.top + head_h + s(2);
             lt_.set_import_custom = RECT{ bx, by, bx + s(164), by + s(32) };
@@ -1369,7 +1373,7 @@ void MainWindow::relayout()
         }
         y = lt_.set_card_db.bottom + card_gap;
 
-        lt_.set_card_about = RECT{ cx0, y, cx1, y + card_about_h };
+        lt_.set_card_about = RECT{ cx0, y, card_r, y + card_about_h };
         {
             const int link_y = lt_.set_card_about.top + head_h + s(22) + s(22) + s(24);
             lt_.set_repo_link = RECT{ bx, link_y, bx + s(176), link_y + s(30) };
@@ -2183,28 +2187,21 @@ void MainWindow::paint_check_row(Canvas& c, RECT row, RECT box, const std::wstri
            disabled ? style_disabled(theme_) : theme_.text);
 }
 
+int MainWindow::badge_width(Canvas& c, const std::wstring& text) const
+{
+    const SIZE ts = c.text_size(fonts_.small_strong, text);
+    return static_cast<int>(ts.cx) + s(16);
+}
+
 void MainWindow::paint_badge(Canvas& c, int right_x, int mid_y, const std::wstring& text, COLORREF fg, COLORREF bg,
                              int* left_out)
 {
-    SIZE ts = c.text_size(fonts_.small_strong, text);
-    int pad = s(7);
-    int w = ts.cx + pad * 2;
-    int h = s(18);
+    const int w = badge_width(c, text);
+    const int h = s(20);
     RECT r{ right_x - w, mid_y - h / 2, right_x, mid_y + h / 2 };
-    c.round_fill(r.left, r.top, r.right, r.bottom, s(9), bg);
+    const COLORREF edge = blend_color(bg, fg, theme_.dark ? 0.30 : 0.20);
+    c.boxed(r.left, r.top, r.right, r.bottom, s(4), bg, edge);
     c.text(fonts_.small_strong, text, r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, fg);
-    if (left_out)
-        *left_out = r.left;
-}
-
-void MainWindow::paint_meta_label(Canvas& c, int right_x, int mid_y, const std::wstring& text,
-                                  COLORREF color, int* left_out)
-{
-    SIZE ts = c.text_size(fonts_.small, text);
-    const int w = static_cast<int>(ts.cx);
-    const int h = s(18);
-    RECT r{ right_x - w, mid_y - h / 2, right_x, mid_y + h / 2 };
-    c.text(fonts_.small, text, r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, color);
     if (left_out)
         *left_out = r.left;
 }
@@ -2213,23 +2210,24 @@ void MainWindow::paint_risk_badge(Canvas& c, int right_x, int mid_y, const Rule&
 {
     int left = right_x;
     if (rule.risk != RiskClass::Safe) {
-        COLORREF fg = theme_.text2, bg = style_hover_fill(theme_);
+        COLORREF fg = theme_.text2, bg = blend_color(theme_.card, theme_.text2, theme_.dark ? 0.16 : 0.08);
         if (rule.risk == RiskClass::Privacy) {
             fg = theme_.warn;
-            bg = blend_color(theme_.card, theme_.warn, theme_.dark ? 0.18 : 0.12);
+            bg = blend_color(theme_.card, theme_.warn, theme_.dark ? 0.16 : 0.09);
         } else if (rule.risk == RiskClass::Session) {
             fg = theme_.bad;
-            bg = blend_color(theme_.card, theme_.bad, theme_.dark ? 0.22 : 0.12);
+            bg = blend_color(theme_.card, theme_.bad, theme_.dark ? 0.20 : 0.10);
         } else {
             fg = theme_.bad;
-            bg = blend_color(theme_.card, theme_.bad, theme_.dark ? 0.34 : 0.2);
+            bg = blend_color(theme_.card, theme_.bad, theme_.dark ? 0.28 : 0.16);
         }
         paint_badge(c, left, mid_y, risk_class_label(rule.risk), fg, bg, &left);
-        left -= s(4);
+        left -= s(6);
     }
     if (rule.needs_admin) {
-        paint_badge(c, left, mid_y, L"Admin", theme_.text2, style_hover_fill(theme_), &left);
-        left -= s(4);
+        paint_badge(c, left, mid_y, L"Admin", theme_.text2,
+                    blend_color(theme_.card, theme_.text2, theme_.dark ? 0.16 : 0.08), &left);
+        left -= s(6);
     }
 }
 

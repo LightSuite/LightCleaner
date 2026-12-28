@@ -113,7 +113,7 @@ void MainWindow::paint_startup(Canvas& c)
     const int col_loc = col_name + card_w * 30 / 100;
     const int col_status = col_loc + card_w * 22 / 100;
     const int col_cmd = col_status + card_w * 12 / 100;
-    const int col_right = lt_.startup_card.right - s(24);
+    const int col_right = lt_.startup_body.right - s(kScrollContentInset);
 
     RECT head = lt_.startup_head;
     c.text(fonts_.column, L"NAME", RECT{ col_name, head.top, col_loc - s(8), head.bottom },
@@ -138,7 +138,7 @@ void MainWindow::paint_startup(Canvas& c)
         paint_empty(c, body, L"No startup items found", L"Nothing is registered to start automatically.");
     }
     for (int i = 0; i < n; ++i) {
-        RECT r{ body.left + s(2), body.top + s(2) + i * row_h - startup_scroll_, body.right - s(2),
+        RECT r{ body.left + s(2), body.top + s(2) + i * row_h - startup_scroll_, body.right - s(kScrollContentInset),
                 body.top + s(2) + (i + 1) * row_h - startup_scroll_ };
         if (r.bottom <= body.top || r.top >= body.bottom)
             continue;

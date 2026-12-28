@@ -194,7 +194,7 @@ void MainWindow::paint_schedule(Canvas& c)
         paint_empty(c, list, L"No schedule profiles", L"Create one to clean automatically.");
     }
     for (int i = 0; i < n; ++i) {
-        RECT r{ list.left + s(6), list.top + s(4) + i * row_h - sched_list_scroll_, list.right - s(6),
+        RECT r{ list.left + s(6), list.top + s(4) + i * row_h - sched_list_scroll_, list.right - s(kScrollContentInset),
                 list.top + s(4) + (i + 1) * row_h - sched_list_scroll_ - s(4) };
         if (r.bottom <= list.top || r.top >= list.bottom)
             continue;

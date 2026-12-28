@@ -278,7 +278,7 @@ RECT MainWindow::std_row_rect(int flat_index) const
         if (i == flat_index)
             // Rows stop before the scrollbar gutter so the Options button is
             // never underneath the scrollbar.
-            return RECT{ lt_.std_list.left + s(1), y, lt_.std_list.right - s(24), y + h };
+            return RECT{ lt_.std_list.left + s(1), y, lt_.std_list.right - s(kScrollContentInset), y + h };
         y += h;
     }
     return RECT{ 0, 0, 0, 0 };
@@ -287,7 +287,7 @@ RECT MainWindow::std_row_rect(int flat_index) const
 RECT MainWindow::expert_row_rect(int row) const
 {
     int y = lt_.tree_body.top + s(2) + row * s(30) - expert_scroll_;
-    return RECT{ lt_.tree_body.left, y, lt_.tree_body.right, y + s(30) };
+    return RECT{ lt_.tree_body.left, y, lt_.tree_body.right - s(kScrollContentInset), y + s(30) };
 }
 
 RECT MainWindow::expert_check_rect(int row) const
@@ -1317,7 +1317,7 @@ void MainWindow::paint_clean_standard(Canvas& c)
         // of running underneath it.
         int name_x = r.left + s(14);
         const bool show_custom = level == -1;
-        const int custom_bw = show_custom ? c.text_size(fonts_.small_strong, L"Custom").cx + s(14) : 0;
+        const int custom_bw = show_custom ? badge_width(c, L"Custom") : 0;
         int name_right = static_cast<int>(size_rect.left) - s(8) - (show_custom ? custom_bw + s(10) : 0);
         c.text(fonts_.body_strong, g.name, RECT{ name_x, r.top + s(6), std::max(name_x + s(40), name_right), r.top + s(28) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
@@ -1387,7 +1387,7 @@ void MainWindow::paint_clean_expert(Canvas& c)
     c.boxed(card.left, card.top, card.right, card.bottom, s(8), theme_.card, theme_.border);
 
     // Column header.
-    int size_right = lt_.tree_head.right - s(24);
+    int size_right = lt_.tree_body.right - s(kScrollContentInset);
     c.text(fonts_.column, L"Rule", RECT{ lt_.tree_head.left + s(86), lt_.tree_head.top, size_right - s(108), lt_.tree_head.bottom },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
     c.text(fonts_.column, L"Size \u00B7 items", RECT{ size_right - s(108), lt_.tree_head.top, size_right, lt_.tree_head.bottom },
@@ -1415,7 +1415,7 @@ void MainWindow::paint_clean_expert(Canvas& c)
         const ExpertRow& row = expert_rows_[i];
         const bool hover = rect_contains(r, mouse_);
         if (row.kind == ExpertRow::Category) {
-            c.round_fill(r.left + s(4), r.top + s(1), r.right - s(18), r.bottom - s(1), s(5), style_header_bg(theme_));
+            c.round_fill(r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1), s(5), style_header_bg(theme_));
             if (row.key != L"all") {
                 auto it = expanded_.find(row.key);
                 bool exp = search_edit_.text.empty() ? (it == expanded_.end() ? true : it->second) : true;
@@ -1434,18 +1434,18 @@ void MainWindow::paint_clean_expert(Canvas& c)
                 if (ch >= L'a' && ch <= L'z')
                     ch = static_cast<wchar_t>(ch - L'a' + L'A');
             }
-            c.text(fonts_.section, label, RECT{ card.left + s(58), r.top, r.right - s(24), r.bottom },
+            c.text(fonts_.section, label, RECT{ card.left + s(58), r.top, r.right - s(8), r.bottom },
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
             if (total > 0) {
                 c.text(fonts_.small, std::to_wstring(on) + L" / " + std::to_wstring(total),
-                       RECT{ r.right - s(110), r.top, r.right - s(24), r.bottom },
+                       RECT{ r.right - s(110), r.top, r.right - s(8), r.bottom },
                        DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
             }
             continue;
         }
         if (row.kind == ExpertRow::Group) {
             if (hover)
-                c.round_fill(r.left + s(4), r.top + s(1), r.right - s(18), r.bottom - s(1), s(5), style_hover_fill(theme_));
+                c.round_fill(r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1), s(5), style_hover_fill(theme_));
             auto it = expanded_.find(row.key);
             bool exp = search_edit_.text.empty() ? (it != expanded_.end() && it->second) : true;
             c.text(fonts_.icons_small, exp ? glyph::kChevronDown : glyph::kChevronRight,
@@ -1456,7 +1456,7 @@ void MainWindow::paint_clean_expert(Canvas& c)
             expert_group_checked(row.key, &on, &total, &hs);
             RECT box = expert_check_rect(i);
             paint_check(c, box, total > 0 && on == total, on > 0 && on < total, total == 0, hover);
-            c.text(fonts_.body_strong, row.label, RECT{ card.left + s(72), r.top, r.right - s(24), r.bottom },
+            c.text(fonts_.body_strong, row.label, RECT{ card.left + s(72), r.top, r.right - s(8), r.bottom },
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
             if (total > 0) {
                 c.text(fonts_.small, std::to_wstring(on) + L" / " + std::to_wstring(total),
@@ -1470,9 +1470,9 @@ void MainWindow::paint_clean_expert(Canvas& c)
         const bool selected = expert_selected_rule_ == static_cast<int>(row.rule_index);
         const bool on = enabled_set_.count(rule.id) != 0;
         if (selected)
-            c.round_fill(r.left + s(4), r.top + s(1), r.right - s(18), r.bottom - s(1), s(5), style_selected_card(theme_));
+            c.round_fill(r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1), s(5), style_selected_card(theme_));
         else if (hover)
-            c.round_fill(r.left + s(4), r.top + s(1), r.right - s(18), r.bottom - s(1), s(5), style_hover_fill(theme_));
+            c.round_fill(r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1), s(5), style_hover_fill(theme_));
         RECT box = expert_check_rect(i);
         paint_check(c, box, on, false, false, hover);
 
@@ -1480,10 +1480,10 @@ void MainWindow::paint_clean_expert(Canvas& c)
         int badge_w = 0;
         if (rule.risk != RiskClass::Safe) {
             std::wstring label = rule.risk == RiskClass::Session ? L"Signs out" : risk_class_label(rule.risk);
-            badge_w += c.text_size(fonts_.small_strong, label).cx + s(14) + s(4);
+            badge_w += badge_width(c, label) + s(6);
         }
         if (rule.needs_admin)
-            badge_w += c.text_size(fonts_.small_strong, L"Admin").cx + s(14) + s(4);
+            badge_w += badge_width(c, L"Admin") + s(6);
         int size_left = size_right - s(108);
         int badge_right = size_left - s(8);
         int name_x = card.left + s(86);
@@ -1611,7 +1611,7 @@ void MainWindow::paint_clean_details(Canvas& c)
                 if (ry < list.top || ry + item_h > list.bottom)
                     continue;
                 const ScanItem& it = res->items[static_cast<size_t>(i)];
-                RECT rr{ list.left, ry, list.right - s(14), ry + item_h };
+                RECT rr{ list.left, ry, list.right - s(24), ry + item_h };
                 bool hover = rect_contains(rr, mouse_);
                 RECT box{ rr.left + s(2), ry + (item_h - s(16)) / 2, rr.left + s(18), ry + (item_h - s(16)) / 2 + s(16) };
                 paint_check(c, box, it.selected, false, false, hover);

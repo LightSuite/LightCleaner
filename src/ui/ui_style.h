@@ -156,3 +156,10 @@ inline COLORREF style_disabled(const Theme& t)
 {
     return blend_color(t.bg, t.text2, 0.45);
 }
+
+// Shared scrollbar gutter metrics (logical px, scale with s()): track hit zone
+// is 10px wide and inset 8px from the container's right edge; content keeps a
+// 10px gap before the track so text/badges never crowd the scrollbar.
+inline constexpr int kScrollTrackInset = 8;
+inline constexpr int kScrollTrackWidth = 10;
+inline constexpr int kScrollContentInset = kScrollTrackInset + kScrollTrackWidth + 10;

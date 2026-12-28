@@ -68,7 +68,7 @@ void MainWindow::paint_exclusions(Canvas& c)
                     L"Add a path or registry key above to protect it from every clean and schedule.");
     }
     for (int i = 0; i < n; ++i) {
-        RECT r{ list.left + s(4), list.top + s(2) + i * row_h - excl_scroll_, list.right - s(4),
+        RECT r{ list.left + s(4), list.top + s(2) + i * row_h - excl_scroll_, list.right - s(kScrollContentInset),
                 list.top + s(2) + (i + 1) * row_h - excl_scroll_ };
         if (r.bottom <= list.top || r.top >= list.bottom)
             continue;
@@ -114,7 +114,7 @@ void MainWindow::paint_exclusions(Canvas& c)
         paint_empty(c, rlist, L"No rule-level exclusions", L"Detected Winapp2.ini entries with ExcludeKey rules appear here.");
     const int split = rlist.left + (rlist.right - rlist.left) * 42 / 100;
     for (int i = 0; i < rn; ++i) {
-        RECT r{ rlist.left + s(4), rlist.top + s(2) + i * rrow_h - excl_rule_scroll_, rlist.right - s(4),
+        RECT r{ rlist.left + s(4), rlist.top + s(2) + i * rrow_h - excl_rule_scroll_, rlist.right - s(kScrollContentInset),
                 rlist.top + s(2) + (i + 1) * rrow_h - excl_rule_scroll_ };
         if (r.bottom <= rlist.top || r.top >= rlist.bottom)
             continue;

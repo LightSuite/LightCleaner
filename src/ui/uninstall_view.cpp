@@ -360,7 +360,7 @@ void MainWindow::paint_uninstall(Canvas& c)
                    focus_ == FocusUninstSearch, theme_.bg, theme_.border, theme_.accent);
 
     const int body_l = card.left + s(12);
-    const int body_r = card.right - s(22);
+    const int body_r = lt_.uninst_body.right - s(kScrollContentInset);
     const int w = body_r - body_l;
     const int col_name = body_l;
     const int col_pub = body_l + w * 44 / 100;
@@ -389,7 +389,7 @@ void MainWindow::paint_uninstall(Canvas& c)
         paint_empty(c, body, L"No programs found", L"Change the search or press Refresh.");
     }
     for (int i = 0; i < n; ++i) {
-        RECT r{ body.left + s(2), body.top + s(2) + i * row_h - uninst_scroll_, body.right - s(2),
+        RECT r{ body.left + s(2), body.top + s(2) + i * row_h - uninst_scroll_, body.right - s(kScrollContentInset),
                 body.top + s(2) + (i + 1) * row_h - uninst_scroll_ };
         if (r.bottom <= body.top || r.top >= body.bottom)
             continue;
@@ -462,7 +462,7 @@ void MainWindow::paint_uninstall(Canvas& c)
             if (ry < list.top || ry + item_h > list.bottom)
                 continue;
             const LeftoverItem& it = leftovers_[static_cast<size_t>(i)];
-            RECT rr{ list.left + s(2), ry, list.right - s(16), ry + item_h };
+            RECT rr{ list.left + s(2), ry, list.right - s(kScrollContentInset), ry + item_h };
             bool hover = rect_contains(rr, mouse_);
             if (hover)
                 c.round_fill(rr.left, rr.top + s(1), rr.right, rr.bottom - s(1), s(4), style_hover_fill(theme_));
@@ -484,7 +484,7 @@ void MainWindow::paint_uninstall(Canvas& c)
                        DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
         }
         if (ltotal > lview) {
-            RECT track{ list.right - s(14), list.top, list.right - s(4), list.bottom };
+            RECT track{ list.right - s(kScrollTrackInset + kScrollTrackWidth), list.top, list.right - s(kScrollTrackInset), list.bottom };
             draw_scrollbar(c, track, ltotal, lview, leftover_scroll_, rect_contains(list, mouse_), false, theme_);
         }
         std::wstring status = uninst_status_;

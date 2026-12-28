@@ -47,7 +47,8 @@ void app_options_paint(AppOptionsState& st, HDC dc, int w, int h)
     c.fill_rect(pad, st.s(64), w - pad, st.s(65), st.theme.border);
 
     st.rc_list = RECT{ pad, st.s(72), w - pad, h - st.s(66) };
-    st.rc_scroll = RECT{ st.rc_list.right - st.s(14), st.rc_list.top + st.s(2), st.rc_list.right - st.s(4),
+    st.rc_scroll = RECT{ st.rc_list.right - st.s(kScrollTrackInset + kScrollTrackWidth), st.rc_list.top + st.s(2),
+                         st.rc_list.right - st.s(kScrollTrackInset),
                          st.rc_list.bottom - st.s(2) };
     const int row_h = st.s(30);
     const int n = static_cast<int>(st.rows.size());
@@ -73,7 +74,7 @@ void app_options_paint(AppOptionsState& st, HDC dc, int w, int h)
             continue;
         const size_t idx = st.rows[static_cast<size_t>(i)];
         const Rule& rule = st.owner->model_.rules[idx];
-        RECT r{ st.rc_list.left + st.s(4), y, st.rc_list.right - st.s(20), y + row_h };
+        RECT r{ st.rc_list.left + st.s(4), y, st.rc_list.right - st.s(kScrollContentInset), y + row_h };
         bool hover = rect_contains(r, mouse);
         if (hover)
             c.round_fill(r.left, r.top + st.s(1), r.right, r.bottom - st.s(1), st.s(5), style_hover_fill(st.theme));
@@ -99,10 +100,10 @@ void app_options_paint(AppOptionsState& st, HDC dc, int w, int h)
             int badge_w = 0;
             if (rule.risk != RiskClass::Safe) {
                 std::wstring label = rule.risk == RiskClass::Session ? L"Signs out" : risk_class_label(rule.risk);
-                badge_w += c.text_size(st.fonts.small_strong, label).cx + st.s(14) + st.s(4);
+                badge_w += st.owner->badge_width(c, label) + st.s(6);
             }
             if (rule.needs_admin)
-                badge_w += c.text_size(st.fonts.small_strong, L"Admin").cx + st.s(14) + st.s(4);
+                badge_w += st.owner->badge_width(c, L"Admin") + st.s(6);
             right -= badge_w + st.s(8);
         }
         c.text(st.fonts.body, rule.display_name, RECT{ box.right + st.s(10), y, std::max(static_cast<int>(box.right) + st.s(30), right), y + row_h },
@@ -111,7 +112,7 @@ void app_options_paint(AppOptionsState& st, HDC dc, int w, int h)
     if (n == 0)
         st.owner->paint_empty(c, st.rc_list, L"No individual rules available", L"This app has no detected rules on this PC.");
     if (total_h > view_h) {
-        RECT track_zone{ st.rc_list.right - st.s(20), st.rc_list.top, st.rc_list.right, st.rc_list.bottom };
+        RECT track_zone{ st.rc_list.right - st.s(kScrollContentInset), st.rc_list.top, st.rc_list.right, st.rc_list.bottom };
         bool hover = rect_contains(track_zone, mouse);
         draw_scrollbar(c, st.rc_scroll, total_h, view_h, st.scroll, hover, st.dragging, st.theme);
     }
@@ -176,7 +177,7 @@ LRESULT CALLBACK app_options_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
             return 0;
         }
-        if (rect_contains(RECT{ st->rc_list.right - st->s(20), st->rc_list.top, st->rc_list.right, st->rc_list.bottom }, pt)) {
+        if (rect_contains(RECT{ st->rc_list.right - st->s(kScrollContentInset), st->rc_list.top, st->rc_list.right, st->rc_list.bottom }, pt)) {
             int total_h = static_cast<int>(st->rows.size()) * st->s(30) + st->s(6);
             int view_h = std::max(1, static_cast<int>(st->rc_list.bottom - st->rc_list.top));
             if (total_h > view_h) {
@@ -191,7 +192,7 @@ LRESULT CALLBACK app_options_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
         if (rect_contains(st->rc_list, pt)) {
             int row = (pt.y - (st->rc_list.top + st->s(2)) + st->scroll) / st->s(30);
             int ry = st->rc_list.top + st->s(2) + row * st->s(30) - st->scroll;
-            if (row >= 0 && row < static_cast<int>(st->rows.size()) && pt.x < st->rc_list.right - st->s(20) &&
+            if (row >= 0 && row < static_cast<int>(st->rows.size()) && pt.x < st->rc_list.right - st->s(kScrollContentInset) &&
                 ry >= st->rc_list.top && ry + st->s(30) <= st->rc_list.bottom) {
                 size_t idx = st->rows[static_cast<size_t>(row)];
                 const Rule& rule = st->owner->model_.rules[idx];

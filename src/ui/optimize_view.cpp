@@ -371,19 +371,22 @@ void MainWindow::paint_optimize(Canvas& c)
             int right_limit = card.right - pad_x;
             const int mid_y = row.top + s(21);
             int meta_left = 0;
-            auto meta = [&](const std::wstring& label, COLORREF color) {
-                paint_meta_label(c, right_limit, mid_y, label, color, &meta_left);
-                right_limit = meta_left - s(12);
+            const COLORREF neutral_bg = blend_color(theme_.card, theme_.text2, theme_.dark ? 0.16 : 0.08);
+            auto meta = [&](const std::wstring& label, COLORREF fg, COLORREF bg) {
+                paint_badge(c, right_limit, mid_y, label, fg, bg, &meta_left);
+                right_limit = meta_left - s(8);
             };
             if (pending) {
-                meta(L"Restore pending", theme_.warn);
+                meta(L"Restore pending", theme_.warn,
+                     blend_color(theme_.card, theme_.warn, theme_.dark ? 0.16 : 0.09));
             } else {
                 if (t.requires_admin)
-                    meta(L"Admin", theme_.text2);
+                    meta(L"Admin", theme_.text2, neutral_bg);
                 if (t.advanced)
-                    meta(L"Advanced", theme_.text2);
+                    meta(L"Advanced", theme_.text2, neutral_bg);
                 if (staged)
-                    meta(L"Will apply", theme_.text2);
+                    meta(L"Will apply", theme_.accent,
+                         blend_color(theme_.card, theme_.accent, theme_.dark ? 0.18 : 0.10));
             }
             c.text(fonts_.body_strong, t.title,
                    RECT{ tx, row.top + s(8), std::max(tx + s(40), right_limit), row.top + s(30) },

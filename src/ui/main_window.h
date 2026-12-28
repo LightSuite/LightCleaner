@@ -292,10 +292,9 @@ public:
                      bool hovered = false);
     void paint_check_row(Canvas& c, RECT row, RECT box, const std::wstring& label, bool checked,
                          bool disabled = false);
+    int badge_width(Canvas& c, const std::wstring& text) const;
     void paint_badge(Canvas& c, int right_x, int mid_y, const std::wstring& text, COLORREF fg, COLORREF bg,
                      int* left_out = nullptr);
-    void paint_meta_label(Canvas& c, int right_x, int mid_y, const std::wstring& text, COLORREF color,
-                          int* left_out = nullptr);
     void paint_risk_badge(Canvas& c, int right_x, int mid_y, const Rule& rule);
     void paint_segmented(Canvas& c, const std::vector<RECT>& pills, const std::vector<std::wstring>& labels,
                          int active_idx, POINT mouse_pt);
