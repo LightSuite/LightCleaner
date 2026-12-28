@@ -9,6 +9,9 @@
   <a href="#building"><img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white" alt="C++17"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/LightSuite/LightCleaner?style=for-the-badge&color=blue" alt="MIT License"></a>
 </p>
+<p align="center">
+  <img src="docs/screenshots/demo.gif" alt="LightCleaner levels, expert tree and boost" width="640">
+</p>
 
 ## What it is
 
@@ -21,6 +24,16 @@ Deep cleaning should never sign you out of everything. LightCleaner classifies e
 ## Inspiration
 
 CCleaner + CCEnhancer, Microsoft PC Manager and Revo Uninstaller — rebuilt native, portable and safe by default.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/main.png" alt="LightCleaner clean page in Standard mode" width="820">
+</p>
+<p align="center">
+  <img src="docs/screenshots/collage.png" alt="Expert tree, Options window and Settings" width="900">
+  <img src="docs/screenshots/quick-panel.png" alt="LightCleaner tray quick panel" width="300">
+</p>
 
 ## Features
 
@@ -38,19 +51,6 @@ Run `LightCleaner-v<version>-win64-setup.exe` from [Releases](https://github.com
 ## Usage
 
 Analyze, review sizes, Clean. Close hides to the tray (`--minimized` starts there); single-click the tray icon for the quick panel (Boost card, Analyze, schedules, Open). Headless: `--auto-clean --profile "<name>" --quiet` and `--analyze --json <path>`.
-
-## Screenshots
-
-<p align="center">
-  <img src="docs/screenshots/demo.gif" alt="LightCleaner levels, expert tree and boost" width="820">
-</p>
-<p align="center">
-  <img src="docs/screenshots/main.png" alt="LightCleaner clean page in Standard mode" width="820">
-</p>
-<p align="center">
-  <img src="docs/screenshots/collage.png" alt="Expert tree, Options window and Settings" width="900">
-  <img src="docs/screenshots/quick-panel.png" alt="LightCleaner tray quick panel" width="300">
-</p>
 
 ## Compatibility
 
