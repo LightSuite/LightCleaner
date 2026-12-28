@@ -24,11 +24,13 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <objbase.h>
+#include <oleauto.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <initguid.h>
 #include <knownfolders.h>
+#include <taskschd.h>
 
 #include "app_icon.h"
 #include "app_version.h"
@@ -152,16 +154,33 @@ std::wstring default_install_dir()
     return join_ws(pf.empty() ? L"C:\\Program Files" : pf, L"LightCleaner");
 }
 
+// Shortcuts go to the all-users locations because LightCleaner installs for
+// all users; legacy per-user links from older builds are removed on update
+// and uninstall.
+std::wstring shortcut_path(REFKNOWNFOLDERID folder, const wchar_t* name)
+{
+    const std::wstring dir = known_folder(folder);
+    return dir.empty() ? std::wstring() : join_ws(dir, name);
+}
+
 std::wstring desktop_lnk()
 {
-    std::wstring dir = known_folder(FOLDERID_Desktop);
-    return join_ws(dir, L"LightCleaner.lnk");
+    return shortcut_path(FOLDERID_PublicDesktop, L"LightCleaner.lnk");
+}
+
+std::wstring desktop_lnk_legacy()
+{
+    return shortcut_path(FOLDERID_Desktop, L"LightCleaner.lnk");
 }
 
 std::wstring startmenu_lnk()
 {
-    std::wstring dir = known_folder(FOLDERID_Programs);
-    return join_ws(dir, L"LightCleaner.lnk");
+    return shortcut_path(FOLDERID_CommonPrograms, L"LightCleaner.lnk");
+}
+
+std::wstring startmenu_lnk_legacy()
+{
+    return shortcut_path(FOLDERID_Programs, L"LightCleaner.lnk");
 }
 
 bool is_elevated()
@@ -363,10 +382,22 @@ bool install_product(const std::wstring& dir, bool create_desktop, bool create_s
         if (!CopyFileW(self.c_str(), uninst.c_str(), FALSE))
             return fail(L"Could not install the uninstaller to " + uninst);
     }
-    if (create_desktop)
-        create_link(desktop_lnk(), exe, dir, L"LightCleaner - safe, fast Windows cleaner", exe);
-    if (create_startmenu)
-        create_link(startmenu_lnk(), exe, dir, L"LightCleaner - safe, fast Windows cleaner", exe);
+    if (create_desktop) {
+        const std::wstring lnk = desktop_lnk();
+        if (!lnk.empty() && create_link(lnk, exe, dir, L"LightCleaner - safe, fast Windows cleaner", exe)) {
+            const std::wstring legacy = desktop_lnk_legacy();
+            if (!legacy.empty() && lower_ws(legacy) != lower_ws(lnk))
+                delete_file_if_exists(legacy);
+        }
+    }
+    if (create_startmenu) {
+        const std::wstring lnk = startmenu_lnk();
+        if (!lnk.empty() && create_link(lnk, exe, dir, L"LightCleaner - safe, fast Windows cleaner", exe)) {
+            const std::wstring legacy = startmenu_lnk_legacy();
+            if (!legacy.empty() && lower_ws(legacy) != lower_ws(lnk))
+                delete_file_if_exists(legacy);
+        }
+    }
     if (elevated_allowed_system) {
         wchar_t date[16] = L"";
         SYSTEMTIME st{};
@@ -397,15 +428,121 @@ bool install_product(const std::wstring& dir, bool create_desktop, bool create_s
     return true;
 }
 
+bool is_own_task_name(const wchar_t* name)
+{
+    if (!name)
+        return false;
+    const wchar_t kAutostart[] = L"LightCleaner Autostart";
+    const wchar_t kCleanPrefix[] = L"LightCleaner Auto Clean - ";
+    return wcscmp(name, kAutostart) == 0 ||
+           wcsncmp(name, kCleanPrefix, std::size(kCleanPrefix) - 1) == 0;
+}
+
+HKEY open_uninstall_key()
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kUninstallKey, 0, KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS)
+        return nullptr;
+    return key;
+}
+
+std::wstring installed_dir_from_registry()
+{
+    const HKEY key = open_uninstall_key();
+    if (!key)
+        return std::wstring();
+    wchar_t buf[MAX_PATH * 4] = L"";
+    DWORD type = 0;
+    DWORD bytes = sizeof(buf) - sizeof(wchar_t);
+    std::wstring value;
+    if (RegQueryValueExW(key, L"InstallLocation", nullptr, &type, reinterpret_cast<BYTE*>(buf), &bytes) ==
+            ERROR_SUCCESS &&
+        type == REG_SZ) {
+        buf[(sizeof(buf) / sizeof(wchar_t)) - 1] = L'\0';
+        value = buf;
+    }
+    RegCloseKey(key);
+    return value;
+}
+
+// Removes LightCleaner's autostart and scheduled-clean tasks. Missing tasks
+// and unavailable Task Scheduler are not failures; a real delete denial is.
+bool delete_own_scheduled_tasks()
+{
+    ITaskService* service = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_TaskScheduler, nullptr, CLSCTX_INPROC_SERVER, IID_ITaskService,
+                                  reinterpret_cast<void**>(&service));
+    if (FAILED(hr) || !service)
+        return true;
+    VARIANT empty;
+    VariantInit(&empty);
+    hr = service->Connect(empty, empty, empty, empty);
+    if (FAILED(hr)) {
+        service->Release();
+        return true;
+    }
+    ITaskFolder* folder = nullptr;
+    BSTR root_path = SysAllocString(L"\\");
+    hr = root_path ? service->GetFolder(root_path, &folder) : E_OUTOFMEMORY;
+    if (root_path)
+        SysFreeString(root_path);
+    service->Release();
+    if (FAILED(hr) || !folder)
+        return true;
+
+    bool ok = true;
+    IRegisteredTaskCollection* tasks = nullptr;
+    hr = folder->GetTasks(0, &tasks);
+    if (SUCCEEDED(hr) && tasks) {
+        LONG count = 0;
+        tasks->get_Count(&count);
+        for (LONG i = 1; i <= count; ++i) {
+            VARIANT idx;
+            VariantInit(&idx);
+            idx.vt = VT_I4;
+            idx.lVal = i;
+            IRegisteredTask* task = nullptr;
+            if (FAILED(tasks->get_Item(idx, &task)) || !task)
+                continue;
+            BSTR name = nullptr;
+            if (SUCCEEDED(task->get_Name(&name)) && is_own_task_name(name)) {
+                BSTR target = SysAllocString(name);
+                if (!target || FAILED(folder->DeleteTask(target, 0)))
+                    ok = false;
+                if (target)
+                    SysFreeString(target);
+            }
+            if (name)
+                SysFreeString(name);
+            task->Release();
+        }
+        tasks->Release();
+    }
+    folder->Release();
+    return ok;
+}
+
 bool uninstall_cleanup(const std::wstring& dir, bool remove_data, bool remove_system, std::wstring& status)
 {
     close_running_app();
-    bool ok = true;
-    if (!delete_file_if_exists(desktop_lnk()) || !delete_file_if_exists(startmenu_lnk()))
-        ok = false;
+    bool files_ok = true;
+    auto remove_lnk = [&](const std::wstring& path) {
+        if (path.empty())
+            return;
+        if (!delete_file_if_exists(path))
+            files_ok = false;
+    };
+    remove_lnk(desktop_lnk());
+    remove_lnk(desktop_lnk_legacy());
+    remove_lnk(startmenu_lnk());
+    remove_lnk(startmenu_lnk_legacy());
     reg_delete_value(HKEY_CURRENT_USER, kRunKey, L"LightCleaner");
-    if (remove_system)
+    bool tasks_ok = true;
+    if (remove_system) {
+        if (!delete_own_scheduled_tasks())
+            tasks_ok = false;
         reg_delete_tree(HKEY_LOCAL_MACHINE, kUninstallKey);
+    }
     if (remove_data) {
         std::wstring appdata;
         wchar_t buf[MAX_PATH] = L"";
@@ -415,9 +552,14 @@ bool uninstall_cleanup(const std::wstring& dir, bool remove_data, bool remove_sy
             remove_dir_recursive(join_ws(appdata, L"LightCleaner"));
     }
     if (!dir.empty() && !remove_dir_recursive(dir))
-        ok = false;
-    status = ok ? L"LightCleaner was uninstalled." : L"Some files could not be removed; close LightCleaner and try again.";
-    return ok;
+        files_ok = false;
+    if (!files_ok)
+        status = L"Some files could not be removed; close LightCleaner and try again.";
+    else if (!tasks_ok)
+        status = L"LightCleaner was removed, but some scheduled tasks could not be deleted in Task Scheduler.";
+    else
+        status = L"LightCleaner was uninstalled.";
+    return files_ok && tasks_ok;
 }
 
 std::vector<std::wstring> split_args(const std::wstring& cmd)
@@ -439,7 +581,10 @@ bool spawn_temp_uninstaller(const std::wstring& dir, bool remove_data, bool no_s
 {
     wchar_t tmp[MAX_PATH] = L"";
     GetTempPathW(MAX_PATH, tmp);
-    const std::wstring temp_exe = join_ws(tmp, L"LightCleanerUninstall.exe");
+    wchar_t name[64] = L"";
+    swprintf(name, std::size(name), L"LightCleanerUninstall-%lu.exe",
+             static_cast<unsigned long>(GetCurrentProcessId()));
+    const std::wstring temp_exe = join_ws(tmp, name);
     const std::wstring self = module_path();
     if (lower_ws(self) != lower_ws(temp_exe)) {
         if (!CopyFileW(self.c_str(), temp_exe.c_str(), FALSE))
@@ -480,6 +625,54 @@ bool elevate_and_relaunch(const std::wstring& extra_args)
         return false;
     if (sei.hProcess)
         CloseHandle(sei.hProcess);
+    return true;
+}
+
+std::wstring quote_arg(const std::wstring& arg)
+{
+    if (!arg.empty() && arg.find_first_of(L" \t\"") == std::wstring::npos)
+        return arg;
+    std::wstring out = L"\"";
+    for (wchar_t c : arg) {
+        if (c == L'"')
+            out += L"\\\"";
+        else
+            out.append(1, c);
+    }
+    out += L'"';
+    return out;
+}
+
+// Unattended install/uninstall relaunches itself elevated and waits, so a
+// quiet uninstall from Settings/automation still removes Program Files, the
+// HKLM entry and scheduled tasks instead of failing silently.
+bool elevate_self_wait(DWORD& exit_code)
+{
+    const std::wstring self = module_path();
+    std::wstring params;
+    for (const std::wstring& a : split_args(GetCommandLineW())) {
+        if (!params.empty())
+            params.push_back(L' ');
+        params += quote_arg(a);
+    }
+    if (!params.empty())
+        params.push_back(L' ');
+    params += L"--elevated";
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = self.c_str();
+    sei.lpParameters = params.c_str();
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei) || !sei.hProcess)
+        return false;
+    WaitForSingleObject(sei.hProcess, INFINITE);
+    DWORD code = 1;
+    if (!GetExitCodeProcess(sei.hProcess, &code))
+        code = 1;
+    CloseHandle(sei.hProcess);
+    exit_code = code;
     return true;
 }
 
@@ -760,6 +953,8 @@ void do_uninstall(SetupState& st)
         std::wstring args = L"--uninstall";
         if (st.opt_remove_data)
             args += L" --remove-data";
+        if (!g_opt.dir_override.empty())
+            args += L" --dir \"" + g_opt.dir_override + L"\"";
         args += L" --auto";
         if (!elevate_and_relaunch(args)) {
             st.status = L"Administrator rights are required to uninstall.";
@@ -969,7 +1164,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     enable_dpi_awareness();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     g_opt = parse_options();
-    g_opt.elevated = g_opt.elevated || is_elevated();
+    const bool elevated_hint = g_opt.elevated;
+    g_opt.elevated = is_elevated();
 
     if (g_opt.uninstall_continue) {
         std::wstring status;
@@ -993,10 +1189,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     }
 
     if (g_opt.unattended) {
+        if (!g_opt.elevated && !g_opt.no_system) {
+            if (elevated_hint)
+                return 1;
+            DWORD child_code = 1;
+            return elevate_self_wait(child_code) ? static_cast<int>(child_code) : 1;
+        }
         if (g_opt.uninstall_mode) {
+            const std::wstring reg_dir = installed_dir_from_registry();
             const std::wstring dir = !g_opt.dir_override.empty() ? g_opt.dir_override
                                       : !g_opt.uninstall_dir.empty() ? g_opt.uninstall_dir
-                                                                     : default_install_dir();
+                                      : !reg_dir.empty() ? reg_dir
+                                                         : default_install_dir();
             close_running_app();
             return spawn_temp_uninstaller(dir, g_opt.uninstall_remove_data, g_opt.no_system) ? 0 : 1;
         }
@@ -1022,6 +1226,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     st->fonts = make_ui_fonts(st->dpi, 100);
     st->icon = create_themed_app_icon(st->theme, st->s(44));
     st->install_dir = g_opt.dir_override.empty() ? default_install_dir() : g_opt.dir_override;
+    if (st->mode == SetupState::Mode::Uninstall && g_opt.dir_override.empty()) {
+        const std::wstring reg_dir = installed_dir_from_registry();
+        if (!reg_dir.empty())
+            st->install_dir = reg_dir;
+    }
     if (st->mode == SetupState::Mode::Install) {
         st->installed_before = file_exists(join_ws(st->install_dir, L"LightCleaner.exe"));
         st->opt_desktop = !g_opt.no_desktop && !g_opt.no_shortcuts;

@@ -13,6 +13,9 @@ if ($running) {
 
 $cxxflags = @('-std=c++17','-O2','-Wall','-Wextra','-DUNICODE','-D_UNICODE','-D_WIN32_WINNT=0x0A00','-DWINVER=0x0A00','-Isrc','-Isrc\core','-Isrc\platform','-Isrc\ui')
 $ldlibs = @('-lgdiplus','-ldwrite','-lgdi32','-luser32','-lshell32','-lshlwapi','-lcomdlg32','-lcomctl32','-lole32','-loleaut32','-luuid','-ladvapi32','-ldwmapi','-ltaskschd')
+# Static GCC/C++ runtime *and* winpthread: a setup/portable exe must not depend on
+# MSYS2 runtime DLLs (libwinpthread-1.dll) being present on a clean Windows host.
+$ldstatic = @('-static','-static-libgcc','-static-libstdc++')
 
 $objDir = 'build\obj'
 New-Item -ItemType Directory -Force -Path $objDir | Out-Null
@@ -161,7 +164,7 @@ $exe = 'build\LightCleaner.exe'
 if ($guiOnlySources.Count -gt 0 -and (Test-NeedsLink $exe $guiObjects @('build\LightCleaner.res'))) {
     Write-Host '  LINK build\LightCleaner.exe'
     & g++ @cxxflags -municode -mwindows "-specs=$root\scripts\no-default-manifest.specs" `
-        -static-libgcc -static-libstdc++ -o $exe $guiObjects 'build\LightCleaner.res' @ldlibs
+        @ldstatic -o $exe $guiObjects 'build\LightCleaner.res' @ldlibs
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } elseif ($guiOnlySources.Count -gt 0) {
     Write-Host 'app up to date'
@@ -189,7 +192,7 @@ if (Test-Path $exe) {
 $testExe = 'build\LightCleaner-tests.exe'
 if ($testOnlySources.Count -gt 0 -and (Test-NeedsLink $testExe $testObjects @())) {
     Write-Host '  LINK build\LightCleaner-tests.exe'
-    & g++ @cxxflags -static-libgcc -static-libstdc++ -o $testExe $testObjects @ldlibs
+    & g++ @cxxflags @ldstatic -o $testExe $testObjects @ldlibs
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } elseif ($testOnlySources.Count -gt 0) {
     Write-Host 'tests up to date'
@@ -215,7 +218,7 @@ $renderObjects = $sharedObjects + $renderOnlyObjects + @((Get-ObjPath 'src\app_m
 $renderExe = 'build\LightCleaner-render.exe'
 if (Test-NeedsLink $renderExe $renderObjects @('build\LightCleaner.res')) {
     Write-Host '  LINK build\LightCleaner-render.exe'
-    & g++ @cxxflags "-specs=$root\scripts\no-default-manifest.specs" -static-libgcc -static-libstdc++ -o $renderExe $renderObjects 'build\LightCleaner.res' @ldlibs
+    & g++ @cxxflags "-specs=$root\scripts\no-default-manifest.specs" @ldstatic -o $renderExe $renderObjects 'build\LightCleaner.res' @ldlibs
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } else {
     Write-Host 'render up to date'
@@ -265,7 +268,7 @@ $setupExe = 'build\LightCleanerSetup.exe'
 if ($setupCompiled -or (Test-NeedsLink $setupExe (@($setupObj) + $setupUiObjs) @($setupRes))) {
     Write-Host '  LINK build\LightCleanerSetup.exe'
     & g++ @cxxflags -municode -mwindows "-specs=$root\scripts\no-default-manifest.specs" `
-        -static-libgcc -static-libstdc++ -o $setupExe $setupObj @setupUiObjs $setupRes @ldlibs
+        @ldstatic -o $setupExe $setupObj @setupUiObjs $setupRes @ldlibs
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } else {
     Write-Host 'setup up to date'
