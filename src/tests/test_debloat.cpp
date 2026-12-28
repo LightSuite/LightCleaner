@@ -142,6 +142,19 @@ void test_debloat()
                 safe_has_removal = true;
     }
     CHECK(!safe_has_removal);
+    const auto standard_preset = debloat_standard_preset();
+    CHECK(standard_preset.size() > debloat_safe_preset().size());
+    bool standard_has_removal = false;
+    bool standard_has_advanced = false;
+    for (const DebloatTweak* t : standard_preset) {
+        if (t->advanced)
+            standard_has_advanced = true;
+        for (const DebloatOp& op : t->ops)
+            if (op.kind == DebloatOpKind::AppxPackage || op.kind == DebloatOpKind::Command)
+                standard_has_removal = true;
+    }
+    CHECK(!standard_has_removal);
+    CHECK(standard_has_advanced);
 
     // No shared registry value or service between Optimize and Debloat (or
     // between rows of either catalog): each original has exactly one owner.

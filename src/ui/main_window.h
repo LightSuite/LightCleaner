@@ -24,6 +24,7 @@
 #include "../core/uninstall_logic.h"
 #include "../platform/task_scheduler.h"
 #include "../platform/uninstall.h"
+#include "../platform/update.h"
 #include "dialogs.h"
 #include "gfx.h"
 #include "scan_pool.h"
@@ -68,6 +69,7 @@ public:
     static constexpr UINT WM_APP_QUIT = WM_APP + 21;
     static constexpr UINT WM_APP_CLEAN = WM_APP + 41;
     static constexpr UINT WM_APP_TASK = WM_APP + 42;
+    static constexpr UINT WM_APP_UPDATE = WM_APP + 43;
 
     enum Page {
         PageClean = 0,
@@ -134,6 +136,7 @@ public:
         std::vector<RECT> opt_tweak_check{};
         RECT opt_summary{};
         RECT opt_btn_safe{};
+        RECT opt_btn_standard{};
         RECT opt_btn_revert{};
         RECT opt_btn_rebuild{};
         RECT opt_btn_explorer{};
@@ -146,6 +149,7 @@ public:
         std::vector<RECT> deb_check{};
         RECT deb_summary{};
         RECT deb_btn_safe{};
+        RECT deb_btn_standard{};
         RECT deb_btn_revert{};
         RECT deb_btn_explorer{};
         int deb_content_h = 0;
@@ -209,6 +213,8 @@ public:
         RECT set_card_cleaning{};
         RECT set_card_apps{};
         RECT set_card_db{};
+        RECT set_card_update{};
+        RECT set_update_btn{};
         RECT set_card_about{};
         RECT set_session_guard{};
         RECT set_recycle{};
@@ -227,6 +233,14 @@ public:
         RECT set_repo_link{};
         RECT set_about_link{};
         int settings_content_h = 0;
+    };
+
+    struct UpdateMessage {
+        int kind = 0; // 1 = check finished, 2 = download/install finished
+        bool ok = false;
+        bool installing = false;
+        UpdateCheckResult info;
+        std::wstring error;
     };
 
     struct ExpertRow {
@@ -360,6 +374,8 @@ public:
     void optimize_refresh_states();
     void optimize_toggle(size_t index);
     void optimize_apply_safe();
+    void optimize_apply_standard();
+    void optimize_preset_action(int level);
     void optimize_apply_tick();
     void optimize_revert_all();
     void optimize_rebuild_cache();
@@ -374,6 +390,8 @@ public:
     void debloat_refresh();
     void debloat_toggle(size_t index);
     void debloat_apply_safe();
+    void debloat_apply_standard();
+    void debloat_preset_action(int level);
     void debloat_apply_tick();
     void debloat_revert_all();
     void debloat_restart_explorer();
@@ -434,6 +452,10 @@ public:
     void settings_toggle_option(int which);
     void settings_import_rules(bool winapp3);
     void settings_open_rules_folder();
+    void settings_update_action();
+    void settings_start_update_check();
+    void settings_start_update_install();
+    void settings_on_update_message(std::unique_ptr<UpdateMessage> msg);
 
     // ---- app options dialog (app_options.cpp)
     void open_app_options_dialog(size_t group_index);
@@ -556,8 +578,10 @@ public:
     std::vector<bool> opt_applied_;
     std::vector<TuneSavedTweak> opt_saved_;
     bool opt_safe_preview_ = false;
+    int opt_preset_level_ = 0; // 1 safe, 2 standard
     std::vector<size_t> opt_safe_staged_;
     bool opt_apply_active_ = false;
+    int opt_apply_level_ = 0; // 1 safe, 2 standard
     std::vector<size_t> opt_apply_queue_;
     size_t opt_apply_pos_ = 0;
     int opt_apply_applied_ = 0;
@@ -572,8 +596,10 @@ public:
     std::vector<bool> deb_available_;
     std::vector<DebloatSavedTweak> deb_saved_;
     bool deb_safe_preview_ = false;
+    int deb_preset_level_ = 0; // 1 safe, 2 standard
     std::vector<size_t> deb_safe_staged_;
     bool deb_apply_active_ = false;
+    int deb_apply_level_ = 0; // 1 safe, 2 standard
     std::vector<size_t> deb_apply_queue_;
     size_t deb_apply_pos_ = 0;
     int deb_apply_applied_ = 0;
@@ -620,4 +646,8 @@ public:
 
     // settings page state
     int settings_scroll_ = 0;
+    enum class UpdateUiState { Idle, Checking, Available, Downloading, Installing, UpToDate, Error };
+    UpdateUiState update_state_ = UpdateUiState::Idle;
+    std::wstring update_status_;
+    UpdateCheckResult update_info_;
 };

@@ -11,6 +11,7 @@
 void MainWindow::optimize_load_state()
 {
     opt_safe_preview_ = false;
+    opt_preset_level_ = 0;
     opt_safe_staged_.clear();
     tune_state_load(opt_saved_);
     optimize_refresh_states();
@@ -37,24 +38,31 @@ void MainWindow::optimize_toggle(size_t index)
     const TuneTweak& t = tweaks[index];
     const bool applied = index < opt_applied_.size() && opt_applied_[index];
     if (opt_safe_preview_) {
+        const bool standard = opt_preset_level_ == 2;
         const bool known = find_saved_tweak(opt_saved_, t.id) != nullptr;
-        const bool safe_candidate = !t.advanced && !applied && !known;
-        if (safe_candidate) {
+        const bool candidate = !applied && !known && (standard || !t.advanced);
+        if (candidate) {
             auto it = std::find(opt_safe_staged_.begin(), opt_safe_staged_.end(), index);
             if (it == opt_safe_staged_.end())
                 opt_safe_staged_.push_back(index);
             else
                 opt_safe_staged_.erase(it);
             std::sort(opt_safe_staged_.begin(), opt_safe_staged_.end());
-            if (opt_safe_staged_.empty())
+            if (opt_safe_staged_.empty()) {
                 opt_safe_preview_ = false;
+                opt_preset_level_ = 0;
+            }
             set_status(opt_safe_staged_.empty()
-                           ? std::wstring(L"Safe selection cleared.")
+                           ? (standard ? std::wstring(L"Standard selection cleared.")
+                                       : std::wstring(L"Safe selection cleared."))
                            : std::to_wstring(opt_safe_staged_.size()) +
-                                 L" safe tweaks marked. Click Apply Safe to apply them.");
+                                 (standard
+                                      ? L" standard tweaks marked. Click Apply Standard to apply them."
+                                      : L" safe tweaks marked. Click Apply Safe to apply them."));
             return;
         }
         opt_safe_preview_ = false;
+        opt_preset_level_ = 0;
         opt_safe_staged_.clear();
     }
     if (!applied && t.advanced) {
@@ -111,8 +119,21 @@ void MainWindow::optimize_toggle(size_t index)
 
 void MainWindow::optimize_apply_safe()
 {
+    optimize_preset_action(1);
+}
+
+void MainWindow::optimize_apply_standard()
+{
+    optimize_preset_action(2);
+}
+
+void MainWindow::optimize_preset_action(int level)
+{
     const auto& tweaks = tune_catalog();
-    if (opt_safe_preview_ && !opt_safe_staged_.empty()) {
+    const int preset = level == 2 ? 2 : 1;
+    const wchar_t* preset_name = preset == 2 ? L"standard" : L"safe";
+    const wchar_t* apply_name = preset == 2 ? L"Standard" : L"Safe";
+    if (opt_safe_preview_ && opt_preset_level_ == preset && !opt_safe_staged_.empty()) {
         if (!lc_dev_mode() && !is_user_elevated()) {
             bool needs_admin = false;
             for (size_t i : opt_safe_staged_) {
@@ -121,7 +142,8 @@ void MainWindow::optimize_apply_safe()
                     needs_admin = true;
             }
             if (needs_admin) {
-                set_status(L"Run LightCleaner as administrator to apply the safe selection.");
+                set_status(std::wstring(L"Run LightCleaner as administrator to apply the ") + preset_name +
+                           L" selection.");
                 return;
             }
         }
@@ -132,9 +154,11 @@ void MainWindow::optimize_apply_safe()
         opt_apply_last_error_.clear();
         opt_apply_current_.clear();
         opt_safe_preview_ = false;
+        opt_preset_level_ = 0;
         opt_safe_staged_.clear();
+        opt_apply_level_ = preset;
         opt_apply_active_ = true;
-        set_status(L"Applying safe tweaks...", true);
+        set_status(std::wstring(L"Applying ") + preset_name + L" tweaks...", true);
         if (hwnd_)
             SetTimer(hwnd_, 6, 25, nullptr);
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -143,7 +167,7 @@ void MainWindow::optimize_apply_safe()
     std::vector<size_t> staged;
     for (size_t i = 0; i < tweaks.size(); ++i) {
         const TuneTweak& t = tweaks[i];
-        if (t.advanced)
+        if (preset == 1 && t.advanced)
             continue;
         const bool applied = i < opt_applied_.size() && opt_applied_[i];
         if (applied || find_saved_tweak(opt_saved_, t.id))
@@ -151,13 +175,17 @@ void MainWindow::optimize_apply_safe()
         staged.push_back(i);
     }
     if (staged.empty()) {
-        set_status(L"The safe optimize preset is already applied.");
+        opt_safe_preview_ = false;
+        opt_preset_level_ = 0;
+        opt_safe_staged_.clear();
+        set_status(std::wstring(L"The ") + preset_name + L" optimize preset is already applied.");
         return;
     }
     opt_safe_staged_ = std::move(staged);
     opt_safe_preview_ = true;
-    set_status(std::to_wstring(opt_safe_staged_.size()) +
-               L" safe tweaks marked. Review the checked rows, then click Apply Safe.");
+    opt_preset_level_ = preset;
+    set_status(std::to_wstring(opt_safe_staged_.size()) + L" " + preset_name +
+               L" tweaks marked. Review the checked rows, then click Apply " + apply_name + L".");
 }
 
 void MainWindow::optimize_apply_tick()
@@ -171,14 +199,16 @@ void MainWindow::optimize_apply_tick()
         opt_apply_active_ = false;
         opt_apply_current_.clear();
         optimize_refresh_states();
+        const std::wstring preset_name = opt_apply_level_ == 2 ? L"Standard" : L"Safe";
         if (opt_apply_failed_ == 0) {
-            set_status(L"Safe preset applied: " + std::to_wstring(opt_apply_applied_) +
+            set_status(preset_name + L" preset applied: " + std::to_wstring(opt_apply_applied_) +
                        L" tweaks.");
         } else {
-            set_status(L"Safe preset: " + std::to_wstring(opt_apply_applied_) + L" applied, " +
+            set_status(preset_name + L" preset: " + std::to_wstring(opt_apply_applied_) + L" applied, " +
                        std::to_wstring(opt_apply_failed_) + L" failed." +
                        (opt_apply_last_error_.empty() ? L"" : (L" " + opt_apply_last_error_)));
         }
+        opt_apply_level_ = 0;
         InvalidateRect(hwnd_, nullptr, FALSE);
     };
     if (opt_apply_pos_ >= opt_apply_queue_.size()) {
@@ -221,6 +251,7 @@ void MainWindow::optimize_revert_all()
     if (opt_apply_active_)
         return;
     opt_safe_preview_ = false;
+    opt_preset_level_ = 0;
     opt_safe_staged_.clear();
     if (opt_saved_.empty()) {
         set_status(L"Nothing to revert.");
@@ -402,8 +433,9 @@ void MainWindow::paint_optimize(Canvas& c)
         if (opt_apply_active_) {
             const size_t total = opt_apply_queue_.size();
             const size_t done = std::min(opt_apply_pos_, total);
-            std::wstring summary =
-                L"Applying safe tweaks " + std::to_wstring(done) + L"/" + std::to_wstring(total);
+            const std::wstring preset_name = opt_apply_level_ == 2 ? L"standard" : L"safe";
+            std::wstring summary = L"Applying " + preset_name + L" tweaks " + std::to_wstring(done) +
+                                   L"/" + std::to_wstring(total);
             if (!opt_apply_current_.empty())
                 summary += L" \u00B7 " + opt_apply_current_;
             c.text(fonts_.small_strong, summary,
@@ -422,12 +454,17 @@ void MainWindow::paint_optimize(Canvas& c)
                     : px0;
             if (fill > px0)
                 c.round_fill(px0, py, fill, py + s(4), s(2), theme_.accent);
-            paint_btn(c, lt_.opt_btn_safe, L"Applying...", ButtonKind::Neutral, false, true);
+            const bool standard_active = opt_apply_level_ == 2;
+            paint_btn(c, lt_.opt_btn_safe, standard_active ? L"Check Safe" : L"Applying...",
+                      ButtonKind::Neutral, false, true);
+            paint_btn(c, lt_.opt_btn_standard, standard_active ? L"Applying..." : L"Check Standard",
+                      ButtonKind::Neutral, false, true);
             paint_btn(c, lt_.opt_btn_revert, L"Revert all", ButtonKind::Neutral, false, true);
             paint_btn(c, lt_.opt_btn_rebuild, L"Rebuild caches", ButtonKind::Neutral, false, true);
             paint_btn(c, lt_.opt_btn_explorer, L"Restart Explorer", ButtonKind::Neutral, false, true);
         } else {
-            int safe_total = 0, safe_applied = 0, adv_total = 0, adv_applied = 0, pending = 0;
+            const size_t standard_total = tune_standard_preset().size();
+            int safe_total = 0, safe_applied = 0, standard_applied = 0, pending = 0;
             for (size_t i = 0; i < tweaks.size(); ++i) {
                 const TuneTweak& t = tweaks[i];
                 const bool applied = i < opt_applied_.size() && opt_applied_[i];
@@ -435,33 +472,44 @@ void MainWindow::paint_optimize(Canvas& c)
                     ++safe_total;
                     if (applied)
                         ++safe_applied;
-                } else {
-                    ++adv_total;
-                    if (applied)
-                        ++adv_applied;
                 }
+                if (applied)
+                    ++standard_applied;
                 if (!applied && find_saved_tweak(opt_saved_, t.id) != nullptr)
                     ++pending;
             }
             const bool preview = opt_safe_preview_ && !opt_safe_staged_.empty();
-            std::wstring summary = L"Safe " + std::to_wstring(safe_applied) + L"/" +
-                                   std::to_wstring(safe_total);
+            const bool safe_preview = preview && opt_preset_level_ == 1;
+            const bool standard_preview = preview && opt_preset_level_ == 2;
+            std::wstring summary;
             if (preview)
-                summary += L" \u00B7 Marked " + std::to_wstring(opt_safe_staged_.size());
-            else
-                summary += L" \u00B7 Adv " + std::to_wstring(adv_applied) + L"/" +
-                           std::to_wstring(adv_total);
-            summary += L" \u00B7 Pending " + std::to_wstring(pending);
+                summary = std::wstring(safe_preview ? L"Safe preview" : L"Standard preview") +
+                          L" \u00B7 Marked " + std::to_wstring(opt_safe_staged_.size());
+            else {
+                summary = L"Safe " + std::to_wstring(safe_applied) + L"/" +
+                          std::to_wstring(safe_total) + L" \u00B7 Std " +
+                          std::to_wstring(standard_applied) + L"/" +
+                          std::to_wstring(standard_total);
+                if (pending > 0)
+                    summary += L" \u00B7 Pending " + std::to_wstring(pending);
+            }
             c.text(fonts_.small_strong, summary,
                    RECT{ bar.left + pad_x, bar.top, lt_.opt_btn_safe.left - s(12), bar.bottom },
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                    pending > 0 ? theme_.warn : theme_.text);
             const std::wstring safe_label =
-                preview ? (L"Apply Safe (" + std::to_wstring(opt_safe_staged_.size()) + L")")
-                        : L"Check Safe";
+                safe_preview ? (L"Apply Safe (" + std::to_wstring(opt_safe_staged_.size()) + L")")
+                             : L"Check Safe";
             paint_btn(c, lt_.opt_btn_safe, safe_label,
-                      preview ? ButtonKind::Accent : ButtonKind::Neutral,
+                      safe_preview ? ButtonKind::Accent : ButtonKind::Neutral,
                       rect_contains(lt_.opt_btn_safe, mouse_));
+            const std::wstring standard_label =
+                standard_preview
+                    ? (L"Apply Standard (" + std::to_wstring(opt_safe_staged_.size()) + L")")
+                    : L"Check Standard";
+            paint_btn(c, lt_.opt_btn_standard, standard_label,
+                      standard_preview ? ButtonKind::Accent : ButtonKind::Neutral,
+                      rect_contains(lt_.opt_btn_standard, mouse_));
             paint_btn(c, lt_.opt_btn_revert, L"Revert all", ButtonKind::Neutral,
                       rect_contains(lt_.opt_btn_revert, mouse_), opt_saved_.empty());
             paint_btn(c, lt_.opt_btn_rebuild, L"Rebuild caches", ButtonKind::Neutral,
@@ -508,6 +556,10 @@ bool MainWindow::mouse_optimize_down(POINT pt)
             optimize_toggle(i);
             return true;
         }
+    }
+    if (rect_contains(lt_.opt_btn_standard, pt)) {
+        optimize_apply_standard();
+        return true;
     }
     if (rect_contains(lt_.opt_btn_safe, pt)) {
         optimize_apply_safe();

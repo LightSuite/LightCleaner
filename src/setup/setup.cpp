@@ -359,6 +359,134 @@ void close_running_app()
         Sleep(100);
 }
 
+bool ensure_launch_task(const std::wstring& exe, const std::wstring& workdir)
+{
+    ITaskService* service = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_TaskScheduler, nullptr, CLSCTX_INPROC_SERVER, IID_ITaskService,
+                                  reinterpret_cast<void**>(&service));
+    if (FAILED(hr) || !service)
+        return false;
+    VARIANT empty;
+    VariantInit(&empty);
+    hr = service->Connect(empty, empty, empty, empty);
+    if (FAILED(hr)) {
+        service->Release();
+        return false;
+    }
+    ITaskFolder* folder = nullptr;
+    BSTR root_path = SysAllocString(L"\\");
+    hr = root_path ? service->GetFolder(root_path, &folder) : E_OUTOFMEMORY;
+    if (root_path)
+        SysFreeString(root_path);
+    if (FAILED(hr) || !folder) {
+        service->Release();
+        return false;
+    }
+    ITaskDefinition* def = nullptr;
+    hr = service->NewTask(0, &def);
+    service->Release();
+    if (FAILED(hr) || !def) {
+        folder->Release();
+        return false;
+    }
+    auto finish = [&](bool result) {
+        if (def)
+            def->Release();
+        if (folder)
+            folder->Release();
+        return result;
+    };
+
+    IPrincipal* principal = nullptr;
+    if (SUCCEEDED(def->get_Principal(&principal)) && principal) {
+        principal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN);
+        principal->put_RunLevel(TASK_RUNLEVEL_HIGHEST);
+        principal->Release();
+    }
+    ITaskSettings* settings = nullptr;
+    if (SUCCEEDED(def->get_Settings(&settings)) && settings) {
+        settings->put_Enabled(VARIANT_TRUE);
+        settings->put_AllowDemandStart(VARIANT_TRUE);
+        settings->put_DisallowStartIfOnBatteries(VARIANT_FALSE);
+        settings->put_StopIfGoingOnBatteries(VARIANT_FALSE);
+        settings->put_StartWhenAvailable(VARIANT_TRUE);
+        settings->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW);
+        BSTR no_limit = SysAllocString(L"PT0S");
+        if (no_limit) {
+            settings->put_ExecutionTimeLimit(no_limit);
+            SysFreeString(no_limit);
+        }
+        settings->Release();
+    }
+    IActionCollection* actions = nullptr;
+    if (FAILED(def->get_Actions(&actions)) || !actions)
+        return finish(false);
+    IAction* action = nullptr;
+    hr = actions->Create(TASK_ACTION_EXEC, &action);
+    actions->Release();
+    if (FAILED(hr) || !action)
+        return finish(false);
+    IExecAction* exec = nullptr;
+    hr = action->QueryInterface(IID_IExecAction, reinterpret_cast<void**>(&exec));
+    action->Release();
+    if (FAILED(hr) || !exec)
+        return finish(false);
+    BSTR path = SysAllocString(exe.c_str());
+    if (path) {
+        exec->put_Path(path);
+        SysFreeString(path);
+    }
+    BSTR args = SysAllocString(L"--elevated-launch");
+    if (args) {
+        exec->put_Arguments(args);
+        SysFreeString(args);
+    }
+    if (!workdir.empty()) {
+        BSTR wd = SysAllocString(workdir.c_str());
+        if (wd) {
+            exec->put_WorkingDirectory(wd);
+            SysFreeString(wd);
+        }
+    }
+    exec->Release();
+
+    BSTR task_name = SysAllocString(L"LightCleaner Launch");
+    if (!task_name)
+        return finish(false);
+    folder->DeleteTask(task_name, 0);
+    VARIANT user;
+    VARIANT password;
+    VARIANT sddl;
+    VariantInit(&user);
+    VariantInit(&password);
+    VariantInit(&sddl);
+    IRegisteredTask* registered = nullptr;
+    hr = folder->RegisterTaskDefinition(task_name, def, TASK_CREATE_OR_UPDATE, user, password,
+                                        TASK_LOGON_INTERACTIVE_TOKEN, sddl, &registered);
+    if (FAILED(hr)) {
+        wchar_t user_buf[256] = L"";
+        DWORD user_len = 256;
+        if (GetUserNameW(user_buf, &user_len)) {
+            VARIANT named_user;
+            VariantInit(&named_user);
+            named_user.vt = VT_BSTR;
+            named_user.bstrVal = SysAllocString(user_buf);
+            if (named_user.bstrVal) {
+                VariantInit(&password);
+                VariantInit(&sddl);
+                hr = folder->RegisterTaskDefinition(task_name, def, TASK_CREATE_OR_UPDATE, named_user,
+                                                    password, TASK_LOGON_INTERACTIVE_TOKEN, sddl,
+                                                    &registered);
+                VariantClear(&named_user);
+            }
+        }
+    }
+    if (registered)
+        registered->Release();
+    SysFreeString(task_name);
+    return finish(SUCCEEDED(hr));
+}
+
 bool install_product(const std::wstring& dir, bool create_desktop, bool create_startmenu,
                      bool elevated_allowed_system, std::wstring& status, bool& error)
 {
@@ -399,6 +527,7 @@ bool install_product(const std::wstring& dir, bool create_desktop, bool create_s
         }
     }
     if (elevated_allowed_system) {
+        ensure_launch_task(exe, dir);
         wchar_t date[16] = L"";
         SYSTEMTIME st{};
         GetLocalTime(&st);
@@ -433,8 +562,9 @@ bool is_own_task_name(const wchar_t* name)
     if (!name)
         return false;
     const wchar_t kAutostart[] = L"LightCleaner Autostart";
+    const wchar_t kLaunch[] = L"LightCleaner Launch";
     const wchar_t kCleanPrefix[] = L"LightCleaner Auto Clean - ";
-    return wcscmp(name, kAutostart) == 0 ||
+    return wcscmp(name, kAutostart) == 0 || wcscmp(name, kLaunch) == 0 ||
            wcsncmp(name, kCleanPrefix, std::size(kCleanPrefix) - 1) == 0;
 }
 
@@ -1209,6 +1339,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         bool error = false;
         const bool ok = install_product(dir, !g_opt.no_shortcuts, !g_opt.no_shortcuts,
                                         !g_opt.no_system && g_opt.elevated, status, error);
+        if (ok && !g_opt.no_launch)
+            launch_app_after_install(join_ws(dir, L"LightCleaner.exe"));
         return ok ? 0 : 1;
     }
 

@@ -16,6 +16,7 @@
 #include "app_version.h"
 #include "auto_clean.h"
 #include "platform/storage.h"
+#include "platform/task_scheduler.h"
 #include "platform/util.h"
 #include "text.h"
 #include "ui/main_window.h"
@@ -184,6 +185,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
                 dev_root_arg = argv[++i];
             } else if (arg == L"--relaunch-elevated") {
                 relaunch_attempted = true;
+            } else if (arg == L"--elevated-launch") {
+                relaunch_attempted = true;
             }
         }
         LocalFree(argv);
@@ -260,17 +263,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 
     // Production GUI runs elevated by default so machine-wide cleaning,
     // schedules and Optimize tweaks are usable without manual "Run as
-    // administrator". DEV never takes this path.
+    // administrator". The installer registers an on-demand elevated launch
+    // task; starting it avoids a UAC prompt on every launch. If the task is
+    // missing or stale, fall back to a one-time runas relaunch. DEV never
+    // takes this path.
     if (!dev_mode) {
-        HWND existing = FindWindowW(MainWindow::class_name(), nullptr);
-        if (existing) {
-            if (!start_silent) {
-                if (IsIconic(existing))
-                    ShowWindow(existing, SW_RESTORE);
-                PostMessageW(existing, MainWindow::WM_APP_SHOW, 0, 0);
-            }
-            return 0;
-        }
         if (!is_user_elevated()) {
             if (relaunch_attempted) {
                 MessageBoxW(nullptr,
@@ -280,9 +277,30 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
                             L"LightCleaner", MB_ICONERROR | MB_OK);
                 return 1;
             }
+            std::wstring task_error;
+            if (task_launch_run(exe_path(), task_error))
+                return 0;
+            HWND existing = FindWindowW(MainWindow::class_name(), nullptr);
+            if (existing) {
+                if (!start_silent) {
+                    if (IsIconic(existing))
+                        ShowWindow(existing, SW_RESTORE);
+                    PostMessageW(existing, MainWindow::WM_APP_SHOW, 0, 0);
+                }
+                return 0;
+            }
             if (relaunch_elevated(start_minimized, start_silent))
                 return 0;
             return 1;
+        }
+        HWND existing = FindWindowW(MainWindow::class_name(), nullptr);
+        if (existing) {
+            if (!start_silent) {
+                if (IsIconic(existing))
+                    ShowWindow(existing, SW_RESTORE);
+                PostMessageW(existing, MainWindow::WM_APP_SHOW, 0, 0);
+            }
+            return 0;
         }
     }
 

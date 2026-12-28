@@ -882,3 +882,93 @@ bool task_open_in_windows(const std::wstring& profile_name)
     HINSTANCE inst = ShellExecuteW(nullptr, L"open", L"taskschd.msc", nullptr, nullptr, SW_SHOWNORMAL);
     return reinterpret_cast<INT_PTR>(inst) > 32;
 }
+
+bool task_launch_run(const std::wstring& exe_path, std::wstring& error)
+{
+    error.clear();
+    if (lc_dev_mode()) {
+        error = L"Disabled in DEV mode.";
+        return false;
+    }
+    if (exe_path.empty()) {
+        error = L"Executable path is empty.";
+        return false;
+    }
+    ComPtr<ITaskService> service;
+    ComPtr<ITaskFolder> folder;
+    if (!get_root_folder(service, folder, error))
+        return false;
+    Bstr task_name(L"LightCleaner Launch");
+    if (!task_name.valid()) {
+        error = L"Out of memory.";
+        return false;
+    }
+    ComPtr<IRegisteredTask> task;
+    HRESULT hr = folder->GetTask(task_name, &task.p);
+    if (FAILED(hr) || !task.p) {
+        error = is_not_found(hr) ? L"The elevated launch task is not installed."
+                                  : L"Could not open the elevated launch task: " +
+                                        hresult_text(FAILED(hr) ? hr : E_FAIL);
+        return false;
+    }
+
+    ComPtr<ITaskDefinition> def;
+    hr = task.p->get_Definition(&def.p);
+    if (FAILED(hr) || !def.p) {
+        error = L"Could not read the elevated launch task: " + hresult_text(FAILED(hr) ? hr : E_FAIL);
+        return false;
+    }
+    ComPtr<IPrincipal> principal;
+    if (FAILED(def.p->get_Principal(&principal.p)) || !principal.p) {
+        error = L"Could not validate the elevated launch task principal.";
+        return false;
+    }
+    TASK_RUNLEVEL_TYPE level = TASK_RUNLEVEL_LUA;
+    if (FAILED(principal.p->get_RunLevel(&level)) || level != TASK_RUNLEVEL_HIGHEST) {
+        error = L"The elevated launch task is not set to highest privileges.";
+        return false;
+    }
+    ComPtr<IActionCollection> actions;
+    if (FAILED(def.p->get_Actions(&actions.p)) || !actions.p) {
+        error = L"Could not validate the elevated launch task action.";
+        return false;
+    }
+    LONG count = 0;
+    actions.p->get_Count(&count);
+    bool matched = false;
+    for (LONG i = 1; i <= count && !matched; ++i) {
+        ComPtr<IAction> action;
+        if (FAILED(actions.p->get_Item(i, &action.p)) || !action.p)
+            continue;
+        ComPtr<IExecAction> exec;
+        if (FAILED(action.p->QueryInterface(IID_IExecAction, reinterpret_cast<void**>(&exec.p))) || !exec.p)
+            continue;
+        BSTR path = nullptr;
+        BSTR args = nullptr;
+        if (SUCCEEDED(exec.p->get_Path(&path)) && path && SUCCEEDED(exec.p->get_Arguments(&args))) {
+            const std::wstring task_path = path;
+            const std::wstring task_args = args ? args : L"";
+            if (task_args.find(L"--elevated-launch") != std::wstring::npos &&
+                _wcsicmp(task_path.c_str(), exe_path.c_str()) == 0)
+                matched = true;
+        }
+        if (path)
+            SysFreeString(path);
+        if (args)
+            SysFreeString(args);
+    }
+    if (!matched) {
+        error = L"The elevated launch task points at a different executable.";
+        return false;
+    }
+
+    VARIANT params;
+    VariantInit(&params);
+    ComPtr<IRunningTask> running;
+    hr = task.p->Run(params, &running.p);
+    if (FAILED(hr)) {
+        error = L"Could not start the elevated launch task: " + hresult_text(hr);
+        return false;
+    }
+    return true;
+}

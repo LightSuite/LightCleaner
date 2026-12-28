@@ -405,7 +405,7 @@ void text_release_render_target(IDWriteBitmapRenderTarget* target)
 
 void text_draw(IDWriteBitmapRenderTarget* target, HDC canvas_dc, int canvas_width,
                int canvas_height, const UiFont& font, const std::wstring& value,
-               const RECT& rect, UINT format, COLORREF color)
+               const RECT& rect, UINT format, COLORREF color, const RECT* clip)
 {
     if (!target || !g_factory || !g_rendering_params || !canvas_dc || value.empty())
         return;
@@ -520,6 +520,12 @@ void text_draw(IDWriteBitmapRenderTarget* target, HDC canvas_dc, int canvas_widt
     int box_top = std::clamp(rect_top + layout_entry.rel_top, 0, canvas_height);
     int box_right = std::clamp(rect_left + layout_entry.rel_right, 0, canvas_width);
     int box_bottom = std::clamp(rect_top + layout_entry.rel_bottom, 0, canvas_height);
+    if (clip) {
+        box_left = std::max(box_left, static_cast<int>(clip->left));
+        box_top = std::max(box_top, static_cast<int>(clip->top));
+        box_right = std::min(box_right, static_cast<int>(clip->right));
+        box_bottom = std::min(box_bottom, static_cast<int>(clip->bottom));
+    }
     if (box_right <= box_left || box_bottom <= box_top)
         return;
 

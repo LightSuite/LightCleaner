@@ -64,6 +64,8 @@ struct TuneTweak {
 
 // Curated, reversible tweaks that keep Windows' default visuals and previews.
 const std::vector<TuneTweak>& tune_catalog();
+// Level 2 preset: every reversible tweak in the catalog (safe + advanced).
+std::vector<const TuneTweak*> tune_standard_preset();
 const TuneTweak* find_tune(const std::wstring& id);
 std::wstring tune_category_label(TuneCategory category);
 bool tune_op_is_satisfied(const TuneOp& op, const TuneValue& current);

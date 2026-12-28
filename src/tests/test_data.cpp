@@ -12,6 +12,7 @@
 #include "startup_logic.h"
 #include "test_util.h"
 #include "uninstall_logic.h"
+#include "update.h"
 
 namespace {
 
@@ -985,4 +986,38 @@ void test_data()
     test_report();
     test_startup();
     test_uninstall();
+
+    CHECK(compare_versions(L"v1.7.0", L"1.6.1") > 0);
+    CHECK(compare_versions(L"1.6.1", L"v1.6.1") == 0);
+    CHECK(compare_versions(L"1.6.0", L"1.6.1") < 0);
+    int maj = 0, min = 0, pat = 0;
+    CHECK(parse_version_int(L"v1.7.2-beta", maj, min, pat) && maj == 1 && min == 7 && pat == 2);
+    CHECK(!parse_version_int(L"banana", maj, min, pat));
+
+    const std::wstring release_json =
+        L"{\"tag_name\":\"v1.8.0\","
+        L"\"html_url\":\"https://github.com/LightSuite/LightCleaner/releases/tag/v1.8.0\","
+        L"\"assets\":["
+        L"{\"name\":\"LightCleaner-v1.8.0-win64-setup.exe\","
+        L"\"browser_download_url\":\"https://github.com/LightSuite/LightCleaner/releases/download/v1.8.0/LightCleaner-v1.8.0-win64-setup.exe\","
+        L"\"size\":123},"
+        L"{\"name\":\"LightCleaner-v1.8.0-win64-setup.exe.sha256\","
+        L"\"browser_download_url\":\"https://github.com/LightSuite/LightCleaner/releases/download/v1.8.0/LightCleaner-v1.8.0-win64-setup.exe.sha256\"}]}";
+    const UpdateReleaseInfo rel =
+        parse_latest_release_json(release_json, L"https://github.com/LightSuite/LightCleaner/releases/");
+    CHECK(rel.valid);
+    CHECK(rel.tag == L"v1.8.0");
+    const UpdateAsset* setup_asset = pick_setup_asset(rel);
+    CHECK(setup_asset != nullptr && setup_asset->size == 123);
+    if (setup_asset) {
+        const UpdateAsset* sum = find_checksum_asset(rel, *setup_asset);
+        CHECK(sum != nullptr && sum->name == L"LightCleaner-v1.8.0-win64-setup.exe.sha256");
+        CHECK(is_allowed_update_url(setup_asset->url));
+    }
+    CHECK(!is_allowed_update_url(L"https://evil.example/LightCleaner.exe"));
+    const std::wstring hex64 = L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    CHECK(extract_sha256_hex(hex64 + L"  file.exe") == hex64);
+    CHECK(sha256_equal_hex(hex64, hex64));
+    CHECK(!sha256_equal_hex(hex64, L"1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+    CHECK(!parse_latest_release_json(L"{\"tag_name\":\"v9\"}", L"https://github.com/LightSuite/LightCleaner/releases/").valid);
 }

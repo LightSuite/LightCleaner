@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <commdlg.h>
+#include <thread>
 
 #include "../app_version.h"
 #include "../core/session_guard.h"
 #include "../platform/shell_integration.h"
 #include "../platform/startup.h"
 #include "../platform/storage.h"
+#include "../platform/update.h"
 #include "../platform/util.h"
 
 void MainWindow::settings_toggle_option(int which)
@@ -95,6 +97,100 @@ void MainWindow::settings_toggle_option(int which)
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void MainWindow::settings_update_action()
+{
+    if (update_state_ == UpdateUiState::Checking || update_state_ == UpdateUiState::Downloading ||
+        update_state_ == UpdateUiState::Installing)
+        return;
+    if (lc_dev_mode()) {
+        update_state_ = UpdateUiState::Error;
+        update_status_ = L"Updates are disabled in DEV mode.";
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
+    if (update_state_ == UpdateUiState::Available && update_info_.ok)
+        settings_start_update_install();
+    else
+        settings_start_update_check();
+}
+
+void MainWindow::settings_start_update_check()
+{
+    update_state_ = UpdateUiState::Checking;
+    update_status_ = L"Checking GitHub for the latest release...";
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    HWND hwnd = hwnd_;
+    std::thread([hwnd]() {
+        auto* msg = new UpdateMessage();
+        msg->kind = 1;
+        UpdateCheckResult info;
+        msg->ok = update_check_latest(LIGHTCLEANER_VERSION_WIDE, info);
+        msg->info = info;
+        if (!msg->ok)
+            msg->error = info.error;
+        if (!PostMessageW(hwnd, MainWindow::WM_APP_UPDATE, 1, reinterpret_cast<LPARAM>(msg)))
+            delete msg;
+    }).detach();
+}
+
+void MainWindow::settings_start_update_install()
+{
+    if (!update_info_.ok || !update_info_.update_available)
+        return;
+    update_state_ = UpdateUiState::Downloading;
+    update_status_ = L"Downloading and verifying the update...";
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    HWND hwnd = hwnd_;
+    const UpdateCheckResult info = update_info_;
+    std::thread([hwnd, info]() {
+        auto* msg = new UpdateMessage();
+        msg->kind = 2;
+        std::wstring setup_path;
+        std::wstring error;
+        if (!update_download_verified(info, setup_path, error)) {
+            msg->ok = false;
+            msg->error = error;
+        } else if (!update_launch_installer(setup_path, error)) {
+            msg->ok = false;
+            msg->error = error;
+        } else {
+            msg->ok = true;
+            msg->installing = true;
+        }
+        if (!PostMessageW(hwnd, MainWindow::WM_APP_UPDATE, 2, reinterpret_cast<LPARAM>(msg)))
+            delete msg;
+    }).detach();
+}
+
+void MainWindow::settings_on_update_message(std::unique_ptr<UpdateMessage> msg)
+{
+    if (!msg)
+        return;
+    if (msg->kind == 1) {
+        if (!msg->ok) {
+            update_state_ = UpdateUiState::Error;
+            update_status_ = msg->error.empty() ? L"Could not check for updates." : msg->error;
+        } else if (!msg->info.update_available) {
+            update_state_ = UpdateUiState::UpToDate;
+            update_info_ = UpdateCheckResult{};
+            update_status_ = L"LightCleaner v" LIGHTCLEANER_VERSION_WIDE L" is up to date.";
+        } else {
+            update_state_ = UpdateUiState::Available;
+            update_info_ = msg->info;
+            update_status_ = L"Version " + msg->info.latest_version + L" is available.";
+        }
+    } else {
+        if (!msg->ok) {
+            update_state_ = UpdateUiState::Error;
+            update_status_ = msg->error.empty() ? L"Could not install the update." : msg->error;
+        } else {
+            update_state_ = UpdateUiState::Installing;
+            update_status_ = L"Update verified. Installing; LightCleaner will restart.";
+        }
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void MainWindow::settings_import_rules(bool winapp3)
 {
     wchar_t file[1024] = L"";
@@ -156,21 +252,19 @@ void MainWindow::paint_settings(Canvas& c)
     const int head_h = s(36);
     const int row_h = s(56);
     const int pad_x = s(18);
+    c.set_clip(view.left, view.top, view.right, view.bottom);
 
-    // Draws the card only when it is fully inside the viewport; partially
-    // visible cards are clipped as plain background so text never bleeds into
-    // the header or neighbouring cards while scrolling.
+    // Cards paint their full content; the viewport clip above keeps partially
+    // visible cards clipped at the scroll edges instead of rendering blank
+    // chunks or bleeding into the header/footer.
     auto begin_card = [&](RECT card, const wchar_t* header) -> bool {
         if (card.bottom <= view.top || card.top >= view.bottom)
             return false;
-        RECT clipped{ card.left, std::max(card.top, view.top), card.right, std::min(card.bottom, view.bottom) };
-        c.boxed(clipped.left, clipped.top, clipped.right, clipped.bottom, s(8), theme_.card, theme_.border);
-        const bool fully_visible = card.top >= view.top && card.bottom <= view.bottom;
-        if (fully_visible) {
-            c.text(fonts_.section, header, RECT{ card.left + pad_x, card.top + s(10), card.right - pad_x, card.top + s(28) },
-                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
-        }
-        return fully_visible;
+        c.boxed(card.left, card.top, card.right, card.bottom, s(8), theme_.card, theme_.border);
+        c.text(fonts_.section, header,
+               RECT{ card.left + pad_x, card.top + s(10), card.right - pad_x, card.top + s(28) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
+        return true;
     };
 
     auto option_row = [&](RECT card, RECT box, const wchar_t* title, const wchar_t* desc, bool checked,
@@ -287,6 +381,47 @@ void MainWindow::paint_settings(Canvas& c)
         info_row(L"Winapp3.ini", w3);
     }
 
+    // ---- Updates ----------------------------------------------------------
+    if (begin_card(lt_.set_card_update, L"UPDATES")) {
+        const RECT card = lt_.set_card_update;
+        const int tx = card.left + pad_x;
+        const int tx1 = std::max(tx + s(40), static_cast<int>(lt_.set_update_btn.left) - s(12));
+        const int ty = card.top + head_h;
+        c.text(fonts_.body_strong, L"LightCleaner updates",
+               RECT{ tx, ty + s(8), tx1, ty + s(28) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
+        const std::wstring default_status =
+            L"Current version v" LIGHTCLEANER_VERSION_WIDE L". Check GitHub for the latest release.";
+        const std::wstring& desc = update_status_.empty() ? default_status : update_status_;
+        c.text(fonts_.small, desc, RECT{ tx, ty + s(27), tx1, ty + s(47) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+               update_state_ == UpdateUiState::Error ? theme_.bad : theme_.text2);
+
+        std::wstring btn_label = L"Check for updates";
+        bool busy = false;
+        switch (update_state_) {
+        case UpdateUiState::Checking:
+            btn_label = L"Checking...";
+            busy = true;
+            break;
+        case UpdateUiState::Downloading:
+            btn_label = L"Downloading...";
+            busy = true;
+            break;
+        case UpdateUiState::Installing:
+            btn_label = L"Installing...";
+            busy = true;
+            break;
+        case UpdateUiState::Available:
+            btn_label = L"Download & install";
+            break;
+        default:
+            break;
+        }
+        paint_btn(c, lt_.set_update_btn, btn_label, ButtonKind::Accent,
+                  rect_contains(lt_.set_update_btn, mouse_), busy);
+    }
+
     // ---- About & credits --------------------------------------------------
     if (begin_card(lt_.set_card_about, L"ABOUT")) {
         const RECT card = lt_.set_card_about;
@@ -312,6 +447,7 @@ void MainWindow::paint_settings(Canvas& c)
     }
 
     // ---- Scrollbar --------------------------------------------------------
+    c.clear_clip();
     const int view_h = std::max(1, static_cast<int>(view.bottom - view.top));
     if (lt_.settings_content_h > view_h) {
         const bool hover = rect_contains(RECT{ view.right - s(20), view.top, view.right, view.bottom }, mouse_);
@@ -332,12 +468,13 @@ bool MainWindow::mouse_settings_down(POINT pt)
         }
         return true;
     }
-    // Hits mirror paint visibility (same predicate as begin_card): a card that
-    // is partly scrolled out of the viewport paints only its clipped box, so
-    // none of its rows/steppers/buttons/links may react to clicks.
+    // Hits mirror paint visibility: the viewport clips partial cards, so a
+    // point outside the viewport must never hit scrolled-out rows/buttons.
     const RECT view = lt_.set_card;
+    if (!rect_contains(view, pt))
+        return false;
     auto card_visible = [&](RECT card) {
-        return card.top >= view.top && card.bottom <= view.bottom;
+        return card.bottom > view.top && card.top < view.bottom;
     };
     // Option rows: any click inside the row toggles its checkbox.
     auto hit_row = [&](RECT card, RECT box) {
@@ -400,6 +537,10 @@ bool MainWindow::mouse_settings_down(POINT pt)
     }
     if (card_visible(lt_.set_card_db) && rect_contains(lt_.set_open_rules, pt)) {
         settings_open_rules_folder();
+        return true;
+    }
+    if (card_visible(lt_.set_card_update) && rect_contains(lt_.set_update_btn, pt)) {
+        settings_update_action();
         return true;
     }
     if (card_visible(lt_.set_card_about) && rect_contains(lt_.set_repo_link, pt)) {

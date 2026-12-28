@@ -571,6 +571,16 @@ const std::vector<TuneTweak>& tune_catalog()
     return kCatalog;
 }
 
+std::vector<const TuneTweak*> tune_standard_preset()
+{
+    std::vector<const TuneTweak*> out;
+    for (const TuneTweak& t : tune_catalog()) {
+        if (!t.ops.empty())
+            out.push_back(&t);
+    }
+    return out;
+}
+
 const TuneTweak* find_tune(const std::wstring& id)
 {
     for (const TuneTweak& t : tune_catalog()) {

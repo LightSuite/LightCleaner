@@ -160,6 +160,7 @@ bool Canvas::begin(HDC target, int width, int height, COLORREF background, int d
     ox_ = origin_x;
     oy_ = origin_y;
     dpi_ = dpi > 0 ? dpi : 96;
+    has_clip_ = false;
 
     ThreadSurfaceCache& cache = thread_cache();
     if (!cache.in_use) {
@@ -224,12 +225,29 @@ void Canvas::discard()
     cleanup();
 }
 
+void Canvas::set_clip(int l, int t, int r, int b)
+{
+    clip_ = RECT{ l - ox_, t - oy_, r - ox_, b - oy_ };
+    has_clip_ = true;
+}
+
+void Canvas::clear_clip()
+{
+    has_clip_ = false;
+}
+
 void Canvas::fill_rect(int l, int t, int r, int b, COLORREF color)
 {
     l -= ox_;
     t -= oy_;
     r -= ox_;
     b -= oy_;
+    if (has_clip_) {
+        l = std::max(l, static_cast<int>(clip_.left));
+        t = std::max(t, static_cast<int>(clip_.top));
+        r = std::min(r, static_cast<int>(clip_.right));
+        b = std::min(b, static_cast<int>(clip_.bottom));
+    }
     l = std::max(l, 0);
     t = std::max(t, 0);
     r = std::min(r, w_);
@@ -267,10 +285,16 @@ void Canvas::round_fill(int l, int t, int r, int b, int radius, COLORREF color)
     const int cg = GetGValue(color);
     const int cb = GetBValue(color);
 
-    const int y0 = std::max(t, 0);
-    const int y1 = std::min(b, h_);
-    const int x0 = std::max(l, 0);
-    const int x1 = std::min(r, w_);
+    int y0 = std::max(t, 0);
+    int y1 = std::min(b, h_);
+    int x0 = std::max(l, 0);
+    int x1 = std::min(r, w_);
+    if (has_clip_) {
+        y0 = std::max(y0, static_cast<int>(clip_.top));
+        y1 = std::min(y1, static_cast<int>(clip_.bottom));
+        x0 = std::max(x0, static_cast<int>(clip_.left));
+        x1 = std::min(x1, static_cast<int>(clip_.right));
+    }
     if (x1 <= x0 || y1 <= y0)
         return; // rect fully outside the surface (e.g. left of the origin)
 
@@ -353,8 +377,12 @@ void Canvas::text(const UiFont& font, const std::wstring& value, RECT rect, UINT
     rect.top -= oy_;
     rect.right -= ox_;
     rect.bottom -= oy_;
+    if (has_clip_ &&
+        (rect.right <= clip_.left || rect.left >= clip_.right || rect.bottom <= clip_.top ||
+         rect.top >= clip_.bottom))
+        return;
     text_draw(text_target_, dc_, w_, h_, font, value, rect,
-              format | DT_VCENTER | DT_SINGLELINE, color);
+              format | DT_VCENTER | DT_SINGLELINE, color, has_clip_ ? &clip_ : nullptr);
 }
 
 SIZE Canvas::text_size(const UiFont& font, const std::wstring& value)

@@ -34,5 +34,5 @@ void text_release_render_target(IDWriteBitmapRenderTarget* target);
 // DT_LEFT / DT_CENTER / DT_RIGHT pick horizontal alignment, vertical is centered.
 void text_draw(IDWriteBitmapRenderTarget* target, HDC canvas_dc, int canvas_width,
                int canvas_height, const UiFont& font, const std::wstring& value,
-               const RECT& rect, UINT format, COLORREF color);
+               const RECT& rect, UINT format, COLORREF color, const RECT* clip = nullptr);
 SIZE text_measure(const UiFont& font, const std::wstring& value);

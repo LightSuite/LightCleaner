@@ -552,6 +552,10 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_sil
         UpdateWindow(hwnd_);
         maybe_offer_shortcuts();
     }
+    // Allow an unelevated launcher/second instance to wake or quit this
+    // elevated instance (--quit and the single-instance show path).
+    ChangeWindowMessageFilterEx(hwnd_, WM_APP_SHOW, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(hwnd_, WM_APP_QUIT, MSGFLT_ALLOW, nullptr);
     return true;
 }
 
@@ -734,6 +738,12 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
     case WM_APP_QUIT:
         DestroyWindow(hwnd_);
         return 0;
+    case WM_APP_UPDATE: {
+        std::unique_ptr<UpdateMessage> msg(reinterpret_cast<UpdateMessage*>(lparam));
+        if (msg)
+            settings_on_update_message(std::move(msg));
+        return 0;
+    }
     case WM_APP_SCAN: {
         long long idx = static_cast<long long>(static_cast<LONG_PTR>(lparam));
         on_scan_update(static_cast<size_t>(wparam), idx);
@@ -1027,6 +1037,8 @@ void MainWindow::relayout()
             bx = lt_.opt_btn_rebuild.left - s(8);
             lt_.opt_btn_revert = RECT{ bx - s(100), btn_y, bx, btn_y + s(32) };
             bx = lt_.opt_btn_revert.left - s(8);
+            lt_.opt_btn_standard = RECT{ bx - s(168), btn_y, bx, btn_y + s(32) };
+            bx = lt_.opt_btn_standard.left - s(8);
             lt_.opt_btn_safe = RECT{ bx - s(130), btn_y, bx, btn_y + s(32) };
         }
         int ry[kTuneCategoryCount] = {};
@@ -1113,6 +1125,8 @@ void MainWindow::relayout()
         bx = lt_.deb_btn_explorer.left - s(8);
         lt_.deb_btn_revert = RECT{ bx - s(100), btn_y, bx, btn_y + s(32) };
         bx = lt_.deb_btn_revert.left - s(8);
+        lt_.deb_btn_standard = RECT{ bx - s(168), btn_y, bx, btn_y + s(32) };
+        bx = lt_.deb_btn_standard.left - s(8);
         lt_.deb_btn_safe = RECT{ bx - s(130), btn_y, bx, btn_y + s(32) };
     } else if (page_ == PageClean) {
         lt_.footer = RECT{ cx0, H - s(16) - s(48), cx1, H - s(16) };
@@ -1289,9 +1303,11 @@ void MainWindow::relayout()
         const int card_cleaning_h = head_h + 2 * row_h + s(10);
         const int card_apps_h = head_h + 3 * row_h + s(10);
         const int card_db_h = head_h + s(44) + 3 * s(34) + s(12);
+        const int card_update_h = head_h + row_h + s(10);
         const int card_about_h = head_h + s(134);
         const int content_h = s(14) + card_safety_h + card_gap + card_cleaning_h + card_gap + card_apps_h +
-                              card_gap + card_db_h + card_gap + card_about_h + s(14);
+                              card_gap + card_db_h + card_gap + card_update_h + card_gap + card_about_h +
+                              s(14);
         lt_.settings_content_h = content_h;
         const int view_h = bottom - top;
         const int max_scroll = std::max(0, content_h - view_h);
@@ -1306,6 +1322,14 @@ void MainWindow::relayout()
             box = RECT{ bx, row_top + s(18), bx + s(20), row_top + s(38) };
         };
         int y = top + s(14) - settings_scroll_;
+        lt_.set_card_update = RECT{ cx0, y, cx1, y + card_update_h };
+        {
+            const int bw = s(190), bh = s(32);
+            const int by = lt_.set_card_update.top + head_h + (row_h - bh) / 2;
+            lt_.set_update_btn = RECT{ cx1 - s(18) - bw, by, cx1 - s(18), by + bh };
+        }
+        y = lt_.set_card_update.bottom + card_gap;
+
         lt_.set_card_safety = RECT{ cx0, y, cx1, y + card_safety_h };
         int ry = lt_.set_card_safety.top + head_h;
         place_check(lt_.set_session_guard, ry);

@@ -2808,6 +2808,22 @@ static bool ux_flow_optimize(UxCtx& ux)
                            w.status_.find(L"already applied") != std::wstring::npos;
     ux_check(ux, flow, n, "check-safe-already-applied", safe_noop,
              std::string("noop=") + (safe_noop ? "1" : "0"));
+    ux_click(w, w.lt_.opt_btn_standard);
+    const int standard_expected = static_cast<int>(tune_standard_preset().size());
+    int remaining_standard = 0;
+    for (size_t i = 0; i < tune_catalog().size(); ++i)
+        if (i >= w.opt_applied_.size() || !w.opt_applied_[i])
+            ++remaining_standard;
+    const bool standard_preview =
+        w.opt_safe_preview_ && w.opt_preset_level_ == 2 &&
+        w.opt_safe_staged_.size() == static_cast<size_t>(remaining_standard) &&
+        remaining_standard > 0 &&
+        g_fx.tune_apply_calls == applies_before_safe + safe_expected &&
+        w.status_.find(L"standard tweaks marked") != std::wstring::npos;
+    ux_check(ux, flow, n, "check-standard-preview", standard_preview,
+             "staged=" + std::to_string(w.opt_safe_staged_.size()) + "/" +
+                 std::to_string(remaining_standard) + " total_standard=" +
+                 std::to_string(standard_expected));
     g_fx.dialogs.clear();
     g_fx.dialog_answers = { 1 };
     const int reverts_before_all = g_fx.tune_revert_calls;
@@ -3076,6 +3092,16 @@ static bool ux_flow_debloat(UxCtx& ux)
              "calls=" + std::to_string(g_fx.deb_apply_calls) + "/" +
                  std::to_string(safe_expected) + " saved=" +
                  std::to_string(w.deb_saved_.size()));
+    ux_click(w, w.lt_.deb_btn_standard);
+    const size_t standard_expected = debloat_standard_preset().size();
+    const bool standard_preview =
+        w.deb_safe_preview_ && w.deb_preset_level_ == 2 &&
+        w.deb_safe_staged_.size() == standard_expected - safe_expected &&
+        g_fx.deb_apply_calls == static_cast<int>(safe_expected) &&
+        w.status_.find(L"standard tweaks marked") != std::wstring::npos;
+    ux_check(ux, flow, n, "check-standard-preview", standard_preview,
+             "staged=" + std::to_string(w.deb_safe_staged_.size()) + "/" +
+                 std::to_string(standard_expected - safe_expected));
 
     // Summary bar is sticky at min height; wheel scrolls the list.
     const int saved_h = w.client_h_;

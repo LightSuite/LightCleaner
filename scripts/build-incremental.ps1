@@ -12,7 +12,7 @@ if ($running) {
 }
 
 $cxxflags = @('-std=c++17','-O2','-Wall','-Wextra','-DUNICODE','-D_UNICODE','-D_WIN32_WINNT=0x0A00','-DWINVER=0x0A00','-Isrc','-Isrc\core','-Isrc\platform','-Isrc\ui')
-$ldlibs = @('-lgdiplus','-ldwrite','-lgdi32','-luser32','-lshell32','-lshlwapi','-lcomdlg32','-lcomctl32','-lole32','-loleaut32','-luuid','-ladvapi32','-ldwmapi','-ltaskschd')
+$ldlibs = @('-lgdiplus','-ldwrite','-lgdi32','-luser32','-lshell32','-lshlwapi','-lcomdlg32','-lcomctl32','-lole32','-loleaut32','-luuid','-ladvapi32','-ldwmapi','-ltaskschd','-lwinhttp','-lbcrypt')
 # Static GCC/C++ runtime *and* winpthread: a setup/portable exe must not depend on
 # MSYS2 runtime DLLs (libwinpthread-1.dll) being present on a clean Windows host.
 $ldstatic = @('-static','-static-libgcc','-static-libstdc++')

@@ -55,6 +55,9 @@ std::wstring debloat_category_label(DebloatCategory category);
 std::wstring debloat_op_identity(const DebloatOp& op);
 bool debloat_tweak_requires_admin(const DebloatTweak& tweak);
 std::vector<const DebloatTweak*> debloat_safe_preset();
+// Level 2 preset: all non-removal rows (safe + advanced policies, tasks and
+// services). App/OneDrive removals stay manual with confirmation.
+std::vector<const DebloatTweak*> debloat_standard_preset();
 
 // Saved original state. One record per applied tweak, keyed by stable op
 // identity so catalog reordering never restores the wrong original.

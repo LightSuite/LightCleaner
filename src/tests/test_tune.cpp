@@ -76,6 +76,14 @@ void test_tune()
     CHECK(tune_category_label(TuneCategory::Gaming) == L"GAMING & MULTIMEDIA");
     CHECK(tune_category_label(TuneCategory::Services) == L"SERVICES & BACKGROUND");
     CHECK(tune_category_label(TuneCategory::MemoryDisk) == L"MEMORY, DISK & SHUTDOWN");
+    CHECK(tune_standard_preset().size() == catalog.size());
+    {
+        bool has_advanced = false;
+        for (const TuneTweak& t : catalog)
+            if (t.advanced)
+                has_advanced = true;
+        CHECK(has_advanced);
+    }
 
     const TuneTweak* menu = find_tune(L"explorer.menu_delay");
     CHECK(menu && !menu->requires_admin && menu->ops.size() == 1);

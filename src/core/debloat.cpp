@@ -201,18 +201,28 @@ bool debloat_tweak_requires_admin(const DebloatTweak& tweak)
     return false;
 }
 
-std::vector<const DebloatTweak*> debloat_safe_preset()
+std::vector<const DebloatTweak*> debloat_standard_preset()
 {
     std::vector<const DebloatTweak*> out;
     for (const DebloatTweak& t : debloat_catalog()) {
-        if (!t.advanced && !t.ops.empty()) {
-            bool has_removal = false;
-            for (const DebloatOp& op : t.ops)
-                if (op.kind == DebloatOpKind::AppxPackage || op.kind == DebloatOpKind::Command)
-                    has_removal = true;
-            if (!has_removal)
-                out.push_back(&t);
-        }
+        if (t.ops.empty())
+            continue;
+        bool has_removal = false;
+        for (const DebloatOp& op : t.ops)
+            if (op.kind == DebloatOpKind::AppxPackage || op.kind == DebloatOpKind::Command)
+                has_removal = true;
+        if (!has_removal)
+            out.push_back(&t);
+    }
+    return out;
+}
+
+std::vector<const DebloatTweak*> debloat_safe_preset()
+{
+    std::vector<const DebloatTweak*> out;
+    for (const DebloatTweak* t : debloat_standard_preset()) {
+        if (!t->advanced)
+            out.push_back(t);
     }
     return out;
 }

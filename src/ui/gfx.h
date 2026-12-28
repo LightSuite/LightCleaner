@@ -42,6 +42,9 @@ public:
     HDC dc() const { return dc_; }
     void sync_gdi() { GdiFlush(); }
 
+    void set_clip(int l, int t, int r, int b);
+    void clear_clip();
+
     void fill_rect(int l, int t, int r, int b, COLORREF color);
     void round_fill(int l, int t, int r, int b, int radius, COLORREF color);
     void boxed(int l, int t, int r, int b, int radius, COLORREF fill, COLORREF edge);
@@ -71,4 +74,6 @@ private:
     int dpi_ = 96;
     bool using_cache_ = false;
     bool owns_surface_ = false;
+    RECT clip_{ 0, 0, 0, 0 };
+    bool has_clip_ = false;
 };

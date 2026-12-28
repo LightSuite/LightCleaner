@@ -61,9 +61,9 @@ Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop
 | 23 tweak rows in 5 category cards (Explorer, System, Gaming, Services, Memory/Disk/Shutdown); apply/revert + original restore | `optimize_view.cpp` `optimize_toggle`, `core/tune.*`, `platform/tune.*` | probado | `optimize 02,03,05,06,12`; catalog/service-op/state checks + test-key apply/revert in `test_tune.cpp`; SCM service ops use `service_name` (read path tested) |
 | Admin guard for HKLM tweaks | `optimize_view.cpp` `optimize_toggle` | probado | `optimize 04`; platform elevation guard in `test_tune.cpp` |
 | Advanced tweak confirmation (cancel/apply) | `optimize_view.cpp` `optimize_toggle` | probado | `optimize 06` |
-| Check Safe preview (marks eligible safe tweaks, unmark/re-mark) then staggered Apply Safe progress + Revert all | `optimize_view.cpp` `optimize_apply_safe`, `optimize_apply_tick`, `optimize_toggle`, `optimize_revert_all`, `main_window.cpp` timer 6 | probado | `optimize 07,08,09,10,11`; renders `optimize-preview/applying` |
+| Check Safe (level 1) / Check Standard (level 2) preview (marks eligible tweaks, unmark/re-mark) then staggered Apply progress + Revert all | `optimize_view.cpp` `optimize_preset_action`, `optimize_apply_tick`, `optimize_toggle`, `optimize_revert_all`, `main_window.cpp` timer 6 | probado | `optimize 07-11`; renders `optimize-preview/applying`; standard stages all remaining tweaks (`optimize 11 check-standard-preview`) |
 | Rebuild icon/thumbnail caches + Restart Explorer confirmations in bottom bar | `optimize_view.cpp` `optimize_rebuild_cache`, `optimize_restart_explorer`, `platform/shell_health.cpp` | probado | `optimize 12,13` (fake boundary); real Explorer stop/start/cache delete not covered |
-| Bottom summary bar (Check Safe / Revert all / Rebuild caches / Restart Explorer, mirrors Debloat) at min height + min hidden-hit mirror + wheel scroll clamp + scrollbar thumb drag | `main_window.cpp` relayout/on_mouse_move/on_lbutton_up, `optimize_view.cpp` | probado | `optimize 14,15` (bottom bar clicks at scroll 0; thumb drag up lowers offset, flag clears on mouse up); renders `optimize-min/scrolled` |
+| Bottom summary bar (Check Safe / Check Standard / Revert all / Rebuild caches / Restart Explorer, mirrors Debloat) at min height + min hidden-hit mirror + wheel scroll clamp + scrollbar thumb drag | `main_window.cpp` relayout/on_mouse_move/on_lbutton_up, `optimize_view.cpp` | probado | `optimize 14,15` (bottom bar clicks at scroll 0; thumb drag up lowers offset, flag clears on mouse up); renders `optimize-min/scrolled` |
 | Real optimize registry writes, service SCM start-type changes, `tune_state.ini`, cache delete, Explorer restart | `platform/tune.cpp`, `platform/shell_health.cpp` | no cubrible | platform tests cover test-key writes/revert/DEV wall and read-only SCM query; live OS/Explorer/service effects not driven |
 | Optimize renders normal/scrolled/min/preview/applying | `src/tests/render/render_cleaner.cpp` | probado | `optimize-normal/scrolled/min/preview/applying` light/dark x 96/144 |
 
@@ -77,7 +77,7 @@ Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop
 | Advanced row confirm (cancel/apply) | `ui/debloat_view.cpp` | probado | `debloat 05` |
 | App removal confirm + unavailable row inert | `ui/debloat_view.cpp` | probado | `debloat 06,07` |
 | Drifted row restore (Restore pending badge) | `ui/debloat_view.cpp`, `platform/debloat.cpp` | probado | `debloat 08` |
-| Check Safe preview (marks rows, unmark/re-mark) then staggered Apply Safe progress + Revert all | `ui/debloat_view.cpp` `debloat_apply_safe`, `debloat_apply_tick`, `debloat_toggle`, `debloat_revert_all`, `main_window.cpp` timer 5 | probado | `debloat 09,10,11,13`; renders `debloat-preview/applying`; preset count 38 enforced in `test_debloat.cpp` |
+| Check Safe (level 1) / Check Standard (level 2) preview (marks rows, unmark/re-mark) then staggered Apply progress + Revert all | `ui/debloat_view.cpp` `debloat_preset_action`, `debloat_apply_tick`, `debloat_toggle`, `debloat_revert_all`, `main_window.cpp` timer 5 | probado | `debloat 09-11,13`; renders `debloat-preview/applying`; safe count 38 and standard non-removal preset covered in `test_debloat.cpp`; `debloat check-standard-preview` |
 | Sticky summary bar + wheel scroll + scrollbar thumb drag at min height | `main_window.cpp` relayout/on_mouse_move/on_lbutton_up, `ui/debloat_view.cpp` | probado | `debloat 12` (thumb drag up lowers offset, flag clears on mouse up); renders `debloat-min/scrolled` |
 | Real registry/service/task mutations, Appx removal/reinstall (winget), OneDrive uninstaller | `platform/debloat.cpp`, `platform/system_tasks.cpp` | no cubrible | platform tests cover read-only refresh, test-key raw types, DEV wall; live OS/Appx/OneDrive effects not driven |
 
@@ -155,6 +155,7 @@ Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop
 | Import custom rules... / Import Winapp3.ini... | `settings_view.cpp:98-141,384-391` | pendiente | modal file dialog; fake OFN exists but not driven |
 | Open rules folder | `settings_view.cpp:143-150,392-395` | pendiente | ShellExecute, not driven |
 | GitHub repository / Winapp2.ini project links | `settings_view.cpp:396-403` | pendiente | ShellExecute, not driven |
+| Updates card (Check for updates -> Download & install) | `settings_view.cpp` `settings_update_action`, `platform/update.cpp` | pendiente | network + installer; live GitHub check/download verified manually, not driven in harness |
 | Wheel scroll | `settings_view.cpp:413-421` | pendiente | not driven |
 | Scrollbar gutter click | `settings_view.cpp:326-334` | pendiente | not driven |
 

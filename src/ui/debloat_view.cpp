@@ -41,6 +41,7 @@ int status_at(const std::vector<int>& statuses, size_t i)
 void MainWindow::debloat_load_state()
 {
     deb_safe_preview_ = false;
+    deb_preset_level_ = 0;
     deb_safe_staged_.clear();
     ::debloat_state_load(deb_saved_);
     debloat_refresh();
@@ -66,25 +67,32 @@ void MainWindow::debloat_toggle(size_t index)
         return;
     }
     if (deb_safe_preview_) {
-        const bool safe_candidate =
-            !t.advanced && !debloat_row_has_removal(t) &&
+        const bool standard = deb_preset_level_ == 2;
+        const bool candidate =
+            (standard || !t.advanced) && !debloat_row_has_removal(t) &&
             st == static_cast<int>(DebloatRowStatus::NotApplied);
-        if (safe_candidate) {
+        if (candidate) {
             auto it = std::find(deb_safe_staged_.begin(), deb_safe_staged_.end(), index);
             if (it == deb_safe_staged_.end())
                 deb_safe_staged_.push_back(index);
             else
                 deb_safe_staged_.erase(it);
             std::sort(deb_safe_staged_.begin(), deb_safe_staged_.end());
-            if (deb_safe_staged_.empty())
+            if (deb_safe_staged_.empty()) {
                 deb_safe_preview_ = false;
+                deb_preset_level_ = 0;
+            }
             set_status(deb_safe_staged_.empty()
-                           ? std::wstring(L"Safe selection cleared.")
+                           ? (standard ? std::wstring(L"Standard selection cleared.")
+                                       : std::wstring(L"Safe selection cleared."))
                            : std::to_wstring(deb_safe_staged_.size()) +
-                                 L" safe tweaks marked. Click Apply Safe to apply them.");
+                                 (standard
+                                      ? L" standard tweaks marked. Click Apply Standard to apply them."
+                                      : L" safe tweaks marked. Click Apply Safe to apply them."));
             return;
         }
         deb_safe_preview_ = false;
+        deb_preset_level_ = 0;
         deb_safe_staged_.clear();
     }
     if (!lc_dev_mode() && (t.requires_admin || debloat_tweak_requires_admin(t)) &&
@@ -147,8 +155,21 @@ void MainWindow::debloat_toggle(size_t index)
 
 void MainWindow::debloat_apply_safe()
 {
+    debloat_preset_action(1);
+}
+
+void MainWindow::debloat_apply_standard()
+{
+    debloat_preset_action(2);
+}
+
+void MainWindow::debloat_preset_action(int level)
+{
     const auto& catalog = debloat_catalog();
-    if (deb_safe_preview_ && !deb_safe_staged_.empty()) {
+    const int preset = level == 2 ? 2 : 1;
+    const wchar_t* preset_name = preset == 2 ? L"standard" : L"safe";
+    const wchar_t* apply_name = preset == 2 ? L"Standard" : L"Safe";
+    if (deb_safe_preview_ && deb_preset_level_ == preset && !deb_safe_staged_.empty()) {
         if (!lc_dev_mode() && !is_user_elevated()) {
             bool needs_admin = false;
             for (size_t i : deb_safe_staged_) {
@@ -157,7 +178,8 @@ void MainWindow::debloat_apply_safe()
                     needs_admin = true;
             }
             if (needs_admin) {
-                set_status(L"Run LightCleaner as administrator to apply the safe selection.");
+                set_status(std::wstring(L"Run LightCleaner as administrator to apply the ") + preset_name +
+                           L" selection.");
                 return;
             }
         }
@@ -168,9 +190,11 @@ void MainWindow::debloat_apply_safe()
         deb_apply_last_error_.clear();
         deb_apply_current_.clear();
         deb_safe_preview_ = false;
+        deb_preset_level_ = 0;
         deb_safe_staged_.clear();
+        deb_apply_level_ = preset;
         deb_apply_active_ = true;
-        set_status(L"Applying safe tweaks...", true);
+        set_status(std::wstring(L"Applying ") + preset_name + L" tweaks...", true);
         if (hwnd_)
             SetTimer(hwnd_, 5, 25, nullptr);
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -179,7 +203,9 @@ void MainWindow::debloat_apply_safe()
     std::vector<size_t> staged;
     for (size_t i = 0; i < catalog.size(); ++i) {
         const DebloatTweak& t = catalog[i];
-        if (t.advanced || debloat_row_has_removal(t))
+        if (debloat_row_has_removal(t))
+            continue;
+        if (preset == 1 && t.advanced)
             continue;
         const bool available = i >= deb_available_.size() || deb_available_[i];
         if (!available || status_at(deb_status_, i) != static_cast<int>(DebloatRowStatus::NotApplied))
@@ -187,13 +213,17 @@ void MainWindow::debloat_apply_safe()
         staged.push_back(i);
     }
     if (staged.empty()) {
-        set_status(L"The safe debloat preset is already applied.");
+        deb_safe_preview_ = false;
+        deb_preset_level_ = 0;
+        deb_safe_staged_.clear();
+        set_status(std::wstring(L"The ") + preset_name + L" debloat preset is already applied.");
         return;
     }
     deb_safe_staged_ = std::move(staged);
     deb_safe_preview_ = true;
-    set_status(std::to_wstring(deb_safe_staged_.size()) +
-               L" safe tweaks marked. Review the checked rows, then click Apply Safe.");
+    deb_preset_level_ = preset;
+    set_status(std::to_wstring(deb_safe_staged_.size()) + L" " + preset_name +
+               L" tweaks marked. Review the checked rows, then click Apply " + apply_name + L".");
 }
 
 void MainWindow::debloat_apply_tick()
@@ -207,14 +237,16 @@ void MainWindow::debloat_apply_tick()
         deb_apply_active_ = false;
         deb_apply_current_.clear();
         debloat_refresh();
+        const std::wstring preset_name = deb_apply_level_ == 2 ? L"Standard" : L"Safe";
         if (deb_apply_failed_ == 0) {
-            set_status(L"Safe preset applied: " + std::to_wstring(deb_apply_applied_) +
+            set_status(preset_name + L" preset applied: " + std::to_wstring(deb_apply_applied_) +
                        L" tweaks.");
         } else {
-            set_status(L"Safe preset: " + std::to_wstring(deb_apply_applied_) + L" applied, " +
+            set_status(preset_name + L" preset: " + std::to_wstring(deb_apply_applied_) + L" applied, " +
                        std::to_wstring(deb_apply_failed_) + L" failed." +
                        (deb_apply_last_error_.empty() ? L"" : (L" " + deb_apply_last_error_)));
         }
+        deb_apply_level_ = 0;
         InvalidateRect(hwnd_, nullptr, FALSE);
     };
     if (deb_apply_pos_ >= deb_apply_queue_.size()) {
@@ -257,6 +289,7 @@ void MainWindow::debloat_revert_all()
     if (deb_apply_active_)
         return;
     deb_safe_preview_ = false;
+    deb_preset_level_ = 0;
     deb_safe_staged_.clear();
     if (deb_saved_.empty()) {
         set_status(L"Nothing to revert.");
@@ -427,19 +460,22 @@ void MainWindow::paint_debloat(Canvas& c)
     // Sticky summary bar.
     const RECT bar = lt_.deb_summary;
     c.boxed(bar.left, bar.top, bar.right, bar.bottom, s(8), theme_.card, theme_.border);
-    int safe_total = 0, safe_applied = 0, adv_total = 0, adv_applied = 0, pending = 0;
+    int safe_total = 0, safe_applied = 0, standard_total = 0, standard_applied = 0, pending = 0;
     for (size_t i = 0; i < catalog.size(); ++i) {
         const DebloatTweak& t = catalog[i];
-        const bool safe = !t.advanced && !debloat_row_has_removal(t);
+        const bool removal = debloat_row_has_removal(t);
+        const bool safe = !t.advanced && !removal;
+        const bool standard = !removal;
         const int st = status_at(deb_status_, i);
         if (safe) {
             ++safe_total;
             if (st == static_cast<int>(DebloatRowStatus::Applied))
                 ++safe_applied;
-        } else {
-            ++adv_total;
+        }
+        if (standard) {
+            ++standard_total;
             if (st == static_cast<int>(DebloatRowStatus::Applied))
-                ++adv_applied;
+                ++standard_applied;
         }
         if (st == static_cast<int>(DebloatRowStatus::Drifted))
             ++pending;
@@ -447,8 +483,9 @@ void MainWindow::paint_debloat(Canvas& c)
     if (deb_apply_active_) {
         const size_t total = deb_apply_queue_.size();
         const size_t done = std::min(deb_apply_pos_, total);
-        std::wstring summary =
-            L"Applying safe tweaks " + std::to_wstring(done) + L"/" + std::to_wstring(total);
+        const std::wstring preset_name = deb_apply_level_ == 2 ? L"standard" : L"safe";
+        std::wstring summary = L"Applying " + preset_name + L" tweaks " + std::to_wstring(done) +
+                               L"/" + std::to_wstring(total);
         if (!deb_apply_current_.empty())
             summary += L" \u00B7 " + deb_apply_current_;
         c.text(fonts_.small_strong, summary,
@@ -466,29 +503,46 @@ void MainWindow::paint_debloat(Canvas& c)
                 : px0;
         if (fill > px0)
             c.round_fill(px0, py, fill, py + s(4), s(2), theme_.accent);
-        paint_btn(c, lt_.deb_btn_safe, L"Applying...", ButtonKind::Neutral, false, true);
+        const bool standard_active = deb_apply_level_ == 2;
+        paint_btn(c, lt_.deb_btn_safe, standard_active ? L"Check Safe" : L"Applying...",
+                  ButtonKind::Neutral, false, true);
+        paint_btn(c, lt_.deb_btn_standard, standard_active ? L"Applying..." : L"Check Standard",
+                  ButtonKind::Neutral, false, true);
         paint_btn(c, lt_.deb_btn_revert, L"Revert all", ButtonKind::Neutral, false, true);
         paint_btn(c, lt_.deb_btn_explorer, L"Restart Explorer", ButtonKind::Neutral, false, true);
     } else {
         const bool preview = deb_safe_preview_ && !deb_safe_staged_.empty();
-        std::wstring summary =
-            L"Safe " + std::to_wstring(safe_applied) + L"/" + std::to_wstring(safe_total);
+        const bool safe_preview = preview && deb_preset_level_ == 1;
+        const bool standard_preview = preview && deb_preset_level_ == 2;
+        std::wstring summary;
         if (preview)
-            summary += L" \u00B7 Marked " + std::to_wstring(deb_safe_staged_.size());
-        else
-            summary += L" \u00B7 Adv " + std::to_wstring(adv_applied) + L"/" +
-                       std::to_wstring(adv_total);
-        summary += L" \u00B7 Pending " + std::to_wstring(pending);
+            summary = std::wstring(safe_preview ? L"Safe preview" : L"Standard preview") +
+                      L" \u00B7 Marked " + std::to_wstring(deb_safe_staged_.size());
+        else {
+            summary = L"Safe " + std::to_wstring(safe_applied) + L"/" +
+                      std::to_wstring(safe_total) + L" \u00B7 Std " +
+                      std::to_wstring(standard_applied) + L"/" +
+                      std::to_wstring(standard_total);
+            if (pending > 0)
+                summary += L" \u00B7 Pending " + std::to_wstring(pending);
+        }
         c.text(fonts_.small_strong, summary,
                RECT{ bar.left + pad_x, bar.top, lt_.deb_btn_safe.left - s(12), bar.bottom },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                pending > 0 ? theme_.warn : theme_.text);
         const std::wstring safe_label =
-            preview ? (L"Apply Safe (" + std::to_wstring(deb_safe_staged_.size()) + L")")
-                    : L"Check Safe";
+            safe_preview ? (L"Apply Safe (" + std::to_wstring(deb_safe_staged_.size()) + L")")
+                         : L"Check Safe";
         paint_btn(c, lt_.deb_btn_safe, safe_label,
-                  preview ? ButtonKind::Accent : ButtonKind::Neutral,
+                  safe_preview ? ButtonKind::Accent : ButtonKind::Neutral,
                   rect_contains(lt_.deb_btn_safe, mouse_));
+        const std::wstring standard_label =
+            standard_preview
+                ? (L"Apply Standard (" + std::to_wstring(deb_safe_staged_.size()) + L")")
+                : L"Check Standard";
+        paint_btn(c, lt_.deb_btn_standard, standard_label,
+                  standard_preview ? ButtonKind::Accent : ButtonKind::Neutral,
+                  rect_contains(lt_.deb_btn_standard, mouse_));
         paint_btn(c, lt_.deb_btn_revert, L"Revert all", ButtonKind::Neutral,
                   rect_contains(lt_.deb_btn_revert, mouse_), deb_saved_.empty());
         paint_btn(c, lt_.deb_btn_explorer, L"Restart Explorer", ButtonKind::Neutral,
@@ -525,6 +579,10 @@ bool MainWindow::mouse_debloat_down(POINT pt)
             debloat_toggle(i);
             return true;
         }
+    }
+    if (rect_contains(lt_.deb_btn_standard, pt)) {
+        debloat_apply_standard();
+        return true;
     }
     if (rect_contains(lt_.deb_btn_safe, pt)) {
         debloat_apply_safe();
