@@ -11,7 +11,7 @@ skipped without admin). Owner-drawn Win11 UI (DirectWrite, off-screen canvas).
 - Phase 1 (default): never launch/close/kill/elevate/install/schedule, synthetic input, UAC or touch the live session; pure tests/static review/temp-sandbox only. Phase 2: parent only, code changes only, user present/explicit; subagents never deliver.
 - Debug zoom: one-place = smallest repro + call site; multi-surface = shared layer. Before editing shared state (scan/clean pipeline, registries, caches, config) enumerate consumers/writers; no pointer held across mutating calls; cache key covers all inputs.
 - Git/language: never commit/push/tag/publish unless asked; Conventional Commits English. Chat Spanish; artifacts English.
-- Tests by phase: iterating = `skip-tests` + pure tests if pure logic changed; full gate only at delivery/pre-release/release. Real output; state what was not run/failed.
+- Tests by phase: iterating = `skip-tests` + pure tests if logic changed; full gate only at pre-release/release; delivery = build/tests + verify hash. Report output.
 
 ## Commands
 

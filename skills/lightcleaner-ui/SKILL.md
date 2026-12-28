@@ -153,11 +153,10 @@ only the LightCleaner specifics.
   real scheduler/startup/uninstall/process enumeration), one child process
   per variant (light/dark × 96/144 DPI). The probe/blank checks fail loud
   when DirectWrite text renders nothing.
-- Every visual change (layout, paint, theme, dialog, page) is reviewed from
-  these PNGs before "done": open each affected screen/case in both themes
-  (and both DPIs when sizes/fonts move) and report defects found; never
-  claim a visual change done from code alone. Phase-1 renders do not replace
-  the phase-2 live capture above (window, input, real data stay unchecked).
+- Lean/optional: use DEV or at most 1-2 changed-surface captures/PNGs when
+  useful during iteration; renders are self-check/debug/pre-release tools,
+  never a per-iteration or pixel-sweep requirement (full matrix pre-release
+  only). Without a reviewed capture report "not visually verified".
 - PNG renders are lossless-compressed; pixel assertions are against decoded pixels.
 - Flow harness (same tests-only exe, windowless): `build\LightCleaner-render.exe --flows build\qa\flows [flow]`
   drives real hit-tests/handlers with fake state (no window, no OS input):
