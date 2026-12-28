@@ -3,6 +3,7 @@
 Floating memory: newest entries first. Format: `date | user intent | summary of work done | commit`.
 Keep at most 30 entries; archive older entries under `docs/agents/history/`.
 
+- 2026-12-28 | Guard static runtime deps (refs #2) | `build-incremental.ps1` fails if built exes import libwinpthread/libgcc/libstdc++; skip-tests BUILD_OK | pending
 - 2026-12-28 | Fix installer #2 + clean-PC setup hardening | static winpthread (`build-incremental.ps1`), v1.6.1; setup: unattended self-elevation, uninstall deletes own Task Scheduler tasks, all-users Public/Common shortcuts + legacy cleanup, unique temp uninstaller, registry InstallLocation; TEST_OK 4468, temp install/uninstall task cleanup verified, installed hash match, PID 10216; published GitHub release v1.6.1 and replied on issue #2 | pending
 - 2026-12-28 | Release v1.6.0 | Bumped version to 1.6.0, rebuilt/tested/packaged, installed elevated and published GitHub release | pending
 - 2026-12-28 | Remove Shell Health card from Optimize | Removed Shell Health audit card/Scan/Clean dead/dead-handler engine (`core/shell_audit.*`, audit code in `platform/shell_health.*`, tests/fakes); Optimize list fills page height with bottom bar Check Safe / Revert all / Rebuild caches / Restart Explorer; headerless card sliver at viewport edge skipped; flows 123 steps, renders 53, `TEST_OK 4468` | pending
