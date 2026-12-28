@@ -16,6 +16,7 @@
 #include "../platform/lightlink.h"
 #include "../platform/process_state.h"
 #include "../platform/shell_integration.h"
+#include "../platform/startup.h"
 #include "../platform/storage.h"
 #include "../platform/task_scheduler.h"
 #include "../platform/util.h"
@@ -24,9 +25,10 @@
 
 namespace {
 
-const wchar_t* kNavLabels[] = { L"Clean", L"Boost", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
-const wchar_t* kNavGlyphs[] = { L"\uE74D", L"\uE945", L"\uE823", L"\uE7E8", L"\uE71D", L"\uE711", L"\uE713" };
-const wchar_t* kPageTitles[] = { L"Clean", L"Boost", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
+constexpr int kNavCount = 9;
+const wchar_t* kNavLabels[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
+const wchar_t* kNavGlyphs[] = { L"\uE74D", L"\uE945", L"\uE90F", L"\uE7C3", L"\uE823", L"\uE7E8", L"\uE71D", L"\uE711", L"\uE713" };
+const wchar_t* kPageTitles[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
 const wchar_t* kPageSubtitlesStandard[] = {
     L"Pick a cleaning level per app. Nothing that signs you out is included below level 3.",
 };
@@ -36,6 +38,8 @@ const wchar_t* kPageSubtitlesExpert[] = {
 const wchar_t* kOtherSubtitles[] = {
     L"",
     L"Free up resources to help your PC run faster: temporary files and memory.",
+    L"Real Explorer and Windows tweaks that keep default visuals and previews.",
+    L"Turn off ads, suggestions, telemetry, AI and optional apps. Every row restores its original.",
     L"Automatic cleaning through Windows Task Scheduler. Runs even when the app is closed.",
     L"Programs that start with Windows. Disable first; delete only when you are sure.",
     L"Uninstall programs and remove leftover files, folders, shortcuts and registry keys.",
@@ -757,6 +761,8 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
 bool MainWindow::on_create(HINSTANCE instance)
 {
     instance_ = instance;
+    if (!lc_dev_mode())
+        startup_self_migrate_legacy();
     if (!model_.load(create_error_))
         return false;
     model_ok_ = true;
@@ -766,8 +772,20 @@ bool MainWindow::on_create(HINSTANCE instance)
             model_.settings.last_page += 1;
         model_.settings.nav_version = 2;
     }
+    if (model_.settings.nav_version < 3) {
+        // Optimize was inserted after Boost.
+        if (model_.settings.last_page >= 2)
+            model_.settings.last_page += 1;
+        model_.settings.nav_version = 3;
+    }
+    if (model_.settings.nav_version < 4) {
+        // Debloat was inserted after Optimize.
+        if (model_.settings.last_page >= 3)
+            model_.settings.last_page += 1;
+        model_.settings.nav_version = 4;
+    }
     page_ = model_.settings.last_page;
-    if (page_ < 0 || page_ >= 7)
+    if (page_ < 0 || page_ >= kNavCount)
         page_ = PageClean;
 
     rebuild_fonts();
@@ -793,6 +811,12 @@ bool MainWindow::on_create(HINSTANCE instance)
     // Boost page is opened or a command explicitly requests one.
     if (page_ == PageBoost)
         start_boost_preview();
+    if (page_ == PageOptimize) {
+        optimize_load_state();
+    }
+    if (page_ == PageDebloat) {
+        debloat_load_state();
+    }
     apply_window_theme(hwnd_, theme_);
     RECT rc{};
     GetClientRect(hwnd_, &rc);
@@ -820,6 +844,8 @@ void MainWindow::on_destroy()
     KillTimer(hwnd_, 2);
     KillTimer(hwnd_, 3);
     KillTimer(hwnd_, 4);
+    KillTimer(hwnd_, 5);
+    KillTimer(hwnd_, 6);
     if (tray_added_) {
         tray_.remove();
         tray_added_ = false;
@@ -941,6 +967,153 @@ void MainWindow::relayout()
         const int pad = s(24);
         lt_.boost_btn = RECT{ lt_.boost_card.left + pad, lt_.boost_card.bottom - pad - s(44),
                               lt_.boost_card.right - pad, lt_.boost_card.bottom - pad };
+    } else if (page_ == PageOptimize) {
+        const auto& tweaks = tune_catalog();
+        const int head_h = s(36);
+        const int row_h = s(64);
+        const int card_gap = s(10);
+        const int pad_x = s(18);
+        int counts[kTuneCategoryCount] = {};
+        for (const TuneTweak& t : tweaks) {
+            const int ci = static_cast<int>(t.category);
+            if (ci >= 0 && ci < kTuneCategoryCount)
+                ++counts[ci];
+        }
+        const int summary_h = s(64);
+        // Sticky bottom bar matches Debloat; the tweak cards fill the area above.
+        const int summary_top = bottom - summary_h;
+        const int tweak_bottom = summary_top - s(8);
+        int content_h = s(8) + s(8);
+        int used_cats = 0;
+        for (int c = 0; c < kTuneCategoryCount; ++c) {
+            if (counts[c] == 0)
+                continue;
+            content_h += head_h + counts[c] * row_h + s(8);
+            ++used_cats;
+        }
+        if (used_cats > 1)
+            content_h += (used_cats - 1) * card_gap;
+        lt_.opt_content_h = content_h;
+        const int view_h = std::max(1, tweak_bottom - top);
+        const int max_scroll = std::max(0, content_h - view_h);
+        if (optimize_scroll_ > max_scroll)
+            optimize_scroll_ = max_scroll;
+        if (optimize_scroll_ < 0)
+            optimize_scroll_ = 0;
+        lt_.opt_card = RECT{ cx0, top, cx1, tweak_bottom };
+        lt_.opt_scroll = RECT{ cx1 - s(16), top + s(12), cx1 - s(6), tweak_bottom - s(12) };
+        lt_.opt_cat_card.assign(kTuneCategoryCount, RECT{});
+        lt_.opt_tweak_row.assign(tweaks.size(), RECT{});
+        lt_.opt_tweak_check.assign(tweaks.size(), RECT{});
+        int y = top + s(8) - optimize_scroll_;
+        bool first_cat = true;
+        for (int c = 0; c < kTuneCategoryCount; ++c) {
+            if (counts[c] == 0)
+                continue;
+            if (!first_cat)
+                y += card_gap;
+            first_cat = false;
+            const int h = head_h + counts[c] * row_h + s(8);
+            lt_.opt_cat_card[static_cast<size_t>(c)] = RECT{ cx0, y, cx1, y + h };
+            y += h;
+        }
+        lt_.opt_summary = RECT{ cx0, summary_top, cx1, bottom };
+        {
+            const int btn_y = summary_top + (summary_h - s(32)) / 2;
+            int bx = cx1 - pad_x;
+            lt_.opt_btn_explorer = RECT{ bx - s(142), btn_y, bx, btn_y + s(32) };
+            bx = lt_.opt_btn_explorer.left - s(8);
+            lt_.opt_btn_rebuild = RECT{ bx - s(150), btn_y, bx, btn_y + s(32) };
+            bx = lt_.opt_btn_rebuild.left - s(8);
+            lt_.opt_btn_revert = RECT{ bx - s(100), btn_y, bx, btn_y + s(32) };
+            bx = lt_.opt_btn_revert.left - s(8);
+            lt_.opt_btn_safe = RECT{ bx - s(130), btn_y, bx, btn_y + s(32) };
+        }
+        int ry[kTuneCategoryCount] = {};
+        for (int c = 0; c < kTuneCategoryCount; ++c)
+            ry[c] = lt_.opt_cat_card[static_cast<size_t>(c)].top + head_h;
+        for (size_t i = 0; i < tweaks.size(); ++i) {
+            const int ci = static_cast<int>(tweaks[i].category);
+            if (ci < 0 || ci >= kTuneCategoryCount)
+                continue;
+            const RECT card = lt_.opt_cat_card[static_cast<size_t>(ci)];
+            int& row_y = ry[ci];
+            lt_.opt_tweak_row[i] = RECT{ card.left + s(2), row_y, card.right - s(2), row_y + row_h };
+            lt_.opt_tweak_check[i] = RECT{ card.left + pad_x, row_y + (row_h - s(20)) / 2,
+                                           card.left + pad_x + s(20), row_y + (row_h + s(20)) / 2 };
+            row_y += row_h;
+        }
+    } else if (page_ == PageDebloat) {
+        const auto& tweaks = debloat_catalog();
+        const int head_h = s(36);
+        const int row_h = s(64);
+        const int card_gap = s(10);
+        const int pad_x = s(18);
+        int counts[kDebloatCategoryCount] = {};
+        for (const DebloatTweak& t : tweaks) {
+            const int ci = static_cast<int>(t.category);
+            if (ci >= 0 && ci < kDebloatCategoryCount)
+                ++counts[ci];
+        }
+        const int summary_h = s(64);
+        const int summary_top = bottom - summary_h;
+        const int list_bottom = summary_top - s(8);
+        int content_h = s(8) + s(8);
+        int used_cats = 0;
+        for (int c = 0; c < kDebloatCategoryCount; ++c) {
+            if (counts[c] == 0)
+                continue;
+            content_h += head_h + counts[c] * row_h + s(8);
+            ++used_cats;
+        }
+        if (used_cats > 1)
+            content_h += (used_cats - 1) * card_gap;
+        lt_.deb_content_h = content_h;
+        const int view_h = std::max(1, list_bottom - top);
+        const int max_scroll = std::max(0, content_h - view_h);
+        if (debloat_scroll_ > max_scroll)
+            debloat_scroll_ = max_scroll;
+        if (debloat_scroll_ < 0)
+            debloat_scroll_ = 0;
+        lt_.deb_card = RECT{ cx0, top, cx1, list_bottom };
+        lt_.deb_scroll = RECT{ cx1 - s(16), top + s(12), cx1 - s(6), list_bottom - s(12) };
+        lt_.deb_cat_card.assign(kDebloatCategoryCount, RECT{});
+        lt_.deb_row.assign(tweaks.size(), RECT{});
+        lt_.deb_check.assign(tweaks.size(), RECT{});
+        int y = top + s(8) - debloat_scroll_;
+        bool first_cat = true;
+        for (int c = 0; c < kDebloatCategoryCount; ++c) {
+            if (counts[c] == 0)
+                continue;
+            if (!first_cat)
+                y += card_gap;
+            first_cat = false;
+            const int h = head_h + counts[c] * row_h + s(8);
+            lt_.deb_cat_card[static_cast<size_t>(c)] = RECT{ cx0, y, cx1, y + h };
+            y += h;
+        }
+        int ry[kDebloatCategoryCount] = {};
+        for (int c = 0; c < kDebloatCategoryCount; ++c)
+            ry[c] = lt_.deb_cat_card[static_cast<size_t>(c)].top + head_h;
+        for (size_t i = 0; i < tweaks.size(); ++i) {
+            const int ci = static_cast<int>(tweaks[i].category);
+            if (ci < 0 || ci >= kDebloatCategoryCount)
+                continue;
+            const RECT card = lt_.deb_cat_card[static_cast<size_t>(ci)];
+            int& row_y = ry[ci];
+            lt_.deb_row[i] = RECT{ card.left + s(2), row_y, card.right - s(2), row_y + row_h };
+            lt_.deb_check[i] = RECT{ card.left + pad_x, row_y + (row_h - s(20)) / 2,
+                                     card.left + pad_x + s(20), row_y + (row_h + s(20)) / 2 };
+            row_y += row_h;
+        }
+        lt_.deb_summary = RECT{ cx0, summary_top, cx1, bottom };
+        const int btn_y = summary_top + (summary_h - s(32)) / 2;
+        int bx = cx1 - pad_x;
+        lt_.deb_btn_explorer = RECT{ bx - s(142), btn_y, bx, btn_y + s(32) };
+        bx = lt_.deb_btn_explorer.left - s(8);
+        lt_.deb_btn_revert = RECT{ bx - s(100), btn_y, bx, btn_y + s(32) };
+        bx = lt_.deb_btn_revert.left - s(8);
+        lt_.deb_btn_safe = RECT{ bx - s(130), btn_y, bx, btn_y + s(32) };
     } else if (page_ == PageClean) {
         lt_.footer = RECT{ cx0, H - s(16) - s(48), cx1, H - s(16) };
         lt_.footer_action = RECT{ lt_.footer.right - s(12) - s(132), lt_.footer.top + s(8), lt_.footer.right - s(12),
@@ -1194,6 +1367,14 @@ void MainWindow::switch_page(int page)
         rebuild_clean_lists();
     } else if (page == PageBoost) {
         start_boost_preview();
+    } else if (page == PageOptimize) {
+        optimize_scroll_ = 0;
+        if (!opt_apply_active_)
+            optimize_load_state();
+    } else if (page == PageDebloat) {
+        debloat_scroll_ = 0;
+        if (!deb_apply_active_)
+            debloat_load_state();
     } else if (page == PageSchedule) {
         schedule_refresh_tasks();
         if (sched_selected_ < 0 && !model_.settings.profiles.empty())
@@ -1273,6 +1454,10 @@ void MainWindow::on_mouse_move(POINT pt)
     bool handled = false;
     if (page_ == PageClean)
         handled = mouse_clean_move(pt);
+    else if (page_ == PageOptimize)
+        handled = mouse_optimize_move(pt);
+    else if (page_ == PageDebloat)
+        handled = mouse_debloat_move(pt);
     else if (page_ == PageSchedule)
         handled = mouse_schedule_move(pt);
     else if (page_ == PageStartup)
@@ -1300,8 +1485,10 @@ void MainWindow::on_lbutton_down(POINT pt)
 
     // Sidebar navigation.
     if (rect_contains(lt_.sidebar, pt)) {
+        if (deb_apply_active_ || opt_apply_active_)
+            return;
         int item = -1;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kNavCount; ++i) {
             RECT r{ s(12), s(84) + i * s(40), s(204) - s(12), s(84) + i * s(40) + s(36) };
             if (rect_contains(r, pt))
                 item = i;
@@ -1318,6 +1505,10 @@ void MainWindow::on_lbutton_down(POINT pt)
         handled = mouse_clean_down(pt, ctrl, shift);
     else if (page_ == PageBoost)
         handled = mouse_boost_down(pt);
+    else if (page_ == PageOptimize)
+        handled = mouse_optimize_down(pt);
+    else if (page_ == PageDebloat)
+        handled = mouse_debloat_down(pt);
     else if (page_ == PageSchedule)
         handled = mouse_schedule_down(pt);
     else if (page_ == PageStartup)
@@ -1337,6 +1528,10 @@ void MainWindow::on_lbutton_up(POINT pt)
     mouse_ = pt;
     if (page_ == PageClean)
         mouse_clean_up(pt);
+    else if (page_ == PageOptimize)
+        opt_drag_scroll_ = false;
+    else if (page_ == PageDebloat)
+        deb_drag_scroll_ = false;
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -1348,6 +1543,10 @@ void MainWindow::on_mouse_wheel(int delta, POINT pt)
     bool handled = false;
     if (page_ == PageClean)
         handled = wheel_clean(delta, pt);
+    else if (page_ == PageOptimize)
+        handled = wheel_optimize(delta, pt);
+    else if (page_ == PageDebloat)
+        handled = wheel_debloat(delta, pt);
     else if (page_ == PageSchedule)
         handled = wheel_schedule(delta, pt);
     else if (page_ == PageStartup)
@@ -1508,6 +1707,10 @@ void MainWindow::on_timer(UINT_PTR id)
         KillTimer(hwnd_, 4);
         if (model_.settings.tray_mini_layout)
             show_tray_menu(tray_click_pt_);
+    } else if (id == 5) {
+        debloat_apply_tick();
+    } else if (id == 6) {
+        optimize_apply_tick();
     } else if (id == 9) {
         // Coalesced hover repaint (see on_mouse_move).
         KillTimer(hwnd_, 9);
@@ -1779,6 +1982,10 @@ void MainWindow::on_paint(HDC dc, const RECT* dirty)
         paint_clean(c);
     else if (page_ == PageBoost)
         paint_boost(c);
+    else if (page_ == PageOptimize)
+        paint_optimize(c);
+    else if (page_ == PageDebloat)
+        paint_debloat(c);
     else if (page_ == PageSchedule)
         paint_schedule(c);
     else if (page_ == PageStartup)
@@ -1828,7 +2035,7 @@ void MainWindow::draw_sidebar(Canvas& c)
     c.text(fonts_.section, L"TOOLKIT", RECT{ s(20), s(58), right, s(72) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
 
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kNavCount; ++i) {
         RECT r{ left, s(84) + i * s(40), right, s(84) + i * s(40) + s(36) };
         bool selected = (page_ == i);
         bool hover = rect_contains(r, mouse_);
@@ -1962,6 +2169,18 @@ void MainWindow::paint_badge(Canvas& c, int right_x, int mid_y, const std::wstri
     RECT r{ right_x - w, mid_y - h / 2, right_x, mid_y + h / 2 };
     c.round_fill(r.left, r.top, r.right, r.bottom, s(9), bg);
     c.text(fonts_.small_strong, text, r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, fg);
+    if (left_out)
+        *left_out = r.left;
+}
+
+void MainWindow::paint_meta_label(Canvas& c, int right_x, int mid_y, const std::wstring& text,
+                                  COLORREF color, int* left_out)
+{
+    SIZE ts = c.text_size(fonts_.small, text);
+    const int w = static_cast<int>(ts.cx);
+    const int h = s(18);
+    RECT r{ right_x - w, mid_y - h / 2, right_x, mid_y + h / 2 };
+    c.text(fonts_.small, text, r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, color);
     if (left_out)
         *left_out = r.left;
 }

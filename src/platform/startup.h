@@ -19,6 +19,10 @@ bool startup_delete_entry(const StartupEntry& entry, const std::wstring& backup_
 // Resolves a Run command to an existing executable path when possible.
 std::wstring startup_resolve_command_path(const std::wstring& command);
 
-// LightCleaner's own autostart entry (HKCU Run "LightCleaner").
+// LightCleaner's own autostart: elevated logon scheduled task
+// "LightCleaner Autostart" (older builds used HKCU Run "LightCleaner", still
+// detected as a fallback and migrated on startup).
 bool startup_self_is_enabled(std::wstring& exe_out);
 bool startup_self_set_enabled(bool enable, std::wstring& error);
+// One-time production migration: Run value -> elevated logon task.
+void startup_self_migrate_legacy();

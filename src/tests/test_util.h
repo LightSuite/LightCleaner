@@ -15,3 +15,5 @@ void test_platform();
 void test_system();
 void test_levels();
 void test_dev();
+void test_tune();
+void test_debloat();

@@ -364,6 +364,92 @@ bool reg_delete_key_tree(const std::wstring& key_path)
     return r == ERROR_FILE_NOT_FOUND || r == ERROR_PATH_NOT_FOUND;
 }
 
+bool reg_read_raw(const std::wstring& key_path, const std::wstring& value_name, DWORD& type_out,
+                  std::vector<unsigned char>& data_out, bool& exists_out)
+{
+    type_out = 0;
+    data_out.clear();
+    exists_out = false;
+    HKEY hive = nullptr;
+    std::wstring sub;
+    if (!split_key(key_path, hive, sub))
+        return false;
+    HKEY key = nullptr;
+    if (open_key_raw(hive, sub, KEY_READ, view_flag(hive), key) != ERROR_SUCCESS)
+        return true; // missing key == value absent
+    DWORD type = 0;
+    DWORD cb = 0;
+    LONG r = RegQueryValueExW(key, value_name_ptr(value_name), nullptr, &type, nullptr, &cb);
+    if (r == ERROR_FILE_NOT_FOUND) {
+        RegCloseKey(key);
+        return true;
+    }
+    if (r != ERROR_SUCCESS || cb > 64u * 1024u * 1024u) {
+        RegCloseKey(key);
+        return r == ERROR_SUCCESS ? false : true;
+    }
+    if (cb > 0) {
+        data_out.resize(cb);
+        DWORD got = cb;
+        r = RegQueryValueExW(key, value_name_ptr(value_name), nullptr, &type, data_out.data(), &got);
+        if (r != ERROR_SUCCESS) {
+            data_out.clear();
+            RegCloseKey(key);
+            return false;
+        }
+        if (got < data_out.size())
+            data_out.resize(got);
+    }
+    type_out = type;
+    exists_out = true;
+    RegCloseKey(key);
+    return true;
+}
+
+bool reg_write_raw(const std::wstring& key_path, const std::wstring& value_name, DWORD type,
+                   const std::vector<unsigned char>& data)
+{
+    if (data.size() > 0x7FFFFFFFULL)
+        return false;
+    HKEY hive = nullptr;
+    std::wstring sub;
+    if (!split_key(key_path, hive, sub))
+        return false;
+    HKEY key = nullptr;
+    if (!create_key_raw(hive, sub, KEY_SET_VALUE | KEY_QUERY_VALUE, key))
+        return false;
+    static const unsigned char empty = 0;
+    const void* ptr = data.empty() ? static_cast<const void*>(&empty) : data.data();
+    LONG r = RegSetValueExW(key, value_name_ptr(value_name), 0, type,
+                            static_cast<const BYTE*>(ptr), static_cast<DWORD>(data.size()));
+    RegCloseKey(key);
+    return r == ERROR_SUCCESS;
+}
+
+bool reg_delete_key_if_empty(const std::wstring& key_path)
+{
+    HKEY hive = nullptr;
+    std::wstring sub;
+    if (!split_key(key_path, hive, sub))
+        return false;
+    if (sub.empty())
+        return false;
+    HKEY key = nullptr;
+    if (open_key_raw(hive, sub, KEY_READ | KEY_WRITE, view_flag(hive), key) != ERROR_SUCCESS)
+        return true; // already gone
+    DWORD sub_count = 0;
+    DWORD value_count = 0;
+    LONG info = RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &sub_count, nullptr, nullptr,
+                                 &value_count, nullptr, nullptr, nullptr, nullptr);
+    RegCloseKey(key);
+    if (info != ERROR_SUCCESS || sub_count != 0 || value_count != 0)
+        return true;
+    LONG r = (hive == HKEY_CLASSES_ROOT)
+                 ? RegDeleteKeyW(hive, sub.c_str())
+                 : RegDeleteKeyExW(hive, sub.c_str(), KEY_WOW64_64KEY, 0);
+    return r == ERROR_SUCCESS || r == ERROR_FILE_NOT_FOUND || r == ERROR_PATH_NOT_FOUND;
+}
+
 bool reg_enum_subkeys(const std::wstring& key_path, std::vector<std::wstring>& names)
 {
     names.clear();

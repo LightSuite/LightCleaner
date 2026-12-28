@@ -2,7 +2,7 @@
   <img src="docs/screenshots/icon.png" width="96" height="96" alt="LightCleaner icon">
 </p>
 <h1 align="center">LightCleaner</h1>
-<p align="center"><strong>Safe, fast Windows cleaner, scheduler, startup manager and uninstaller.</strong></p>
+<p align="center"><strong>Safe, fast Windows cleaner, optimizer, debloater, scheduler, startup manager and uninstaller.</strong></p>
 <p align="center">
   <a href="https://github.com/LightSuite/LightCleaner/releases/latest"><img src="https://img.shields.io/github/v/release/LightSuite/LightCleaner?style=for-the-badge&logo=github&label=release&color=2ea44f" alt="Latest release"></a>
   <a href="#compatibility"><img src="https://img.shields.io/badge/Windows-10%2022H2%20%7C%2011%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 22H2 and Windows 11 x64"></a>
@@ -15,7 +15,7 @@
 
 ## What it is
 
-A portable native cleaner with the curated rules and the bundled Winapp2.ini database (4,000+ entries) embedded in a single exe. No admin required, no telemetry.
+A portable native cleaner with the curated rules and the bundled Winapp2.ini database (4,000+ entries) embedded in a single exe. Production runs elevated by default (one UAC prompt at launch); DEV builds stay unelevated. No telemetry.
 
 ## Why
 
@@ -43,6 +43,8 @@ CCleaner + CCEnhancer, Microsoft PC Manager and Revo Uninstaller — rebuilt nat
 - **Safe deletion:** path/reparse validation, locked files skipped and reported (processes are never killed automatically), `.reg` backups before registry deletes, Recycle Bin for privacy/aggressive file rules.
 - **Schedules:** per-user Task Scheduler cleans, daily/weekly/at-logon/idle, with battery/fullscreen skips and tray notifications.
 - **Startup manager & uninstaller:** Run/RunOnce + Startup folders with StartupApproved toggles; uninstaller with pre-trace and leftover scan/review/removal.
+- **Optimize (Explorer & Windows):** 23 reversible tweaks in 5 categories, keeping Windows' default visuals and previews — icon/thumbnail caches, menu delay, Quick Access/Home/Gallery/sync options, folder-discovery skip, startup delay, CPU priority, multimedia/network responsiveness, Power Throttling, MMCSS Games priority, Game DVR off, hardware GPU scheduling, SysMain/WSearch/DiagTrack/Delivery Optimization/background Store apps, kernel cache, NTFS 8.3 names, svchost splitting and fast shutdown. A sticky bar offers **Check Safe** (marks the non-advanced tweaks for review) then **Apply Safe (N)** staggered with progress, plus **Revert all** to restore every saved original, **Rebuild caches** and **Restart Explorer**.
+- **Debloat (reversible):** 87 rows in 10 categories — ads/suggestions, telemetry/diagnostics, Copilot/Recall/AI, Search/web, Start/Taskbar/Widgets, Explorer/OneDrive, privacy/device access, 23 preinstalled apps, 10 scheduled tasks and 10 background services. A one-click Safe preset covers 38 rows without uninstalling anything; Advanced rows confirm first. Every row captures the exact original (raw registry type/bytes, service state, task flag, package identity) write-ahead and restores it from the page (apps/OneDrive reinstall via winget/Store; failures stay retryable).
 
 ## Download
 
@@ -54,7 +56,7 @@ Analyze, review sizes, Clean. Close hides to the tray (`--minimized` starts ther
 
 ## Compatibility
 
-Windows 10 22H2 / Windows 11 x64. Portable build needs no admin; elevated-only items are flagged and skipped without elevation. HKLM changes are skipped unless elevated.
+Windows 10 22H2 / Windows 11 x64. The installed app requests administrator rights by default through a single UAC prompt at launch so cleaning, schedules, autostart and every Optimize tweak work without extra steps; declining UAC shows a clear message and exits. *-DEV.exe / `--dev` builds stay unelevated with isolated data and blocked system writes. Autostart runs as an elevated logon Task Scheduler task (no UAC prompt at sign-in); scheduled cleans run at the highest task level when created elevated.
 
 ## Building
 
@@ -68,4 +70,4 @@ scripts\check-winapp2.ps1    :: report/update the bundled Winapp2.ini snapshot
 
 ## Credits
 
-Created by **Daniel Khadour**. Winapp2.ini snapshot from [MoscaDotTo/Winapp2](https://github.com/MoscaDotTo/Winapp2), CC-BY-SA-4.0, loaded as declarative data only (see `data/WINAPP2-NOTICE.txt`). MIT — see [LICENSE](LICENSE).
+Created by **Daniel Khadour**. Winapp2.ini snapshot from [MoscaDotTo/Winapp2](https://github.com/MoscaDotTo/Winapp2), CC-BY-SA-4.0, loaded as declarative data only (see `data/WINAPP2-NOTICE.txt`). Optimize tweak choices informed by [ExplorerTune](https://github.com/v2matosevic/ExplorerTune), [WinUtil](https://github.com/ChrisTitusTech/winutil) and [Winhance](https://github.com/memstechtips/Winhance). MIT — see [LICENSE](LICENSE).

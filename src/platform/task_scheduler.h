@@ -5,8 +5,10 @@
 #include "../core/settings.h"
 
 // Per-user Task Scheduler helper (COM ITaskService). Tasks are created in the
-// user's own folder with an interactive token and limited run level, so no
-// elevation is ever required. Callers must have COM initialized (CoInitializeEx).
+// user's own folder with an interactive token. Cleaning tasks run at the
+// highest level when created from an elevated process (LUA fallback otherwise),
+// so scheduled runs are elevated without UAC. Callers must have COM initialized
+// (CoInitializeEx).
 
 struct TaskInfo {
     bool exists = false;
@@ -27,3 +29,8 @@ bool task_run_now(const std::wstring& profile_name, std::wstring& error);
 bool task_query(const std::wstring& profile_name, TaskInfo& info);
 // Opens the Windows Task Scheduler UI filtered to the task if possible.
 bool task_open_in_windows(const std::wstring& profile_name);
+
+// LightCleaner autostart: elevated logon task "<exe_path>" --minimized
+// (highest run level, interactive current user). Requires elevation to create.
+bool task_autostart_is_enabled();
+bool task_autostart_set_enabled(bool enable, const std::wstring& exe_path, std::wstring& error);

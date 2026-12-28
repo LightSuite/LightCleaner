@@ -71,6 +71,68 @@ void write_console_line(const std::wstring& text)
     }
 }
 
+std::wstring parameters_from_command_line(const wchar_t* cmd)
+{
+    if (!cmd)
+        return std::wstring();
+    const wchar_t* p = cmd;
+    while (*p == L' ' || *p == L'\t')
+        ++p;
+    if (*p == L'"') {
+        ++p;
+        while (*p && *p != L'"')
+            ++p;
+        if (*p == L'"')
+            ++p;
+    } else {
+        while (*p && *p != L' ' && *p != L'\t')
+            ++p;
+    }
+    while (*p == L' ' || *p == L'\t')
+        ++p;
+    return std::wstring(p);
+}
+
+// Relaunches this production GUI process elevated via the standard UAC "runas"
+// verb, preserving the original arguments. Returns false after showing a clear
+// message when the user declines or elevation is unavailable.
+bool relaunch_elevated(bool start_minimized, bool start_silent)
+{
+    const std::wstring self = exe_path();
+    if (self.empty()) {
+        MessageBoxW(nullptr, L"LightCleaner could not resolve its executable path.",
+                    L"LightCleaner", MB_ICONERROR | MB_OK);
+        return false;
+    }
+    std::wstring params = parameters_from_command_line(GetCommandLineW());
+    if (!params.empty())
+        params += L' ';
+    params += L"--relaunch-elevated";
+
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = self.c_str();
+    sei.lpParameters = params.c_str();
+    sei.nShow = start_silent ? SW_HIDE : (start_minimized ? SW_SHOWMINNOACTIVE : SW_SHOWNORMAL);
+    if (!ShellExecuteExW(&sei)) {
+        const DWORD err = GetLastError();
+        std::wstring msg;
+        if (err == ERROR_CANCELLED) {
+            msg = L"LightCleaner needs administrator rights to clean and optimize Windows.\n\n"
+                  L"Run it again and accept the User Account Control prompt.";
+        } else {
+            msg = L"LightCleaner could not start with administrator rights:\n\n" + format_win_error(err);
+        }
+        MessageBoxW(nullptr, msg.c_str(), L"LightCleaner", MB_ICONWARNING | MB_OK);
+        return false;
+    }
+    if (sei.hProcess)
+        CloseHandle(sei.hProcess);
+    return true;
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
@@ -87,6 +149,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     bool quit_flag = false;
     bool version_flag = false;
     bool analyze_flag = false;
+    bool relaunch_attempted = false;
     bool dev_mode = lc_exe_name_is_dev(exe_path());
     std::wstring profile_name;
     std::wstring json_path;
@@ -119,6 +182,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
                 dev_mode = true;
             } else if (arg == L"--dev-root" && i + 1 < argc) {
                 dev_root_arg = argv[++i];
+            } else if (arg == L"--relaunch-elevated") {
+                relaunch_attempted = true;
             }
         }
         LocalFree(argv);
@@ -191,6 +256,34 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
             return 12;
         }
         return run_auto_clean_cli(profile_name, quiet);
+    }
+
+    // Production GUI runs elevated by default so machine-wide cleaning,
+    // schedules and Optimize tweaks are usable without manual "Run as
+    // administrator". DEV never takes this path.
+    if (!dev_mode) {
+        HWND existing = FindWindowW(MainWindow::class_name(), nullptr);
+        if (existing) {
+            if (!start_silent) {
+                if (IsIconic(existing))
+                    ShowWindow(existing, SW_RESTORE);
+                PostMessageW(existing, MainWindow::WM_APP_SHOW, 0, 0);
+            }
+            return 0;
+        }
+        if (!is_user_elevated()) {
+            if (relaunch_attempted) {
+                MessageBoxW(nullptr,
+                            L"LightCleaner still does not have administrator rights after the elevation "
+                            L"request.\n\nSign in with an administrator account or ask an administrator to "
+                            L"allow LightCleaner.",
+                            L"LightCleaner", MB_ICONERROR | MB_OK);
+                return 1;
+            }
+            if (relaunch_elevated(start_minimized, start_silent))
+                return 0;
+            return 1;
+        }
     }
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, lc_single_instance_mutex(dev_mode));

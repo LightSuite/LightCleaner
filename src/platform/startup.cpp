@@ -8,6 +8,7 @@
 #include "registry.h"
 #include "reg_backup.h"
 #include "fs_clean.h"
+#include "task_scheduler.h"
 #include "../core/env_expand.h"
 
 namespace {
@@ -370,6 +371,10 @@ std::wstring startup_resolve_command_path(const std::wstring& command)
 bool startup_self_is_enabled(std::wstring& exe_out)
 {
     exe_out.clear();
+    if (!lc_dev_mode() && task_autostart_is_enabled()) {
+        exe_out = exe_path();
+        return true;
+    }
     std::wstring value;
     if (!reg_read_string(kSelfRunKey, kSelfValue, value))
         return false;
@@ -384,19 +389,29 @@ bool startup_self_set_enabled(bool enable, std::wstring& error)
         error = L"Disabled in DEV mode.";
         return false;
     }
-    if (enable) {
-        const std::wstring command = L"\"" + exe_path() + L"\"";
-        if (!reg_write_string(kSelfRunKey, kSelfValue, command)) {
-            error = L"Could not update the Windows startup entry.";
-            return false;
-        }
-        return true;
+    if (!task_autostart_set_enabled(enable, exe_path(), error)) {
+        if (error.empty())
+            error = enable ? L"Could not update the Windows startup task."
+                           : L"Could not remove the Windows startup task.";
+        return false;
     }
-    if (reg_value_exists(kSelfRunKey, kSelfValue)) {
-        if (!reg_delete_value(kSelfRunKey, kSelfValue)) {
-            error = L"Could not remove the Windows startup entry.";
-            return false;
-        }
-    }
+    // Remove any legacy HKCU Run value so only the elevated task remains.
+    if (reg_value_exists(kSelfRunKey, kSelfValue))
+        reg_delete_value(kSelfRunKey, kSelfValue);
     return true;
+}
+
+void startup_self_migrate_legacy()
+{
+    if (lc_dev_mode() || !is_user_elevated())
+        return;
+    if (!reg_value_exists(kSelfRunKey, kSelfValue))
+        return;
+    if (task_autostart_is_enabled()) {
+        reg_delete_value(kSelfRunKey, kSelfValue);
+        return;
+    }
+    std::wstring error;
+    if (task_autostart_set_enabled(true, exe_path(), error))
+        reg_delete_value(kSelfRunKey, kSelfValue);
 }

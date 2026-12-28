@@ -562,9 +562,13 @@ bool spawn_with_shell_token(const std::wstring& exe, DWORD& pid)
     return true;
 }
 
-void launch_app_unelevated(const std::wstring& exe)
+void launch_app_after_install(const std::wstring& exe)
 {
     DWORD pid = 0;
+    // LightCleaner runs elevated by default; setup is already elevated, so
+    // spawn it directly and avoid a second UAC prompt right after install.
+    if (is_elevated() && spawn_direct(exe, pid))
+        return;
     if (spawn_with_shell_token(exe, pid))
         return;
     if (!is_elevated() && spawn_direct(exe, pid))
@@ -822,7 +826,7 @@ LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                         g_ux_setup_launch(join_ws(st->install_dir, L"LightCleaner.exe"));
                     else
 #endif
-                    launch_app_unelevated(join_ws(st->install_dir, L"LightCleaner.exe"));
+                    launch_app_after_install(join_ws(st->install_dir, L"LightCleaner.exe"));
                 }
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }

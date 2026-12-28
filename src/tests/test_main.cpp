@@ -30,6 +30,8 @@ int main()
     test_system();
     test_levels();
     test_dev();
+    test_tune();
+    test_debloat();
     if (g_failures == 0) {
         std::printf("TEST_OK %d checks\n", g_checks);
         return 0;

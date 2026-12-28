@@ -280,9 +280,9 @@ AppSettings settings_from_ini(const std::wstring& text, bool* ok)
             } else if (key == L"log_keep_days") {
                 parse_int_clamped(value, 0, 3650, s.log_keep_days);
             } else if (key == L"last_page") {
-                parse_int_clamped(value, 0, 7, s.last_page);
+                parse_int_clamped(value, 0, 8, s.last_page);
             } else if (key == L"nav_version") {
-                parse_int_clamped(value, 1, 2, s.nav_version);
+                parse_int_clamped(value, 1, 4, s.nav_version);
             }
         } else if (section == Section::Enabled) {
             if (key == L"rule" && !value.empty())

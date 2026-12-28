@@ -16,9 +16,11 @@
 #include <windows.h>
 
 #include "../app_model.h"
+#include "../core/debloat.h"
 #include "../core/levels.h"
 #include "../core/scan_types.h"
 #include "../core/startup_logic.h"
+#include "../core/tune.h"
 #include "../core/uninstall_logic.h"
 #include "../platform/task_scheduler.h"
 #include "../platform/uninstall.h"
@@ -67,7 +69,18 @@ public:
     static constexpr UINT WM_APP_CLEAN = WM_APP + 41;
     static constexpr UINT WM_APP_TASK = WM_APP + 42;
 
-    enum Page { PageClean = 0, PageBoost, PageSchedule, PageStartup, PageUninstaller, PageExclusions, PageSettings };
+    enum Page {
+        PageClean = 0,
+        PageBoost,
+        PageOptimize,
+        PageDebloat,
+        PageSchedule,
+        PageStartup,
+        PageUninstaller,
+        PageExclusions,
+        PageSettings,
+        PageCount
+    };
     enum FocusField { FocusNone = 0, FocusCleanSearch, FocusScheduleName, FocusUninstSearch, FocusExclInput };
 
     bool create(HINSTANCE instance, bool start_minimized, bool start_silent, std::wstring* error);
@@ -113,6 +126,29 @@ public:
         // boost
         RECT boost_card{};
         RECT boost_btn{};
+        // optimize
+        RECT opt_card{};
+        RECT opt_scroll{};
+        std::vector<RECT> opt_cat_card{}; // indexed by TuneCategory
+        std::vector<RECT> opt_tweak_row{};
+        std::vector<RECT> opt_tweak_check{};
+        RECT opt_summary{};
+        RECT opt_btn_safe{};
+        RECT opt_btn_revert{};
+        RECT opt_btn_rebuild{};
+        RECT opt_btn_explorer{};
+        int opt_content_h = 0;
+        // debloat
+        RECT deb_card{};
+        RECT deb_scroll{};
+        std::vector<RECT> deb_cat_card{};
+        std::vector<RECT> deb_row{};
+        std::vector<RECT> deb_check{};
+        RECT deb_summary{};
+        RECT deb_btn_safe{};
+        RECT deb_btn_revert{};
+        RECT deb_btn_explorer{};
+        int deb_content_h = 0;
         // schedule
         RECT sched_list_card{};
         RECT sched_list{};
@@ -244,6 +280,8 @@ public:
                          bool disabled = false);
     void paint_badge(Canvas& c, int right_x, int mid_y, const std::wstring& text, COLORREF fg, COLORREF bg,
                      int* left_out = nullptr);
+    void paint_meta_label(Canvas& c, int right_x, int mid_y, const std::wstring& text, COLORREF color,
+                          int* left_out = nullptr);
     void paint_risk_badge(Canvas& c, int right_x, int mid_y, const Rule& rule);
     void paint_segmented(Canvas& c, const std::vector<RECT>& pills, const std::vector<std::wstring>& labels,
                          int active_idx, POINT mouse_pt);
@@ -312,6 +350,33 @@ public:
     void invalidate_boost_cache();
     void start_boost_preview();
     void start_boost_clean();
+
+    // ---- optimize page (optimize_view.cpp)
+    void paint_optimize(Canvas& c);
+    bool mouse_optimize_down(POINT pt);
+    bool mouse_optimize_move(POINT pt);
+    bool wheel_optimize(int delta, POINT pt);
+    void optimize_load_state();
+    void optimize_refresh_states();
+    void optimize_toggle(size_t index);
+    void optimize_apply_safe();
+    void optimize_apply_tick();
+    void optimize_revert_all();
+    void optimize_rebuild_cache();
+    void optimize_restart_explorer();
+
+    // ---- debloat page (debloat_view.cpp)
+    void paint_debloat(Canvas& c);
+    bool mouse_debloat_down(POINT pt);
+    bool mouse_debloat_move(POINT pt);
+    bool wheel_debloat(int delta, POINT pt);
+    void debloat_load_state();
+    void debloat_refresh();
+    void debloat_toggle(size_t index);
+    void debloat_apply_safe();
+    void debloat_apply_tick();
+    void debloat_revert_all();
+    void debloat_restart_explorer();
 
     // ---- schedule page (schedule_view.cpp)
     void paint_schedule(Canvas& c);
@@ -484,6 +549,37 @@ public:
     bool show_last_report_ = false;
     std::wstring boost_status_;
     int boost_mem_before_ = 0;
+
+    // optimize page state
+    int optimize_scroll_ = 0;
+    bool opt_drag_scroll_ = false;
+    std::vector<bool> opt_applied_;
+    std::vector<TuneSavedTweak> opt_saved_;
+    bool opt_safe_preview_ = false;
+    std::vector<size_t> opt_safe_staged_;
+    bool opt_apply_active_ = false;
+    std::vector<size_t> opt_apply_queue_;
+    size_t opt_apply_pos_ = 0;
+    int opt_apply_applied_ = 0;
+    int opt_apply_failed_ = 0;
+    std::wstring opt_apply_current_;
+    std::wstring opt_apply_last_error_;
+
+    // debloat page state
+    int debloat_scroll_ = 0;
+    bool deb_drag_scroll_ = false;
+    std::vector<int> deb_status_;
+    std::vector<bool> deb_available_;
+    std::vector<DebloatSavedTweak> deb_saved_;
+    bool deb_safe_preview_ = false;
+    std::vector<size_t> deb_safe_staged_;
+    bool deb_apply_active_ = false;
+    std::vector<size_t> deb_apply_queue_;
+    size_t deb_apply_pos_ = 0;
+    int deb_apply_applied_ = 0;
+    int deb_apply_failed_ = 0;
+    std::wstring deb_apply_current_;
+    std::wstring deb_apply_last_error_;
 
     // schedule page state
     int sched_selected_ = -1;

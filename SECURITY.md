@@ -18,6 +18,6 @@ Include as much detail as possible:
   embedded declarative data; custom and Winapp3 `.ini` files are imported only
   by explicit user action and parsed as plain text.
 - No telemetry, no network requests at runtime.
-- Deletions are guarded by the path/registry validation described in
-  `docs\history\plan.md` §4; the bundled Winapp2.ini snapshot is treated as opt-in
-  and classified by the built-in risk classifier.
+- Deletions are guarded by the deletion-pipeline invariants in `AGENTS.md`
+  and validation in `src\platform\fs_clean.*`; the bundled Winapp2.ini snapshot is
+  treated as opt-in and classified by the built-in risk classifier.

@@ -43,6 +43,15 @@ bool reg_write_binary(const std::wstring& key_path, const std::wstring& value_na
 bool reg_write_dword(const std::wstring& key_path, const std::wstring& value_name, DWORD value);
 bool reg_delete_value(const std::wstring& key_path, const std::wstring& value_name);
 bool reg_delete_key_tree(const std::wstring& key_path);
+// Raw typed value read/write (preserves REG_QWORD, REG_BINARY, REG_EXPAND_SZ,
+// REG_MULTI_SZ, REG_NONE and unknown REG_* types; 64-bit view).
+bool reg_read_raw(const std::wstring& key_path, const std::wstring& value_name, DWORD& type_out,
+                  std::vector<unsigned char>& data_out, bool& exists_out);
+bool reg_write_raw(const std::wstring& key_path, const std::wstring& value_name, DWORD type,
+                   const std::vector<unsigned char>& data);
+// Deletes the key only when it has no values and no subkeys (cleanup of keys
+// created by a tweak); missing or non-empty keys are left untouched.
+bool reg_delete_key_if_empty(const std::wstring& key_path);
 // Enumerates immediate subkey names (non-recursive).
 bool reg_enum_subkeys(const std::wstring& key_path, std::vector<std::wstring>& names);
 // Enumerates value names ("" is the default value).

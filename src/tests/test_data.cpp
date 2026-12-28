@@ -235,7 +235,7 @@ void test_settings()
     CHECK(m.autostart);
     CHECK(!m.keep_registry_backups);
     CHECK(m.log_keep_days == 3650);
-    CHECK(m.last_page == 7);
+    CHECK(m.last_page == 8);
     CHECK(m.enabled_rule_ids.size() == 1 && m.enabled_rule_ids[0] == L"first = with = equals");
     CHECK(m.exclusions.size() == 1 && m.exclusions[0] == L"PATH|C:\\Foo|bar=baz");
     CHECK(m.profiles.size() == 2);

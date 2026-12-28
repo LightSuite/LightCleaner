@@ -15,8 +15,8 @@ struct UiFonts {
     UiFont section;      // 11 text semibold (uppercase sidebar headers)
     UiFont body;         // 13 text regular
     UiFont body_strong;  // 13 text semibold
-    UiFont small;        // 11 text regular
-    UiFont small_strong; // 11 text semibold
+    UiFont small;        // 12 text regular (descriptive subtitles)
+    UiFont small_strong; // 12 text semibold
     UiFont button;       // 12 text semibold
     UiFont column;       // 11 text semibold
     UiFont icons;        // 14 icon font
@@ -44,8 +44,8 @@ inline UiFonts make_ui_fonts(int dpi, int zoom_percent = 120)
     f.section = make_ui_font(px(11), 600, body, dpi);
     f.body = make_ui_font(px(13), 400, body, dpi);
     f.body_strong = make_ui_font(px(13), 600, body, dpi);
-    f.small = make_ui_font(px(11), 400, body, dpi);
-    f.small_strong = make_ui_font(px(11), 600, body, dpi);
+    f.small = make_ui_font(px(12), 400, body, dpi);
+    f.small_strong = make_ui_font(px(12), 600, body, dpi);
     f.button = make_ui_font(px(12), 600, body, dpi);
     f.column = make_ui_font(px(11), 600, body, dpi);
     f.icons = make_icon_font(14, dpi);

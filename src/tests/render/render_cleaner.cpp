@@ -112,6 +112,18 @@ void clipboard_set_text(const std::wstring& text);
 #define GetOpenFileNameW fake_get_open_file_name
 #define save_settings fake_save_settings
 #define reload_rules fake_reload_rules
+#define tune_read_all fake_tune_read_all
+#define tune_apply fake_tune_apply
+#define tune_revert fake_tune_revert
+#define tune_state_load fake_tune_state_load
+#define tune_state_save fake_tune_state_save
+#define shell_rebuild_caches fake_shell_rebuild_caches
+#define shell_restart_explorer fake_shell_restart_explorer
+#define debloat_state_load fake_debloat_state_load
+#define debloat_state_save fake_debloat_state_save
+#define debloat_refresh_states fake_debloat_refresh_states
+#define debloat_apply fake_debloat_apply
+#define debloat_revert fake_debloat_revert
 
 #include "../../ui/app_options.cpp"
 #include "../../ui/main_window.cpp"
@@ -121,6 +133,8 @@ void clipboard_set_text(const std::wstring& text);
 #include "../../ui/uninstall_view.cpp"
 #include "../../ui/exclusions_view.cpp"
 #include "../../ui/settings_view.cpp"
+#include "../../ui/optimize_view.cpp"
+#include "../../ui/debloat_view.cpp"
 
 #undef memory_usage_percent
 #undef is_user_elevated
@@ -156,6 +170,18 @@ void clipboard_set_text(const std::wstring& text);
 #undef GetOpenFileNameW
 #undef save_settings
 #undef reload_rules
+#undef tune_read_all
+#undef tune_apply
+#undef tune_revert
+#undef tune_state_load
+#undef tune_state_save
+#undef shell_rebuild_caches
+#undef shell_restart_explorer
+#undef debloat_state_load
+#undef debloat_state_save
+#undef debloat_refresh_states
+#undef debloat_apply
+#undef debloat_revert
 
 #include <algorithm>
 #include <condition_variable>
@@ -245,6 +271,26 @@ struct UxFakes {
     // open file dialog
     bool ofn_ok = false;
     std::wstring ofn_path;
+    // optimize page
+    bool elevated = false;
+    std::map<std::wstring, TuneValue> tune_reg;
+    std::vector<TuneSavedTweak> tune_saved;
+    int tune_apply_calls = 0;
+    int tune_revert_calls = 0;
+    bool tune_fail = false;
+    std::wstring tune_error;
+    int shell_rebuild_calls = 0;
+    int shell_restart_calls = 0;
+    bool shell_fail = false;
+    std::wstring shell_error;
+    // debloat page
+    std::vector<int> deb_status;
+    std::vector<char> deb_available;
+    std::vector<DebloatSavedTweak> deb_saved;
+    int deb_apply_calls = 0;
+    int deb_revert_calls = 0;
+    bool deb_fail = false;
+    std::wstring deb_error;
 };
 UxFakes g_fx;
 
@@ -258,7 +304,7 @@ SHORT fake_get_key_state(int vk)
 }
 
 int fake_memory_usage_percent() { return g_fake_mem_pct; }
-bool fake_is_user_elevated() { return false; }
+bool fake_is_user_elevated() { return g_fx.elevated; }
 
 int dialog_message(HWND owner, const Theme& theme, int dpi, const std::wstring& title,
                    const std::wstring& message, const std::vector<std::wstring>& buttons,
@@ -528,6 +574,199 @@ BOOL fake_get_open_file_name(LPOPENFILENAMEW ofn)
 void AppModel::fake_save_settings() const { ++g_fx.saves; }
 void AppModel::fake_reload_rules() { ++g_fx.reloads; }
 
+// Fake optimize platform boundary: in-memory registry, saved restore records
+// and a fake shell audit. No real registry, files or Explorer processes.
+std::wstring fake_tune_reg_id(const TuneOp& op)
+{
+    return op.key_path + L"\n" + op.value_name;
+}
+TuneValue fake_tune_read(const TuneOp& op)
+{
+    auto it = g_fx.tune_reg.find(fake_tune_reg_id(op));
+    return it == g_fx.tune_reg.end() ? tune_absent() : it->second;
+}
+void fake_tune_read_all(const TuneTweak& tweak, std::vector<TuneValue>& out)
+{
+    out.clear();
+    for (const TuneOp& op : tweak.ops)
+        out.push_back(fake_tune_read(op));
+}
+bool fake_tune_apply(const TuneTweak& tweak, std::vector<TuneSavedTweak>& saved, std::wstring& error,
+                     bool persist_state)
+{
+    ++g_fx.tune_apply_calls;
+    if (!g_fx.elevated && (tweak.requires_admin || tune_ops_require_admin(tweak.ops))) {
+        error = L"Run LightCleaner as administrator to use this tweak.";
+        return false;
+    }
+    if (g_fx.tune_fail) {
+        error = g_fx.tune_error.empty() ? L"fake tune error" : g_fx.tune_error;
+        return false;
+    }
+    std::vector<TuneValue> originals;
+    for (const TuneOp& op : tweak.ops)
+        originals.push_back(fake_tune_read(op));
+    for (const TuneOp& op : tweak.ops)
+        g_fx.tune_reg[fake_tune_reg_id(op)] = op.target;
+    if (!find_saved_tweak(saved, tweak.id)) {
+        TuneSavedTweak entry;
+        entry.id = tweak.id;
+        entry.originals = originals;
+        upsert_saved_tweak(saved, entry);
+    }
+    if (persist_state)
+        g_fx.tune_saved = saved;
+    return true;
+}
+bool fake_tune_revert(const TuneTweak& tweak, std::vector<TuneSavedTweak>& saved, std::wstring& error,
+                      bool persist_state)
+{
+    ++g_fx.tune_revert_calls;
+    if (!g_fx.elevated && (tweak.requires_admin || tune_ops_require_admin(tweak.ops))) {
+        error = L"Run LightCleaner as administrator to use this tweak.";
+        return false;
+    }
+    if (g_fx.tune_fail) {
+        error = g_fx.tune_error.empty() ? L"fake tune error" : g_fx.tune_error;
+        return false;
+    }
+    const TuneSavedTweak* entry = find_saved_tweak(saved, tweak.id);
+    for (size_t i = 0; i < tweak.ops.size(); ++i) {
+        TuneValue original = tweak.ops[i].default_value;
+        if (entry && i < entry->originals.size())
+            original = entry->originals[i];
+        if (original.kind == TuneValueKind::Absent)
+            g_fx.tune_reg.erase(fake_tune_reg_id(tweak.ops[i]));
+        else
+            g_fx.tune_reg[fake_tune_reg_id(tweak.ops[i])] = original;
+    }
+    remove_saved_tweak(saved, tweak.id);
+    if (persist_state)
+        g_fx.tune_saved = saved;
+    return true;
+}
+void fake_tune_state_load(std::vector<TuneSavedTweak>& out) { out = g_fx.tune_saved; }
+bool fake_tune_state_save(const std::vector<TuneSavedTweak>& saved)
+{
+    g_fx.tune_saved = saved;
+    return true;
+}
+bool fake_shell_rebuild_caches(std::wstring& error)
+{
+    ++g_fx.shell_rebuild_calls;
+    if (g_fx.shell_fail) {
+        error = g_fx.shell_error.empty() ? L"fake shell error" : g_fx.shell_error;
+        return false;
+    }
+    return true;
+}
+bool fake_shell_restart_explorer(std::wstring& error)
+{
+    ++g_fx.shell_restart_calls;
+    if (g_fx.shell_fail) {
+        error = g_fx.shell_error.empty() ? L"fake shell error" : g_fx.shell_error;
+        return false;
+    }
+    return true;
+}
+
+void fake_debloat_state_load(std::vector<DebloatSavedTweak>& out) { out = g_fx.deb_saved; }
+bool fake_debloat_state_save(const std::vector<DebloatSavedTweak>& saved)
+{
+    g_fx.deb_saved = saved;
+    return true;
+}
+void fake_debloat_refresh_states(const std::vector<DebloatSavedTweak>& saved,
+                                 std::vector<int>& statuses, std::vector<bool>& available)
+{
+    (void)saved;
+    const size_t n = debloat_catalog().size();
+    if (g_fx.deb_status.size() != n)
+        g_fx.deb_status.assign(n, 0);
+    if (g_fx.deb_available.size() != n)
+        g_fx.deb_available.assign(n, 1);
+    statuses = g_fx.deb_status;
+    available.assign(n, false);
+    for (size_t i = 0; i < n; ++i)
+        available[i] = g_fx.deb_available[i] != 0;
+}
+bool fake_debloat_apply(const DebloatTweak& tweak, std::vector<DebloatSavedTweak>& saved,
+                        std::wstring& error, bool persist_state)
+{
+    (void)persist_state;
+    ++g_fx.deb_apply_calls;
+    if (!g_fx.elevated && (tweak.requires_admin || debloat_tweak_requires_admin(tweak))) {
+        error = L"Run LightCleaner as administrator to use this option.";
+        return false;
+    }
+    if (g_fx.deb_fail) {
+        error = g_fx.deb_error.empty() ? L"fake debloat error" : g_fx.deb_error;
+        return false;
+    }
+    const auto& catalog = debloat_catalog();
+    size_t idx = static_cast<size_t>(-1);
+    for (size_t i = 0; i < catalog.size(); ++i)
+        if (catalog[i].id == tweak.id)
+            idx = i;
+    if (idx == static_cast<size_t>(-1))
+        return false;
+    if (g_fx.deb_status.size() != catalog.size())
+        g_fx.deb_status.assign(catalog.size(), 0);
+    if (g_fx.deb_available.size() != catalog.size())
+        g_fx.deb_available.assign(catalog.size(), 1);
+    DebloatSavedTweak entry;
+    entry.id = tweak.id;
+    for (const DebloatOp& op : tweak.ops) {
+        DebloatSavedOp so;
+        so.identity = debloat_op_identity(op);
+        so.kind = op.kind;
+        if (op.kind == DebloatOpKind::Registry)
+            so.reg_value = op.tune.target;
+        else if (op.kind == DebloatOpKind::ServiceStart) {
+            so.service_existed = true;
+            so.reg_value = tune_dword(2);
+        } else if (op.kind == DebloatOpKind::ScheduledTask) {
+            so.task_existed = true;
+            so.task_enabled = true;
+        } else if (op.kind == DebloatOpKind::AppxPackage) {
+            so.appx_installed = true;
+        } else {
+            so.command_installed = true;
+        }
+        entry.ops.push_back(so);
+    }
+    if (!find_debloat_saved(saved, tweak.id))
+        upsert_debloat_saved(saved, entry);
+    g_fx.deb_status[idx] = static_cast<int>(DebloatRowStatus::Applied);
+    return true;
+}
+bool fake_debloat_revert(const DebloatTweak& tweak, std::vector<DebloatSavedTweak>& saved,
+                         std::wstring& error, bool persist_state)
+{
+    (void)persist_state;
+    ++g_fx.deb_revert_calls;
+    if (!g_fx.elevated && (tweak.requires_admin || debloat_tweak_requires_admin(tweak))) {
+        error = L"Run LightCleaner as administrator to use this option.";
+        return false;
+    }
+    if (g_fx.deb_fail) {
+        error = g_fx.deb_error.empty() ? L"fake debloat error" : g_fx.deb_error;
+        return false;
+    }
+    const auto& catalog = debloat_catalog();
+    size_t idx = static_cast<size_t>(-1);
+    for (size_t i = 0; i < catalog.size(); ++i)
+        if (catalog[i].id == tweak.id)
+            idx = i;
+    if (idx == static_cast<size_t>(-1))
+        return false;
+    if (g_fx.deb_status.size() != catalog.size())
+        g_fx.deb_status.assign(catalog.size(), 0);
+    remove_debloat_saved(saved, tweak.id);
+    g_fx.deb_status[idx] = static_cast<int>(DebloatRowStatus::NotApplied);
+    return true;
+}
+
 // Fake ScanPool (scan_pool.cpp is excluded from the render link): records the
 // requested rules so the UX harness can deliver fake results on demand.
 struct FakePoolState {
@@ -747,6 +986,38 @@ void seed_boost_cache(MainWindow& w)
     w.boost_bytes_cache_ = 1'234'567'890ULL;
 }
 
+std::wstring tune_reg_map_key(const TuneOp& op)
+{
+    return op.key_path + L"\n" + op.value_name;
+}
+
+size_t tune_catalog_index(const wchar_t* id)
+{
+    const auto& catalog = tune_catalog();
+    for (size_t i = 0; i < catalog.size(); ++i)
+        if (catalog[i].id == id)
+            return i;
+    return static_cast<size_t>(-1);
+}
+
+size_t debloat_catalog_index(const wchar_t* id)
+{
+    const auto& catalog = debloat_catalog();
+    for (size_t i = 0; i < catalog.size(); ++i)
+        if (catalog[i].id == id)
+            return i;
+    return static_cast<size_t>(-1);
+}
+
+void seed_optimize_fakes()
+{
+    g_fx.tune_reg.clear();
+    g_fx.tune_saved.clear();
+    const TuneTweak* menu = find_tune(L"explorer.menu_delay");
+    if (menu && !menu->ops.empty())
+        g_fx.tune_reg[tune_reg_map_key(menu->ops[0])] = tune_string(L"400");
+}
+
 StartupEntry make_startup(const wchar_t* name, const wchar_t* loc, const wchar_t* cmd, bool enabled,
                           bool admin, bool folder)
 {
@@ -793,8 +1064,9 @@ struct RenderWindow {
 
 bool is_main_screen(const wchar_t* screen)
 {
-    static const wchar_t* kMain[] = { L"clean-std", L"clean-expert", L"boost", L"schedule",
-                                      L"startup",   L"uninstall",   L"exclusions", L"settings" };
+    static const wchar_t* kMain[] = { L"clean-std", L"clean-expert", L"boost", L"optimize",
+                                      L"debloat",   L"schedule",   L"startup", L"uninstall",
+                                      L"exclusions", L"settings" };
     for (const wchar_t* s : kMain)
         if (wcscmp(screen, s) == 0)
             return true;
@@ -870,6 +1142,91 @@ void apply_main_case(RenderWindow& ctx, const wchar_t* screen, const wchar_t* na
             w.scanning_ = true;
         else if (wcscmp(name, L"normal") == 0)
             w.boost_status_ = L"1.1 GB freed \u00B7 memory 68% \u2192 54%";
+        return;
+    }
+    if (wcscmp(screen, L"optimize") == 0) {
+        w.page_ = MainWindow::PageOptimize;
+        seed_optimize_fakes();
+        // One tweak already applied so the render shows both checkbox states.
+        const TuneTweak* menu = find_tune(L"explorer.menu_delay");
+        if (menu && !menu->ops.empty())
+            g_fx.tune_reg[tune_reg_map_key(menu->ops[0])] = tune_string(L"200");
+        w.optimize_load_state();
+        if (wcscmp(name, L"preview") == 0) {
+            w.optimize_apply_safe(); // Check Safe: marks eligible safe tweaks
+            w.optimize_scroll_ = 0;
+        } else if (wcscmp(name, L"applying") == 0) {
+            int safe_total = 0;
+            for (const TuneTweak& t : tune_catalog())
+                if (!t.advanced)
+                    ++safe_total;
+            w.opt_apply_active_ = true;
+            w.opt_apply_queue_.assign(static_cast<size_t>(safe_total), 0);
+            w.opt_apply_pos_ = 2;
+            w.opt_apply_applied_ = 2;
+            w.opt_apply_current_ = L"Keep thumbnail cache";
+            w.opt_safe_preview_ = false;
+            w.opt_safe_staged_.clear();
+            w.optimize_scroll_ = 0;
+        } else if (wcscmp(name, L"scrolled") == 0) {
+            // Minimum height scrolled to the bottom: System card visible while
+            // the sticky Shell Health card stays pinned below the viewport.
+            w.client_h_ = scale_px(640, ctx.dpi);
+            w.optimize_scroll_ = 100000;
+        } else if (wcscmp(name, L"min") == 0) {
+            w.optimize_scroll_ = 0;
+        }
+        return;
+    }
+    if (wcscmp(screen, L"debloat") == 0) {
+        w.page_ = MainWindow::PageDebloat;
+        const size_t n = debloat_catalog().size();
+        g_fx.deb_status.assign(n, 0);
+        g_fx.deb_available.assign(n, 1);
+        g_fx.deb_saved.clear();
+        auto set_state = [&](const wchar_t* id, int st) {
+            const size_t i = debloat_catalog_index(id);
+            if (i != static_cast<size_t>(-1))
+                g_fx.deb_status[i] = st;
+        };
+        set_state(L"ads.content_delivery", 1);
+        set_state(L"ads.settings_suggestions", 1);
+        set_state(L"ads.tips_suggestions", 1);
+        set_state(L"telemetry.advertising_id", 1);
+        set_state(L"search.web_results", 1);
+        set_state(L"shell.widgets", 1);
+        set_state(L"ai.copilot_policy", 1);
+        const size_t drift_i = debloat_catalog_index(L"apps.weather");
+        if (drift_i != static_cast<size_t>(-1)) {
+            g_fx.deb_status[drift_i] = 2;
+            DebloatSavedTweak saved;
+            saved.id = L"apps.weather";
+            g_fx.deb_saved.push_back(saved);
+        }
+        const size_t na_i = debloat_catalog_index(L"apps.mixed_reality_portal");
+        if (na_i != static_cast<size_t>(-1)) {
+            g_fx.deb_available[na_i] = 0;
+            g_fx.deb_status[na_i] = 3;
+        }
+        w.debloat_load_state();
+        if (wcscmp(name, L"preview") == 0) {
+            w.debloat_apply_safe(); // Check Safe: marks eligible rows, applies nothing
+            w.debloat_scroll_ = 0;
+        } else if (wcscmp(name, L"applying") == 0) {
+            w.deb_apply_active_ = true;
+            w.deb_apply_queue_.assign(debloat_safe_preset().size(), 0);
+            w.deb_apply_pos_ = 5;
+            w.deb_apply_applied_ = 5;
+            w.deb_apply_current_ = L"Turn off Windows tips & notification suggestions";
+            w.deb_safe_preview_ = false;
+            w.deb_safe_staged_.clear();
+            w.debloat_scroll_ = 0;
+        } else if (wcscmp(name, L"scrolled") == 0) {
+            w.client_h_ = scale_px(640, ctx.dpi);
+            w.debloat_scroll_ = 100000;
+        } else if (wcscmp(name, L"min") == 0) {
+            w.debloat_scroll_ = 0;
+        }
         return;
     }
     if (wcscmp(screen, L"schedule") == 0) {
@@ -1292,6 +1649,10 @@ const ScreenCase kCases[] = {
     { L"clean-std", L"scanning" }, { L"clean-std", L"min" },
     { L"clean-expert", L"normal" }, { L"clean-expert", L"noselect" }, { L"clean-expert", L"empty" },
     { L"boost", L"normal" }, { L"boost", L"scanning" }, { L"boost", L"mem0" }, { L"boost", L"mem100" },
+    { L"optimize", L"normal" }, { L"optimize", L"scrolled" }, { L"optimize", L"min" },
+    { L"optimize", L"preview" }, { L"optimize", L"applying" },
+    { L"debloat", L"normal" }, { L"debloat", L"scrolled" }, { L"debloat", L"min" }, { L"debloat", L"preview" },
+    { L"debloat", L"applying" },
     { L"schedule", L"empty" }, { L"schedule", L"editor" }, { L"schedule", L"error" }, { L"schedule", L"min" },
     { L"startup", L"normal" }, { L"startup", L"empty" }, { L"startup", L"admin" }, { L"startup", L"min" },
     { L"uninstall", L"normal" }, { L"uninstall", L"empty" }, { L"uninstall", L"leftovers" }, { L"uninstall", L"working" }, { L"uninstall", L"min" },
@@ -1452,6 +1813,24 @@ static void ux_reset_fakes()
         g_pool.results.clear();
         g_pool.pending = 0;
     }
+    g_fx.elevated = false;
+    g_fx.tune_reg.clear();
+    g_fx.tune_saved.clear();
+    g_fx.tune_apply_calls = 0;
+    g_fx.tune_revert_calls = 0;
+    g_fx.tune_fail = false;
+    g_fx.tune_error.clear();
+    g_fx.shell_rebuild_calls = 0;
+    g_fx.shell_restart_calls = 0;
+    g_fx.shell_fail = false;
+    g_fx.shell_error.clear();
+    g_fx.deb_status.clear();
+    g_fx.deb_available.clear();
+    g_fx.deb_saved.clear();
+    g_fx.deb_apply_calls = 0;
+    g_fx.deb_revert_calls = 0;
+    g_fx.deb_fail = false;
+    g_fx.deb_error.clear();
     g_fake_mem_pct = 68;
 }
 
@@ -1518,6 +1897,13 @@ static void ux_reset_window_state(UxCtx& ux)
     w.excl_scroll_ = 0;
     w.excl_rule_scroll_ = 0;
     w.settings_scroll_ = 0;
+    w.optimize_scroll_ = 0;
+    w.opt_applied_.clear();
+    w.opt_saved_.clear();
+    w.debloat_scroll_ = 0;
+    w.deb_status_.clear();
+    w.deb_available_.clear();
+    w.deb_saved_.clear();
     w.link_ready_ = false;
     w.link_last_clean_.clear();
     w.link_boost_temp_ = 0;
@@ -2287,6 +2673,460 @@ static bool ux_flow_settings(UxCtx& ux)
     return true;
 }
 
+static bool ux_flow_optimize(UxCtx& ux)
+{
+    const std::string flow = "optimize";
+    int n = 0;
+    ux_reset_fakes();
+    ux_init_window(ux);
+    auto& w = ux.rw.w;
+    seed_optimize_fakes();
+    w.switch_page(MainWindow::PageOptimize);
+    const bool opened = w.page_ == MainWindow::PageOptimize &&
+                        w.opt_applied_.size() == tune_catalog().size() &&
+                        w.lt_.opt_summary.bottom == w.lt_.opt_summary.top + w.s(64);
+    bool none_applied = !w.opt_applied_.empty();
+    for (bool b : w.opt_applied_)
+        if (b)
+            none_applied = false;
+    ux_check(ux, flow, n, "open", opened && none_applied,
+             "tweaks=" + std::to_string(w.opt_applied_.size()) +
+                 " bar=" + std::to_string(w.lt_.opt_summary.bottom - w.lt_.opt_summary.top));
+
+    // Non-admin tweak: apply saves the original, toggle off restores it.
+    const size_t menu_i = tune_catalog_index(L"explorer.menu_delay");
+    w.optimize_scroll_ = 0;
+    w.relayout();
+    const TuneTweak* menu_t = find_tune(L"explorer.menu_delay");
+    const std::wstring menu_key = (menu_t && !menu_t->ops.empty()) ? tune_reg_map_key(menu_t->ops[0]) : L"";
+    ux_click(w, w.lt_.opt_tweak_check[menu_i]);
+    const bool menu_applied = w.opt_applied_[menu_i] && g_fx.tune_apply_calls == 1 &&
+                              g_fx.tune_saved.size() == 1 &&
+                              g_fx.tune_saved[0].originals.size() == 1 &&
+                              g_fx.tune_saved[0].originals[0].kind == TuneValueKind::String &&
+                              g_fx.tune_saved[0].originals[0].text == L"400" &&
+                              g_fx.tune_reg.count(menu_key) && g_fx.tune_reg[menu_key].text == L"200";
+    ux_check(ux, flow, n, "apply-menu-delay", menu_applied,
+             std::string("applied=") + (w.opt_applied_[menu_i] ? "1" : "0") +
+                 " saved=" + std::to_string(g_fx.tune_saved.size()));
+    ux_click(w, w.lt_.opt_tweak_check[menu_i]);
+    const bool menu_reverted = !w.opt_applied_[menu_i] && g_fx.tune_revert_calls == 1 &&
+                               g_fx.tune_saved.empty() && g_fx.tune_reg.count(menu_key) &&
+                               g_fx.tune_reg[menu_key].text == L"400";
+    ux_check(ux, flow, n, "revert-menu-delay", menu_reverted,
+             std::string("reverted=") + (!w.opt_applied_[menu_i] ? "1" : "0") +
+                 " saved=" + std::to_string(g_fx.tune_saved.size()));
+
+    // Admin tweak: blocked without elevation, applies and reverts when elevated.
+    const size_t icon_i = tune_catalog_index(L"explorer.icon_cache");
+    g_fx.elevated = false;
+    const int applies_before = g_fx.tune_apply_calls;
+    ux_click(w, w.lt_.opt_tweak_check[icon_i]);
+    const bool admin_guard = !w.opt_applied_[icon_i] && g_fx.tune_apply_calls == applies_before &&
+                             w.status_.find(L"administrator") != std::wstring::npos;
+    ux_check(ux, flow, n, "admin-guard", admin_guard,
+             std::string("guard=") + (admin_guard ? "1" : "0") + " calls=" +
+                 std::to_string(g_fx.tune_apply_calls - applies_before));
+    g_fx.elevated = true;
+    ux_click(w, w.lt_.opt_tweak_check[icon_i]);
+    const bool icon_applied = w.opt_applied_[icon_i] && g_fx.tune_saved.size() == 1;
+    ux_click(w, w.lt_.opt_tweak_check[icon_i]);
+    const bool icon_reverted = !w.opt_applied_[icon_i] && g_fx.tune_saved.empty();
+    ux_check(ux, flow, n, "apply-revert-admin-tweak", icon_applied && icon_reverted,
+             std::string("applied=") + (icon_applied ? "1" : "0") + " reverted=" +
+                 (icon_reverted ? "1" : "0"));
+
+    // Advanced tweak asks for confirmation; cancel leaves it off.
+    const size_t folder_i = tune_catalog_index(L"explorer.folder_discovery");
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 1 };
+    ux_click(w, w.lt_.opt_tweak_check[folder_i]);
+    const bool adv_cancel = !w.opt_applied_[folder_i] && !g_fx.dialogs.empty() &&
+                            g_fx.dialogs.back().title == L"Apply advanced tweak?";
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.opt_tweak_check[folder_i]);
+    const bool adv_accept = w.opt_applied_[folder_i] &&
+                            w.status_.find(L"Restart Explorer") != std::wstring::npos;
+    ux_check(ux, flow, n, "advanced-confirm", adv_cancel && adv_accept,
+             std::string("cancel=") + (adv_cancel ? "1" : "0") + " accept=" +
+                 (adv_accept ? "1" : "0"));
+
+    // Check Safe two-step preview: marks eligible safe rows without applying;
+    // clicking marked rows unmarks/re-marks; Apply Safe runs staggered on timer 6.
+    int safe_expected = 0;
+    for (const TuneTweak& t : tune_catalog())
+        if (!t.advanced)
+            ++safe_expected;
+    g_fx.dialogs.clear();
+    const int applies_before_safe = g_fx.tune_apply_calls;
+    ux_click(w, w.lt_.opt_btn_safe);
+    const bool check_safe_ok = w.opt_safe_preview_ &&
+                               w.opt_safe_staged_.size() == static_cast<size_t>(safe_expected) &&
+                               g_fx.tune_apply_calls == applies_before_safe &&
+                               g_fx.dialogs.empty() &&
+                               w.status_.find(L"safe tweaks marked") != std::wstring::npos;
+    const size_t menu_stage_i = menu_i;
+    const auto staged_before = w.opt_safe_staged_.size();
+    ux_click(w, w.lt_.opt_tweak_check[menu_stage_i]);
+    const bool unmarked = w.opt_safe_preview_ && w.opt_safe_staged_.size() == staged_before - 1;
+    ux_click(w, w.lt_.opt_tweak_check[menu_stage_i]);
+    const bool remarked = w.opt_safe_preview_ && w.opt_safe_staged_.size() == staged_before;
+    ux_check(ux, flow, n, "check-safe-preview", check_safe_ok && unmarked && remarked,
+             std::string("preview=") + (check_safe_ok ? "1" : "0") + " unmark=" +
+                 (unmarked ? "1" : "0") + " remark=" + (remarked ? "1" : "0") +
+                 " staged=" + std::to_string(w.opt_safe_staged_.size()) + "/" +
+                 std::to_string(safe_expected));
+    ux_click(w, w.lt_.opt_btn_safe);
+    const bool progress_ok = w.opt_apply_active_ && !w.opt_safe_preview_ &&
+                             w.opt_safe_staged_.empty() &&
+                             w.opt_apply_queue_.size() == static_cast<size_t>(safe_expected) &&
+                             g_fx.tune_apply_calls == applies_before_safe && g_fx.dialogs.empty() &&
+                             w.status_.find(L"Applying") != std::wstring::npos;
+    ux_check(ux, flow, n, "apply-safe-progress", progress_ok,
+             "active=" + std::string(w.opt_apply_active_ ? "1" : "0") + " queued=" +
+                 std::to_string(w.opt_apply_queue_.size()) + "/" +
+                 std::to_string(safe_expected) + " calls=" +
+                 std::to_string(g_fx.tune_apply_calls - applies_before_safe));
+    int safe_guard = 0;
+    while (w.opt_apply_active_ && safe_guard++ < 1000)
+        w.on_timer(6);
+    bool all_safe_applied = !w.opt_applied_.empty();
+    for (size_t i = 0; i < tune_catalog().size(); ++i)
+        if (!tune_catalog()[i].advanced && (i >= w.opt_applied_.size() || !w.opt_applied_[i]))
+            all_safe_applied = false;
+    const bool safe_done = !w.opt_apply_active_ && all_safe_applied &&
+                           g_fx.tune_apply_calls == applies_before_safe + safe_expected &&
+                           w.status_.find(L"Safe preset applied") != std::wstring::npos;
+    ux_check(ux, flow, n, "apply-safe-done", safe_done,
+             "calls=" + std::to_string(g_fx.tune_apply_calls - applies_before_safe) + "/" +
+                 std::to_string(safe_expected) + " saved=" + std::to_string(g_fx.tune_saved.size()));
+    g_fx.dialogs.clear();
+    ux_click(w, w.lt_.opt_btn_safe);
+    const bool safe_noop = !w.opt_safe_preview_ && w.opt_safe_staged_.empty() &&
+                           g_fx.tune_apply_calls == applies_before_safe + safe_expected &&
+                           w.status_.find(L"already applied") != std::wstring::npos;
+    ux_check(ux, flow, n, "check-safe-already-applied", safe_noop,
+             std::string("noop=") + (safe_noop ? "1" : "0"));
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 1 };
+    const int reverts_before_all = g_fx.tune_revert_calls;
+    const size_t saved_before_all = g_fx.tune_saved.size();
+    ux_click(w, w.lt_.opt_btn_revert);
+    const bool revert_all_cancel =
+        g_fx.tune_revert_calls == reverts_before_all && !g_fx.tune_saved.empty();
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.opt_btn_revert);
+    bool none_left = !w.opt_applied_.empty();
+    for (bool b : w.opt_applied_)
+        if (b)
+            none_left = false;
+    const bool revert_all_ok =
+        g_fx.tune_saved.empty() && none_left &&
+        g_fx.tune_revert_calls == reverts_before_all + static_cast<int>(saved_before_all) &&
+        w.status_.find(L"Reverted") != std::wstring::npos;
+    ux_check(ux, flow, n, "revert-all", revert_all_cancel && revert_all_ok,
+             std::string("cancel=") + (revert_all_cancel ? "1" : "0") + " reverted=" +
+                 std::to_string(g_fx.tune_revert_calls - reverts_before_all) + "/" +
+                 std::to_string(saved_before_all));
+
+    // Rebuild cache and restart Explorer confirmations use the fake boundary.
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 1 };
+    ux_click(w, w.lt_.opt_btn_rebuild);
+    const bool rebuild_cancel = g_fx.shell_rebuild_calls == 0;
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.opt_btn_rebuild);
+    const bool rebuild_ok = g_fx.shell_rebuild_calls == 1 &&
+                            w.status_.find(L"rebuilt") != std::wstring::npos;
+    ux_check(ux, flow, n, "rebuild-cache", rebuild_cancel && rebuild_ok,
+             std::string("calls=") + std::to_string(g_fx.shell_rebuild_calls));
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.opt_btn_explorer);
+    const bool restart_ok = g_fx.shell_restart_calls == 1 &&
+                            w.status_.find(L"restarted") != std::wstring::npos;
+    ux_check(ux, flow, n, "restart-explorer", restart_ok,
+             std::string("calls=") + std::to_string(g_fx.shell_restart_calls));
+
+    // Min height: bottom summary bar stays clickable while the partially
+    // visible System card rows stay inert until scrolled into view.
+    const int saved_h = w.client_h_;
+    w.client_h_ = w.s(640);
+    w.optimize_scroll_ = 0;
+    w.relayout();
+    const int rebuild_min = g_fx.shell_rebuild_calls;
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.opt_btn_rebuild);
+    const bool bar_works = g_fx.shell_rebuild_calls == rebuild_min + 1;
+    const size_t last_tweak_i = tune_catalog_index(L"disk.ntfs_8dot3");
+    const int applies_min = g_fx.tune_apply_calls;
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.opt_tweak_row[last_tweak_i]);
+    const bool hidden_inert =
+        g_fx.tune_apply_calls == applies_min && !w.opt_applied_[last_tweak_i];
+    w.optimize_scroll_ = 100000;
+    w.relayout();
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.opt_tweak_row[last_tweak_i]);
+    const bool revealed_works =
+        g_fx.tune_apply_calls == applies_min + 1 && w.opt_applied_[last_tweak_i];
+    w.client_h_ = saved_h;
+    w.optimize_scroll_ = 0;
+    w.relayout();
+    ux_check(ux, flow, n, "min-summary-and-hidden-hits",
+             bar_works && hidden_inert && revealed_works,
+             std::string("bar=") + (bar_works ? "1" : "0") + " inert=" +
+                 (hidden_inert ? "1" : "0") + " revealed=" + (revealed_works ? "1" : "0"));
+
+    // Wheel scroll clamps to content bounds (scrolling exists at min height).
+    w.client_h_ = w.s(640);
+    w.optimize_scroll_ = 0;
+    w.relayout();
+    const POINT card_pt = center_of(w.lt_.opt_card);
+    w.on_mouse_wheel(-WHEEL_DELTA * 3, card_pt);
+    const int view_h = std::max(1, static_cast<int>(w.lt_.opt_card.bottom - w.lt_.opt_card.top));
+    const int max_scroll = std::max(0, w.lt_.opt_content_h - view_h);
+    const int wheel_scroll = w.optimize_scroll_;
+    const bool wheel_ok = wheel_scroll > 0 && wheel_scroll <= max_scroll;
+    w.on_mouse_wheel(-WHEEL_DELTA * 6, card_pt);
+    const int before_drag = w.optimize_scroll_;
+    const RECT thumb = scrollbar_thumb_rect(w.lt_.opt_scroll, w.lt_.opt_content_h, view_h,
+                                            w.optimize_scroll_);
+    const POINT d0 = center_of(thumb);
+    const POINT d1{ d0.x, d0.y - w.s(40) };
+    w.mouse_ = d0;
+    w.on_lbutton_down(d0);
+    w.on_mouse_move(d1);
+    w.on_lbutton_up(d1);
+    const bool drag_ok = w.optimize_scroll_ < before_drag && !w.opt_drag_scroll_;
+    w.client_h_ = saved_h;
+    w.optimize_scroll_ = 0;
+    w.relayout();
+    ux_check(ux, flow, n, "wheel-scroll-clamp", wheel_ok && drag_ok,
+             "scroll=" + std::to_string(wheel_scroll) + " max=" + std::to_string(max_scroll) +
+                 " drag=" + std::to_string(before_drag) + "->" +
+                 std::to_string(before_drag) + (drag_ok ? " ok" : " fail"));
+    return true;
+}
+
+static bool ux_flow_debloat(UxCtx& ux)
+{
+    const std::string flow = "debloat";
+    int n = 0;
+    ux_reset_fakes();
+    ux_init_window(ux);
+    auto& w = ux.rw.w;
+    const size_t ncat = debloat_catalog().size();
+    g_fx.deb_status.assign(ncat, 0);
+    g_fx.deb_available.assign(ncat, 1);
+    g_fx.deb_saved.clear();
+    const size_t unavailable_i = debloat_catalog_index(L"apps.mixed_reality_portal");
+    if (unavailable_i != static_cast<size_t>(-1)) {
+        g_fx.deb_available[unavailable_i] = 0;
+        g_fx.deb_status[unavailable_i] = static_cast<int>(DebloatRowStatus::Unavailable);
+    }
+    w.switch_page(MainWindow::PageDebloat);
+    ux_check(ux, flow, n, "open-page",
+             w.page_ == MainWindow::PageDebloat && w.deb_status_.size() == ncat &&
+                 w.deb_available_.size() == ncat,
+             "rows=" + std::to_string(ncat));
+
+    auto reveal_row = [&](size_t idx) {
+        for (int k = 0; k < 4; ++k) {
+            w.relayout();
+            const RECT view = w.lt_.deb_card;
+            const RECT row = w.lt_.deb_row[idx];
+            if (row.top >= view.top && row.bottom <= view.bottom)
+                break;
+            int sc = w.debloat_scroll_;
+            if (row.top < view.top)
+                sc -= (view.top - row.top) + w.s(4);
+            else
+                sc += (row.bottom - view.bottom) + w.s(4);
+            w.debloat_scroll_ = std::max(0, sc);
+        }
+        w.relayout();
+    };
+    auto click_row = [&](size_t idx) {
+        reveal_row(idx);
+        ux_click(w, w.lt_.deb_check[idx]);
+    };
+
+    const size_t safe_i = debloat_catalog_index(L"ads.content_delivery");
+    click_row(safe_i);
+    const bool safe_applied = w.deb_status_[safe_i] == static_cast<int>(DebloatRowStatus::Applied) &&
+                              g_fx.deb_apply_calls == 1 && w.deb_saved_.size() == 1;
+    ux_check(ux, flow, n, "apply-safe-row", safe_applied,
+             "status=" + std::to_string(w.deb_status_[safe_i]) +
+                 " saved=" + std::to_string(w.deb_saved_.size()));
+    click_row(safe_i);
+    const bool safe_reverted = w.deb_status_[safe_i] == 0 && g_fx.deb_revert_calls == 1 &&
+                               w.deb_saved_.empty();
+    ux_check(ux, flow, n, "revert-safe-row", safe_reverted,
+             "status=" + std::to_string(w.deb_status_[safe_i]) +
+                 " saved=" + std::to_string(w.deb_saved_.size()));
+
+    const size_t adv_i = debloat_catalog_index(L"ai.click_to_do");
+    g_fx.elevated = false;
+    const int calls_before = g_fx.deb_apply_calls;
+    click_row(adv_i);
+    const bool admin_guard = w.deb_status_[adv_i] == 0 && g_fx.deb_apply_calls == calls_before &&
+                             w.status_.find(L"administrator") != std::wstring::npos;
+    ux_check(ux, flow, n, "admin-guard", admin_guard,
+             std::string("guard=") + (admin_guard ? "1" : "0"));
+    g_fx.elevated = true;
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 1 };
+    click_row(adv_i);
+    const bool adv_cancel = w.deb_status_[adv_i] == 0 && !g_fx.dialogs.empty() &&
+                            g_fx.dialogs.back().title == L"Apply advanced debloat option?";
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    click_row(adv_i);
+    const bool adv_accept = w.deb_status_[adv_i] == static_cast<int>(DebloatRowStatus::Applied);
+    ux_check(ux, flow, n, "advanced-confirm", adv_cancel && adv_accept,
+             std::string("cancel=") + (adv_cancel ? "1" : "0") + " accept=" +
+                 (adv_accept ? "1" : "0"));
+
+    const size_t app_i = debloat_catalog_index(L"apps.weather");
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    click_row(app_i);
+    const bool app_ok = w.deb_status_[app_i] == static_cast<int>(DebloatRowStatus::Applied) &&
+                        !g_fx.dialogs.empty() &&
+                        g_fx.dialogs.back().title == L"Remove preinstalled app?" &&
+                        g_fx.dialogs.back().message.find(L"internet") != std::wstring::npos;
+    ux_check(ux, flow, n, "app-removal-confirm", app_ok,
+             std::string("ok=") + (app_ok ? "1" : "0"));
+
+    g_fx.dialogs.clear();
+    const int calls_unavail = g_fx.deb_apply_calls;
+    click_row(unavailable_i);
+    const bool unavail_ok =
+        w.deb_status_[unavailable_i] == static_cast<int>(DebloatRowStatus::Unavailable) &&
+        g_fx.deb_apply_calls == calls_unavail &&
+        w.status_.find(L"Not available") != std::wstring::npos;
+    ux_check(ux, flow, n, "unavailable-inert", unavail_ok,
+             std::string("inert=") + (unavail_ok ? "1" : "0"));
+
+    const size_t drift_i = debloat_catalog_index(L"apps.news");
+    g_fx.deb_status[drift_i] = static_cast<int>(DebloatRowStatus::Drifted);
+    DebloatSavedTweak drift_saved;
+    drift_saved.id = L"apps.news";
+    g_fx.deb_saved.push_back(drift_saved);
+    w.debloat_load_state();
+    click_row(drift_i);
+    const bool drift_ok = w.deb_status_[drift_i] == 0 && w.deb_saved_.empty();
+    ux_check(ux, flow, n, "drifted-restore", drift_ok,
+             "status=" + std::to_string(w.deb_status_[drift_i]) +
+                 " saved=" + std::to_string(w.deb_saved_.size()));
+
+    g_fx.deb_status.assign(ncat, 0);
+    g_fx.deb_available.assign(ncat, 1);
+    g_fx.deb_saved.clear();
+    g_fx.deb_apply_calls = 0;
+    g_fx.deb_revert_calls = 0;
+    w.debloat_load_state();
+    const size_t safe_expected = debloat_safe_preset().size();
+    g_fx.dialogs.clear();
+    ux_click(w, w.lt_.deb_btn_safe);
+    const bool preview_ok = w.deb_safe_preview_ &&
+                            w.deb_safe_staged_.size() == safe_expected &&
+                            g_fx.deb_apply_calls == 0 && g_fx.dialogs.empty() &&
+                            w.status_.find(L"marked") != std::wstring::npos;
+    ux_check(ux, flow, n, "check-safe-preview", preview_ok,
+             "staged=" + std::to_string(w.deb_safe_staged_.size()) + "/" +
+                 std::to_string(safe_expected) + " apply_calls=" +
+                 std::to_string(g_fx.deb_apply_calls));
+    const size_t first_staged = w.deb_safe_staged_.empty() ? 0 : w.deb_safe_staged_.front();
+    reveal_row(first_staged);
+    ux_click(w, w.lt_.deb_check[first_staged]);
+    const bool unmarked =
+        w.deb_safe_preview_ && w.deb_safe_staged_.size() == safe_expected - 1 &&
+        g_fx.deb_apply_calls == 0;
+    ux_click(w, w.lt_.deb_check[first_staged]);
+    const bool remarked =
+        w.deb_safe_preview_ && w.deb_safe_staged_.size() == safe_expected &&
+        g_fx.deb_apply_calls == 0;
+    ux_click(w, w.lt_.deb_btn_safe);
+    const bool progress_ok = unmarked && remarked && w.deb_apply_active_ &&
+                             !w.deb_safe_preview_ && w.deb_safe_staged_.empty() &&
+                             w.deb_apply_queue_.size() == safe_expected &&
+                             g_fx.deb_apply_calls == 0 && g_fx.dialogs.empty() &&
+                             w.status_.find(L"Applying") != std::wstring::npos;
+    ux_check(ux, flow, n, "apply-safe-progress", progress_ok,
+             "active=" + std::string(w.deb_apply_active_ ? "1" : "0") + " queued=" +
+                 std::to_string(w.deb_apply_queue_.size()) + "/" +
+                 std::to_string(safe_expected) + " calls=" +
+                 std::to_string(g_fx.deb_apply_calls));
+    int safe_guard = 0;
+    while (w.deb_apply_active_ && safe_guard++ < 1000)
+        w.on_timer(5);
+    const bool safe_batch = !w.deb_apply_active_ &&
+                            g_fx.deb_apply_calls == static_cast<int>(safe_expected) &&
+                            w.deb_saved_.size() == safe_expected &&
+                            w.status_.find(L"Safe preset applied") != std::wstring::npos;
+    ux_check(ux, flow, n, "apply-safe-done", safe_batch,
+             "calls=" + std::to_string(g_fx.deb_apply_calls) + "/" +
+                 std::to_string(safe_expected) + " saved=" +
+                 std::to_string(w.deb_saved_.size()));
+
+    // Summary bar is sticky at min height; wheel scrolls the list.
+    const int saved_h = w.client_h_;
+    w.client_h_ = w.s(640);
+    w.debloat_scroll_ = 0;
+    w.relayout();
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.deb_btn_explorer);
+    const bool sticky_ok = g_fx.shell_restart_calls == 1;
+    const POINT card_pt = center_of(w.lt_.deb_card);
+    w.on_mouse_wheel(-WHEEL_DELTA * 3, card_pt);
+    const int wheel_scroll = w.debloat_scroll_;
+    const int view_h = std::max(1, static_cast<int>(w.lt_.deb_card.bottom - w.lt_.deb_card.top));
+    const int max_scroll = std::max(0, w.lt_.deb_content_h - view_h);
+    const bool wheel_ok = wheel_scroll > 0 && wheel_scroll <= max_scroll;
+    w.on_mouse_wheel(-WHEEL_DELTA * 6, card_pt);
+    const int before_drag = w.debloat_scroll_;
+    const RECT thumb = scrollbar_thumb_rect(w.lt_.deb_scroll, w.lt_.deb_content_h, view_h,
+                                            w.debloat_scroll_);
+    const POINT d0 = center_of(thumb);
+    const POINT d1{ d0.x, d0.y - w.s(40) };
+    w.mouse_ = d0;
+    w.on_lbutton_down(d0);
+    w.on_mouse_move(d1);
+    w.on_lbutton_up(d1);
+    const bool drag_ok = w.debloat_scroll_ < before_drag && !w.deb_drag_scroll_;
+    w.client_h_ = saved_h;
+    w.debloat_scroll_ = 0;
+    w.relayout();
+    ux_check(ux, flow, n, "min-sticky-and-wheel", sticky_ok && wheel_ok && drag_ok,
+             std::string("sticky=") + (sticky_ok ? "1" : "0") + " scroll=" +
+                 std::to_string(wheel_scroll) + " max=" + std::to_string(max_scroll) +
+                 " drag=" + (drag_ok ? "ok" : "fail"));
+
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 1 };
+    ux_click(w, w.lt_.deb_btn_revert);
+    const bool rev_cancel = g_fx.deb_revert_calls == 0;
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.deb_btn_revert);
+    const bool rev_all = w.deb_saved_.empty() &&
+                         g_fx.deb_revert_calls == static_cast<int>(safe_expected) &&
+                         w.status_.find(L"Reverted ") != std::wstring::npos;
+    ux_check(ux, flow, n, "revert-all", rev_cancel && rev_all,
+             std::string("cancel=") + (rev_cancel ? "1" : "0") + " calls=" +
+                 std::to_string(g_fx.deb_revert_calls));
+    return true;
+}
+
 static RECT ux_nav_rect(MainWindow& w, int i)
 {
     return RECT{ w.s(12), w.s(84) + i * w.s(40), w.s(204) - w.s(12), w.s(84) + i * w.s(40) + w.s(36) };
@@ -2309,13 +3149,13 @@ static bool ux_flow_jump_navigation(UxCtx& ux)
              std::string("enabled=")+std::to_string(enabled_after));
     // every sidebar item hits its page
     bool all_nav_ok = true;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < MainWindow::PageCount; ++i) {
         ux_click(w, ux_nav_rect(w, i));
         if (w.page_ != i) all_nav_ok = false;
     }
     w.switch_page(MainWindow::PageClean);
     const bool no_stuck = !w.std_drag_scroll_ && !w.expert_drag_scroll_ && w.focus_==MainWindow::FocusNone;
-    ux_check(ux, flow, n, "sidebar-hit-all-pages", all_nav_ok, "pages=7");
+    ux_check(ux, flow, n, "sidebar-hit-all-pages", all_nav_ok, "pages=9");
     ux_check(ux, flow, n, "no-stuck-state", no_stuck, "drag/focus clear");
     return true;
 }
@@ -2764,6 +3604,8 @@ static int run_ux(const std::wstring& out_dir, const std::wstring& only)
     if (want("clean-standard")) ux_flow_clean_standard(ux);
     if (want("clean-expert")) ux_flow_expert_tree(ux);
     if (want("boost")) ux_flow_boost(ux);
+    if (want("optimize")) ux_flow_optimize(ux);
+    if (want("debloat")) ux_flow_debloat(ux);
     if (want("schedule")) ux_flow_schedule(ux);
     if (want("startup")) ux_flow_startup(ux);
     if (want("uninstaller")) ux_flow_uninstaller(ux);
@@ -2779,6 +3621,8 @@ static int run_ux(const std::wstring& out_dir, const std::wstring& only)
     std::printf("FLOWS_NOT_COVERED tray flyout HWND proc/modal loop, foreground/capture dismiss, taskbar click\n");
     std::printf("FLOWS_NOT_COVERED AppOptions modal window loop and setup.exe/Uninstaller HWND click-through\n");
     std::printf("FLOWS_NOT_COVERED real scan/clean/delete, Task Scheduler, startup registry, uninstaller process, UAC, live window input\n");
+    std::printf("FLOWS_NOT_COVERED real optimize registry writes, shell handler deletion/backup, cache rebuild and Explorer restart\n");
+    std::printf("FLOWS_NOT_COVERED real debloat registry/service/task mutations, Appx removal/reinstall (winget), OneDrive uninstaller\n");
     if (!matched) {
         std::printf("FLOW_FAIL unknown flow name\n");
         return 1;

@@ -10,13 +10,16 @@ Read `docs/agents/memory.md` first and update it at task close.
   user action.
 - `src/core/`: pure tested logic (`rule`, `rule_classifier`, `rules_loader`, `clean_plan`,
   `exclusions`, `levels`, `session_guard`, `settings`, `schedule`, `startup_logic`,
-  `uninstall_logic`, `report`, `format`, `ini_parser`, `env_expand`). Keep Win32-free.
+  `uninstall_logic`, `report`, `format`, `ini_parser`, `env_expand`, `tune`, `debloat`).
+  Keep Win32-free.
 - `src/platform/`: `util` (identity/DEV), `storage`, `scan`/`fs_clean` (scan/clean, recycle,
-  backup), `registry`/`reg_backup`, `process_state`, `task_scheduler`, `startup`, `uninstall`,
-  `notify`, `shell_integration`, `lightlink`.
+  backup), `registry`/`reg_backup`, `process_state`, `task_scheduler`, `system_tasks`,
+  `startup`, `uninstall`, `notify`, `shell_integration`, `lightlink`, `tune`, `debloat`,
+  `shell_health`.
 - `src/ui/`: `theme`, `text`, `gfx`, `ui_style.h`, `app_icon`, `tray`, `themed_menu`,
-  `widgets`, `dialogs`, `main_window`, and page views (`clean_view`, `schedule_view`,
-  `startup_view`, `uninstall_view`, `exclusions_view`, `settings_view`, `app_options`).
+  `widgets`, `dialogs`, `main_window`, and page views (`clean_view`, `optimize_view`,
+  `debloat_view`, `schedule_view`, `startup_view`, `uninstall_view`, `exclusions_view`,
+  `settings_view`, `app_options`).
 - `src/setup/`: self-elevating installer/uninstaller (`--auto`, UAC, HKLM uninstall entry).
 - `src/tests/`: `test_main.cpp` (rules/data/platform/system/levels/dev tests) and render
   harness `src/tests/render/render_cleaner.cpp`.
@@ -36,20 +39,36 @@ Read `docs/agents/memory.md` first and update it at task close.
 - `scripts\check-winapp2.ps1 [-Update]` is the only upstream network maintenance tool; never
   edit `data\winapp2.ini` by hand.
 - `scripts\release-local.ps1` kills `LightCleaner` processes, builds full, packages `dist\`;
-  run only with explicit permission.
+  full GitHub release/tag/push requires explicit approval, while local release/install and
+  relaunch of the installed app are part of the global delivery rule.
 
 ## DEV sandbox and safety
 
 - DEV if exe is `*-DEV.*` or `--dev`; fail-closed if elevated, invalid sandbox root, data leaf
   is not `LightCleaner-DEV`, or DEV mutex cannot be created.
+- Production GUI requests elevation by default via a single `runas` self-relaunch in
+  `main.cpp` (manifest stays `asInvoker` so DEV stays unelevated); UAC decline shows a clear
+  message and exits. Autostart uses an elevated logon Task Scheduler task (`--minimized`);
+  legacy HKCU Run is migrated. Scheduled cleans register highest level when created elevated.
 - DEV roots: sandbox `%TEMP%\LightCleaner-dev-sandbox` (validated non-reparse child under
   `%TEMP%`), data `%APPDATA%\LightCleaner-DEV`; DEV identity/mutex/AUMID/classes/titles.
 - Walls: destructive targets must resolve inside the sandbox root and reject reparse points;
-  registry targets are blocked entirely in DEV; scheduler/startup/shortcuts/uninstall/
-  LightLink/notifications remain no-ops/blocks. Re-check containment at clean time too.
+  registry targets are blocked entirely in DEV; optimize tweak writes, dead shell-handler
+  deletion, cache rebuild and Explorer restart are blocked entirely in DEV; scheduler/startup/
+  shortcuts/uninstall/LightLink/notifications remain no-ops/blocks. Re-check containment at
+  clean time too.
 - Never run real clean, uninstall, scheduler, or registry writes against user data. Platform
   tests may use only `%TEMP%\LightCleaner-tests-*` and `HKCU\Software\LightCleanerTests`;
   DEV tests clean only test prefixes. Do not kill a user's running `LightCleaner`.
+- Production elevation default: because Optimize HKLM tweaks, dead shell-handler cleanup,
+  cache rebuild, and other core features require admin, the production LightCleaner app must
+  request elevation by default via a standard mechanism (manifest `requireAdministrator` or
+  a single `runas` self-relaunch accepted through UAC) so a normal install is fully usable
+  without manually selecting "Run as administrator"; declining elevation must fail gracefully
+  with a clear message. DEV stays unelevated and fail-closed (aborts if elevated); setup/
+  uninstaller elevation remains. After QA, delivery must install/rebuild the local release
+  into `%ProgramFiles%\LightCleaner`, relaunch the elevated installed copy, verify its hash
+  against the build output, and leave it open for the user.
 
 ## Invariants
 
@@ -66,11 +85,25 @@ Read `docs/agents/memory.md` first and update it at task close.
 - UI: never `MessageBoxW` in views; use themed `dialog_message`/`dialog_prompt`; paint only
   on canvas; call `relayout()` after changes; use `Theme`/`style_*` only; batch/group actions
   never show aggressive/Session confirmations, individual toggles do.
+- Optimize: never disable visual effects, animations or previews/thumbnails; behaviour/service
+  tweaks are marked Advanced and ask for confirmation. Every tweak records originals
+  (`tune_state.ini` + `.bak`, write-ahead before mutation) with exact raw registry types/bytes
+  and reverts exactly (empty keys created by apply are removed); service start-type ops go
+  through SCM (`TuneOp::service_name`) and restore prior running state; shell-handler deletion
+  is dead-entries only and requires a `.reg` backup plus elevation for HKLM; cache
+  rebuild/Explorer restart require explicit confirmation.
+- Debloat: 87 rows / 10 categories, all reversible from the same page (`debloat_state.ini` +
+  `.bak`); safe preset = 38 non-advanced rows and never removes apps/OneDrive. Appx/OneDrive
+  rows are Advanced, require confirmation and reinstall via winget/Store on revert (pending on
+  failure, retry via the same row). Registry/service/task ops write-ahead and roll back on
+  failure; missing services/tasks/packages are skipped, never created. No op pair may overlap
+  with Optimize (ownership test); never touch Defender, Windows Update, UAC/BitLocker/VBS,
+  firewall, visuals/previews or edition spoofing. All mutations are blocked in DEV.
 - Version: single source `src\app_version.h`; bump also `src\app.manifest` and
   `src\setup\setup.manifest` to `X.Y.Z.0`; release tags `v<version>`.
 
 ## Docs and QA
 
 - Update `docs\qa-coverage.md` when adding controls/flows; never report uncovered steps as
-  PASS. `docs\memory.md` is legacy notes; `docs\agents\memory.md` is authoritative floating
-  memory. Don't commit machine paths, profiles, dumps, logs, or non-clean screenshots.
+  PASS. `docs\agents\memory.md` is authoritative floating memory. Don't commit machine paths,
+  profiles, dumps, logs, or non-clean screenshots.
