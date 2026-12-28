@@ -273,3 +273,22 @@ if ($setupCompiled -or (Test-NeedsLink $setupExe (@($setupObj) + $setupUiObjs) @
 } else {
     Write-Host 'setup up to date'
 }
+
+# Guard against issue #2 regressions: shipped binaries must not import
+# MSYS2/MinGW runtime DLLs (libwinpthread-1.dll, libgcc, libstdc++).
+$objdump = Get-Command objdump -ErrorAction SilentlyContinue
+if ($objdump) {
+    $forbidden = @('libwinpthread', 'libgcc', 'libstdc++')
+    foreach ($bin in @($exe, $testExe, $renderExe, $setupExe)) {
+        if (-not (Test-Path $bin)) { continue }
+        $imports = & $objdump.Source -p $bin 2>$null | Select-String -Pattern 'DLL Name:' | ForEach-Object { $_.Line.Trim() }
+        foreach ($line in $imports) {
+            foreach ($bad in $forbidden) {
+                if ($line -match [regex]::Escape($bad)) {
+                    Write-Host "error: $bin imports dynamic runtime DLL ($line); link with -static"
+                    exit 1
+                }
+            }
+        }
+    }
+}
