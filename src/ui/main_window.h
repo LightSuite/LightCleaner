@@ -583,6 +583,7 @@ public:
     bool opt_apply_active_ = false;
     int opt_apply_level_ = 0; // 1 safe, 2 standard
     std::vector<size_t> opt_apply_queue_;
+    std::vector<std::wstring> opt_apply_failures_;
     size_t opt_apply_pos_ = 0;
     int opt_apply_applied_ = 0;
     int opt_apply_failed_ = 0;
@@ -601,6 +602,7 @@ public:
     bool deb_apply_active_ = false;
     int deb_apply_level_ = 0; // 1 safe, 2 standard
     std::vector<size_t> deb_apply_queue_;
+    std::vector<std::wstring> deb_apply_failures_;
     size_t deb_apply_pos_ = 0;
     int deb_apply_applied_ = 0;
     int deb_apply_failed_ = 0;

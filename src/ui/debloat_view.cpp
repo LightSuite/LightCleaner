@@ -43,6 +43,7 @@ void MainWindow::debloat_load_state()
     deb_safe_preview_ = false;
     deb_preset_level_ = 0;
     deb_safe_staged_.clear();
+    deb_apply_failures_.clear();
     ::debloat_state_load(deb_saved_);
     debloat_refresh();
 }
@@ -70,7 +71,8 @@ void MainWindow::debloat_toggle(size_t index)
         const bool standard = deb_preset_level_ == 2;
         const bool candidate =
             (standard || !t.advanced) && !debloat_row_has_removal(t) &&
-            st == static_cast<int>(DebloatRowStatus::NotApplied);
+            (st == static_cast<int>(DebloatRowStatus::NotApplied) ||
+             st == static_cast<int>(DebloatRowStatus::Drifted));
         if (candidate) {
             auto it = std::find(deb_safe_staged_.begin(), deb_safe_staged_.end(), index);
             if (it == deb_safe_staged_.end())
@@ -193,6 +195,7 @@ void MainWindow::debloat_preset_action(int level)
         deb_preset_level_ = 0;
         deb_safe_staged_.clear();
         deb_apply_level_ = preset;
+        deb_apply_failures_.clear();
         deb_apply_active_ = true;
         set_status(std::wstring(L"Applying ") + preset_name + L" tweaks...", true);
         if (hwnd_)
@@ -208,7 +211,9 @@ void MainWindow::debloat_preset_action(int level)
         if (preset == 1 && t.advanced)
             continue;
         const bool available = i >= deb_available_.size() || deb_available_[i];
-        if (!available || status_at(deb_status_, i) != static_cast<int>(DebloatRowStatus::NotApplied))
+        const int st = status_at(deb_status_, i);
+        if (!available || st == static_cast<int>(DebloatRowStatus::Applied) ||
+            st == static_cast<int>(DebloatRowStatus::Unavailable))
             continue;
         staged.push_back(i);
     }
@@ -237,15 +242,45 @@ void MainWindow::debloat_apply_tick()
         deb_apply_active_ = false;
         deb_apply_current_.clear();
         debloat_refresh();
-        const std::wstring preset_name = deb_apply_level_ == 2 ? L"Standard" : L"Safe";
+        const int apply_level = deb_apply_level_;
+        const std::wstring preset_name = apply_level == 2 ? L"Standard" : L"Safe";
+        std::wstring msg;
         if (deb_apply_failed_ == 0) {
-            set_status(preset_name + L" preset applied: " + std::to_wstring(deb_apply_applied_) +
-                       L" tweaks.");
+            msg = preset_name + L" preset applied: " + std::to_wstring(deb_apply_applied_) +
+                  L" tweaks.";
         } else {
-            set_status(preset_name + L" preset: " + std::to_wstring(deb_apply_applied_) + L" applied, " +
-                       std::to_wstring(deb_apply_failed_) + L" failed." +
-                       (deb_apply_last_error_.empty() ? L"" : (L" " + deb_apply_last_error_)));
+            msg = preset_name + L" preset: " + std::to_wstring(deb_apply_applied_) + L" applied, " +
+                  std::to_wstring(deb_apply_failed_) + L" failed.";
+            if (!deb_apply_failures_.empty()) {
+                msg += L" " + deb_apply_failures_[0];
+                if (deb_apply_failures_.size() > 1)
+                    msg += L" (+" + std::to_wstring(deb_apply_failures_.size() - 1) + L" more)";
+            } else if (!deb_apply_last_error_.empty()) {
+                msg += L" " + deb_apply_last_error_;
+            }
         }
+        int unavailable = 0;
+        std::wstring first_unavailable;
+        for (size_t i = 0; i < catalog.size(); ++i) {
+            const DebloatTweak& t = catalog[i];
+            if (debloat_row_has_removal(t))
+                continue;
+            if (apply_level == 1 && t.advanced)
+                continue;
+            const bool available = i >= deb_available_.size() || deb_available_[i];
+            if (!available) {
+                ++unavailable;
+                if (first_unavailable.empty())
+                    first_unavailable = t.title;
+            }
+        }
+        if (unavailable > 0) {
+            msg += L" " + std::to_wstring(unavailable) + L" unavailable on this PC";
+            if (!first_unavailable.empty())
+                msg += L" (" + first_unavailable + L")";
+            msg += L".";
+        }
+        set_status(msg, true);
         deb_apply_level_ = 0;
         InvalidateRect(hwnd_, nullptr, FALSE);
     };
@@ -275,6 +310,8 @@ void MainWindow::debloat_apply_tick()
         ++deb_apply_failed_;
         if (!err.empty())
             deb_apply_last_error_ = err;
+        deb_apply_failures_.push_back(catalog[idx].title +
+                                      (err.empty() ? std::wstring() : L": " + err));
     }
     if (deb_apply_pos_ >= deb_apply_queue_.size()) {
         finish();
@@ -291,6 +328,7 @@ void MainWindow::debloat_revert_all()
     deb_safe_preview_ = false;
     deb_preset_level_ = 0;
     deb_safe_staged_.clear();
+    deb_apply_failures_.clear();
     if (deb_saved_.empty()) {
         set_status(L"Nothing to revert.");
         return;
@@ -461,11 +499,13 @@ void MainWindow::paint_debloat(Canvas& c)
     const RECT bar = lt_.deb_summary;
     c.boxed(bar.left, bar.top, bar.right, bar.bottom, s(8), theme_.card, theme_.border);
     int safe_total = 0, safe_applied = 0, standard_total = 0, standard_applied = 0, pending = 0;
+    int standard_unavailable = 0;
     for (size_t i = 0; i < catalog.size(); ++i) {
         const DebloatTweak& t = catalog[i];
         const bool removal = debloat_row_has_removal(t);
         const bool safe = !t.advanced && !removal;
         const bool standard = !removal;
+        const bool available = i >= deb_available_.size() || deb_available_[i];
         const int st = status_at(deb_status_, i);
         if (safe) {
             ++safe_total;
@@ -474,7 +514,9 @@ void MainWindow::paint_debloat(Canvas& c)
         }
         if (standard) {
             ++standard_total;
-            if (st == static_cast<int>(DebloatRowStatus::Applied))
+            if (!available)
+                ++standard_unavailable;
+            else if (st == static_cast<int>(DebloatRowStatus::Applied))
                 ++standard_applied;
         }
         if (st == static_cast<int>(DebloatRowStatus::Drifted))
@@ -520,16 +562,22 @@ void MainWindow::paint_debloat(Canvas& c)
                       L" \u00B7 Marked " + std::to_wstring(deb_safe_staged_.size());
         else {
             summary = L"Safe " + std::to_wstring(safe_applied) + L"/" +
-                      std::to_wstring(safe_total) + L" \u00B7 Std " +
+                      std::to_wstring(safe_total) + L" \u00B7 Standard " +
                       std::to_wstring(standard_applied) + L"/" +
                       std::to_wstring(standard_total);
             if (pending > 0)
                 summary += L" \u00B7 Pending " + std::to_wstring(pending);
+            if (standard_unavailable > 0)
+                summary += L" \u00B7 Unavailable " + std::to_wstring(standard_unavailable);
+            if (!deb_apply_failures_.empty())
+                summary += L" \u00B7 Failed " + std::to_wstring(deb_apply_failures_.size());
         }
         c.text(fonts_.small_strong, summary,
                RECT{ bar.left + pad_x, bar.top, lt_.deb_btn_safe.left - s(12), bar.bottom },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-               pending > 0 ? theme_.warn : theme_.text);
+               !deb_apply_failures_.empty() ? theme_.bad
+               : pending > 0                ? theme_.warn
+                                            : theme_.text);
         const std::wstring safe_label =
             safe_preview ? (L"Apply Safe (" + std::to_wstring(deb_safe_staged_.size()) + L")")
                          : L"Check Safe";

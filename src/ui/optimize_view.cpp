@@ -13,6 +13,7 @@ void MainWindow::optimize_load_state()
     opt_safe_preview_ = false;
     opt_preset_level_ = 0;
     opt_safe_staged_.clear();
+    opt_apply_failures_.clear();
     tune_state_load(opt_saved_);
     optimize_refresh_states();
 }
@@ -39,8 +40,7 @@ void MainWindow::optimize_toggle(size_t index)
     const bool applied = index < opt_applied_.size() && opt_applied_[index];
     if (opt_safe_preview_) {
         const bool standard = opt_preset_level_ == 2;
-        const bool known = find_saved_tweak(opt_saved_, t.id) != nullptr;
-        const bool candidate = !applied && !known && (standard || !t.advanced);
+        const bool candidate = !applied && (standard || !t.advanced);
         if (candidate) {
             auto it = std::find(opt_safe_staged_.begin(), opt_safe_staged_.end(), index);
             if (it == opt_safe_staged_.end())
@@ -157,6 +157,7 @@ void MainWindow::optimize_preset_action(int level)
         opt_preset_level_ = 0;
         opt_safe_staged_.clear();
         opt_apply_level_ = preset;
+        opt_apply_failures_.clear();
         opt_apply_active_ = true;
         set_status(std::wstring(L"Applying ") + preset_name + L" tweaks...", true);
         if (hwnd_)
@@ -170,7 +171,7 @@ void MainWindow::optimize_preset_action(int level)
         if (preset == 1 && t.advanced)
             continue;
         const bool applied = i < opt_applied_.size() && opt_applied_[i];
-        if (applied || find_saved_tweak(opt_saved_, t.id))
+        if (applied)
             continue;
         staged.push_back(i);
     }
@@ -200,14 +201,21 @@ void MainWindow::optimize_apply_tick()
         opt_apply_current_.clear();
         optimize_refresh_states();
         const std::wstring preset_name = opt_apply_level_ == 2 ? L"Standard" : L"Safe";
+        std::wstring msg;
         if (opt_apply_failed_ == 0) {
-            set_status(preset_name + L" preset applied: " + std::to_wstring(opt_apply_applied_) +
-                       L" tweaks.");
+            msg = preset_name + L" preset applied: " + std::to_wstring(opt_apply_applied_) + L" tweaks.";
         } else {
-            set_status(preset_name + L" preset: " + std::to_wstring(opt_apply_applied_) + L" applied, " +
-                       std::to_wstring(opt_apply_failed_) + L" failed." +
-                       (opt_apply_last_error_.empty() ? L"" : (L" " + opt_apply_last_error_)));
+            msg = preset_name + L" preset: " + std::to_wstring(opt_apply_applied_) + L" applied, " +
+                  std::to_wstring(opt_apply_failed_) + L" failed.";
+            if (!opt_apply_failures_.empty()) {
+                msg += L" " + opt_apply_failures_[0];
+                if (opt_apply_failures_.size() > 1)
+                    msg += L" (+" + std::to_wstring(opt_apply_failures_.size() - 1) + L" more)";
+            } else if (!opt_apply_last_error_.empty()) {
+                msg += L" " + opt_apply_last_error_;
+            }
         }
+        set_status(msg, true);
         opt_apply_level_ = 0;
         InvalidateRect(hwnd_, nullptr, FALSE);
     };
@@ -237,6 +245,8 @@ void MainWindow::optimize_apply_tick()
         ++opt_apply_failed_;
         if (!err.empty())
             opt_apply_last_error_ = err;
+        opt_apply_failures_.push_back(tweaks[idx].title +
+                                      (err.empty() ? std::wstring() : L": " + err));
     }
     if (opt_apply_pos_ >= opt_apply_queue_.size()) {
         finish();
@@ -253,6 +263,7 @@ void MainWindow::optimize_revert_all()
     opt_safe_preview_ = false;
     opt_preset_level_ = 0;
     opt_safe_staged_.clear();
+    opt_apply_failures_.clear();
     if (opt_saved_.empty()) {
         set_status(L"Nothing to revert.");
         return;
@@ -487,16 +498,20 @@ void MainWindow::paint_optimize(Canvas& c)
                           L" \u00B7 Marked " + std::to_wstring(opt_safe_staged_.size());
             else {
                 summary = L"Safe " + std::to_wstring(safe_applied) + L"/" +
-                          std::to_wstring(safe_total) + L" \u00B7 Std " +
+                          std::to_wstring(safe_total) + L" \u00B7 Standard " +
                           std::to_wstring(standard_applied) + L"/" +
                           std::to_wstring(standard_total);
                 if (pending > 0)
                     summary += L" \u00B7 Pending " + std::to_wstring(pending);
+                if (!opt_apply_failures_.empty())
+                    summary += L" \u00B7 Failed " + std::to_wstring(opt_apply_failures_.size());
             }
             c.text(fonts_.small_strong, summary,
                    RECT{ bar.left + pad_x, bar.top, lt_.opt_btn_safe.left - s(12), bar.bottom },
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-                   pending > 0 ? theme_.warn : theme_.text);
+                   !opt_apply_failures_.empty() ? theme_.bad
+                   : pending > 0               ? theme_.warn
+                                               : theme_.text);
             const std::wstring safe_label =
                 safe_preview ? (L"Apply Safe (" + std::to_wstring(opt_safe_staged_.size()) + L")")
                              : L"Check Safe";
