@@ -70,6 +70,7 @@ const TuneTweak* find_tune(const std::wstring& id);
 std::wstring tune_category_label(TuneCategory category);
 bool tune_op_is_satisfied(const TuneOp& op, const TuneValue& current);
 bool tune_tweak_is_applied(const TuneTweak& tweak, const std::vector<TuneValue>& current_values);
+bool tune_tweak_is_default(const TuneTweak& tweak, const std::vector<TuneValue>& current_values);
 bool tune_ops_require_admin(const std::vector<TuneOp>& ops);
 
 // Original values captured before applying a tweak, persisted between runs.
@@ -83,6 +84,11 @@ const TuneSavedTweak* find_saved_tweak(const std::vector<TuneSavedTweak>& saved,
 std::vector<TuneSavedTweak>& upsert_saved_tweak(std::vector<TuneSavedTweak>& saved,
                                                 const TuneSavedTweak& entry);
 bool remove_saved_tweak(std::vector<TuneSavedTweak>& saved, const std::wstring& id);
+// Optimize rows that Restore defaults must revert, in reverse catalog order:
+// every tweak with a saved original record or current values differing from
+// the catalog defaults (at_default aligned with the catalog).
+std::vector<const TuneTweak*> tune_restore_defaults_targets(
+    const std::vector<TuneSavedTweak>& saved, const std::vector<bool>& at_default);
 
 std::wstring tune_state_to_ini(const std::vector<TuneSavedTweak>& saved);
 std::vector<TuneSavedTweak> tune_state_from_ini(const std::wstring& text);

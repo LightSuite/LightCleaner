@@ -423,11 +423,12 @@ bool onedrive_restore(const std::wstring& meta, std::wstring& error)
 }
 
 void refresh_flags(const std::vector<DebloatSavedTweak>& saved, std::vector<int>& statuses,
-                   std::vector<bool>& available)
+                   std::vector<bool>& available, std::vector<bool>& at_default)
 {
     const std::vector<DebloatTweak>& catalog = debloat_catalog();
     statuses.assign(catalog.size(), static_cast<int>(DebloatRowStatus::NotApplied));
     available.assign(catalog.size(), true);
+    at_default.assign(catalog.size(), true);
     const std::map<std::wstring, AppxInfo>& appx = appx_cached();
     const bool one_drive_installed = !onedrive_exe_path().empty();
     for (size_t ti = 0; ti < catalog.size(); ++ti) {
@@ -435,6 +436,7 @@ void refresh_flags(const std::vector<DebloatSavedTweak>& saved, std::vector<int>
         const DebloatSavedTweak* saved_entry = find_debloat_saved(saved, t.id);
         int present_ops = 0;
         int satisfied_ops = 0;
+        bool differs_default = false;
         for (const DebloatOp& op : t.ops) {
             bool present = false;
             bool satisfied = false;
@@ -443,6 +445,8 @@ void refresh_flags(const std::vector<DebloatSavedTweak>& saved, std::vector<int>
                 present = true;
                 const TuneValue cur = tune_read_reg_value(op.tune);
                 satisfied = tune_values_equal(op.tune.target, cur);
+                if (!tune_values_equal(op.tune.default_value, cur))
+                    differs_default = true;
                 break;
             }
             case DebloatOpKind::ServiceStart: {
@@ -452,6 +456,8 @@ void refresh_flags(const std::vector<DebloatSavedTweak>& saved, std::vector<int>
                 tune_service_state(op.tune.service_name, exists, start, running);
                 present = exists;
                 satisfied = present && start == op.tune.target.number;
+                if (present && start != op.tune.default_value.number)
+                    differs_default = true;
                 break;
             }
             case DebloatOpKind::ScheduledTask: {
@@ -459,6 +465,8 @@ void refresh_flags(const std::vector<DebloatSavedTweak>& saved, std::vector<int>
                 if (system_task_query(op.task_path, info) && info.exists) {
                     present = true;
                     satisfied = !info.enabled;
+                    if (!info.enabled)
+                        differs_default = true;
                 }
                 break;
             }
@@ -470,6 +478,7 @@ void refresh_flags(const std::vector<DebloatSavedTweak>& saved, std::vector<int>
                 } else if (saved_entry && find_debloat_saved_op(saved_entry, debloat_op_identity(op))) {
                     present = true; // removed by us -> applied
                     satisfied = true;
+                    differs_default = true;
                 }
                 break;
             }
@@ -482,6 +491,7 @@ void refresh_flags(const std::vector<DebloatSavedTweak>& saved, std::vector<int>
                                find_debloat_saved_op(saved_entry, debloat_op_identity(op))) {
                         present = true;
                         satisfied = true;
+                        differs_default = true;
                     }
                 }
                 break;
@@ -496,15 +506,19 @@ void refresh_flags(const std::vector<DebloatSavedTweak>& saved, std::vector<int>
         if (present_ops == 0) {
             statuses[ti] = static_cast<int>(DebloatRowStatus::Unavailable);
             available[ti] = false;
+            at_default[ti] = true;
         } else if (satisfied_ops == present_ops) {
             statuses[ti] = static_cast<int>(DebloatRowStatus::Applied);
             available[ti] = true;
+            at_default[ti] = !differs_default;
         } else if (saved_entry) {
             statuses[ti] = static_cast<int>(DebloatRowStatus::Drifted);
             available[ti] = true;
+            at_default[ti] = !differs_default;
         } else {
             statuses[ti] = static_cast<int>(DebloatRowStatus::NotApplied);
             available[ti] = true;
+            at_default[ti] = !differs_default;
         }
     }
 }
@@ -680,9 +694,10 @@ bool debloat_state_save(const std::vector<DebloatSavedTweak>& saved)
 }
 
 void debloat_refresh_states(const std::vector<DebloatSavedTweak>& saved,
-                            std::vector<int>& statuses, std::vector<bool>& available)
+                            std::vector<int>& statuses, std::vector<bool>& available,
+                            std::vector<bool>& at_default)
 {
-    refresh_flags(saved, statuses, available);
+    refresh_flags(saved, statuses, available, at_default);
 }
 
 bool debloat_apply(const DebloatTweak& tweak, std::vector<DebloatSavedTweak>& saved,

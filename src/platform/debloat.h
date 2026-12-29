@@ -16,11 +16,12 @@ enum class DebloatRowStatus {
 void debloat_state_load(std::vector<DebloatSavedTweak>& out);
 bool debloat_state_save(const std::vector<DebloatSavedTweak>& saved);
 
-// Reads status + availability for every catalog row (aligned with
-// debloat_catalog()). Uses registry/SCM/task queries plus one batched Appx
-// query. Read-only; safe in DEV.
+// Reads status, availability and default-equality for every catalog row
+// (aligned with debloat_catalog()). Uses registry/SCM/task queries plus one
+// batched Appx query. Read-only; safe in DEV.
 void debloat_refresh_states(const std::vector<DebloatSavedTweak>& saved,
-                            std::vector<int>& statuses, std::vector<bool>& available);
+                            std::vector<int>& statuses, std::vector<bool>& available,
+                            std::vector<bool>& at_default);
 
 // Apply/revert a row. With persist_state the restore record is written
 // atomically BEFORE any mutation (write-ahead); failures roll back prior ops

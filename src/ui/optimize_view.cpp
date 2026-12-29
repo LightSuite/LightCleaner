@@ -22,10 +22,12 @@ void MainWindow::optimize_refresh_states()
 {
     const auto& tweaks = tune_catalog();
     opt_applied_.assign(tweaks.size(), false);
+    opt_at_default_.assign(tweaks.size(), false);
     for (size_t i = 0; i < tweaks.size(); ++i) {
         std::vector<TuneValue> current;
         tune_read_all(tweaks[i], current);
         opt_applied_[i] = tune_tweak_is_applied(tweaks[i], current);
+        opt_at_default_[i] = tune_tweak_is_default(tweaks[i], current);
     }
 }
 
@@ -256,36 +258,54 @@ void MainWindow::optimize_apply_tick()
         InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void MainWindow::optimize_revert_all()
+void MainWindow::optimize_restore_defaults()
 {
     if (opt_apply_active_)
+        return;
+    const std::vector<const TuneTweak*> targets =
+        tune_restore_defaults_targets(opt_saved_, opt_at_default_);
+    const bool has_preview = opt_safe_preview_ || !opt_safe_staged_.empty();
+    if (targets.empty() && !has_preview) {
+        set_status(L"Optimize settings are already at their defaults.");
+        return;
+    }
+    const int r = dialog_message(
+        hwnd_, theme_, dpi_, L"Restore Optimize defaults",
+        L"Restore all Optimize tweaks and selections to their defaults? " +
+            std::to_wstring(targets.size()) +
+            L" tweaks will revert to their saved originals (or catalog defaults when no original "
+            L"was saved) and any preview selection will be cleared. Some may need Explorer or "
+            L"Windows restarted to take effect.",
+        { L"Restore defaults", L"Cancel" }, -1, 1);
+    if (r != 0)
         return;
     opt_safe_preview_ = false;
     opt_preset_level_ = 0;
     opt_safe_staged_.clear();
     opt_apply_failures_.clear();
-    if (opt_saved_.empty()) {
-        set_status(L"Nothing to revert.");
+    opt_apply_level_ = 0;
+    opt_apply_current_.clear();
+    opt_apply_last_error_.clear();
+    if (targets.empty()) {
+        optimize_refresh_states();
+        set_status(L"Optimize selections cleared; tweaks are already at their defaults.");
         return;
     }
-    std::vector<std::wstring> ids;
-    ids.reserve(opt_saved_.size());
-    for (auto it = opt_saved_.rbegin(); it != opt_saved_.rend(); ++it)
-        ids.push_back(it->id);
-    const int r = dialog_message(
-        hwnd_, theme_, dpi_, L"Revert all optimize changes",
-        L"Restore the saved originals for " + std::to_wstring(ids.size()) +
-            L" applied tweaks? Some may need Explorer or Windows restarted to take effect.",
-        { L"Revert all", L"Cancel" }, -1, 1);
-    if (r != 0)
-        return;
+    if (!lc_dev_mode() && !is_user_elevated()) {
+        bool needs_admin = false;
+        for (const TuneTweak* t : targets) {
+            if (t->requires_admin || tune_ops_require_admin(t->ops))
+                needs_admin = true;
+        }
+        if (needs_admin) {
+            set_status(L"Run LightCleaner as administrator to restore Optimize defaults.");
+            return;
+        }
+    }
     int reverted = 0;
     int failed = 0;
     std::wstring last_error;
-    for (const std::wstring& id : ids) {
-        const TuneTweak* t = find_tune(id);
-        if (!t)
-            continue;
+    for (const TuneTweak* t : targets) {
         std::wstring err;
         if (tune_revert(*t, opt_saved_, err, true))
             ++reverted;
@@ -297,9 +317,9 @@ void MainWindow::optimize_revert_all()
     }
     optimize_refresh_states();
     if (failed == 0)
-        set_status(L"Reverted " + std::to_wstring(reverted) + L" optimize tweaks.");
+        set_status(L"Restored " + std::to_wstring(reverted) + L" optimize tweaks to defaults.");
     else
-        set_status(L"Reverted " + std::to_wstring(reverted) + L"; " + std::to_wstring(failed) +
+        set_status(L"Restored " + std::to_wstring(reverted) + L"; " + std::to_wstring(failed) +
                    L" failed." + (last_error.empty() ? L"" : (L" " + last_error)));
 }
 
@@ -441,6 +461,9 @@ void MainWindow::paint_optimize(Canvas& c)
     }
 
     // Sticky safe/apply summary bar.
+    const bool restore_disabled =
+        tune_restore_defaults_targets(opt_saved_, opt_at_default_).empty() &&
+        !opt_safe_preview_ && opt_safe_staged_.empty();
     {
         const RECT bar = lt_.opt_summary;
         c.boxed(bar.left, bar.top, bar.right, bar.bottom, s(8), theme_.card, theme_.border);
@@ -473,7 +496,7 @@ void MainWindow::paint_optimize(Canvas& c)
                       ButtonKind::Neutral, false, true);
             paint_btn(c, lt_.opt_btn_standard, standard_active ? L"Applying..." : L"Check Standard",
                       ButtonKind::Neutral, false, true);
-            paint_btn(c, lt_.opt_btn_revert, L"Revert all", ButtonKind::Neutral, false, true);
+            paint_btn(c, lt_.opt_btn_defaults, L"Restore defaults", ButtonKind::Neutral, false, true);
             paint_btn(c, lt_.opt_btn_rebuild, L"Rebuild caches", ButtonKind::Neutral, false, true);
             paint_btn(c, lt_.opt_btn_explorer, L"Restart Explorer", ButtonKind::Neutral, false, true);
         } else {
@@ -528,8 +551,8 @@ void MainWindow::paint_optimize(Canvas& c)
             paint_btn(c, lt_.opt_btn_standard, standard_label,
                       standard_preview ? ButtonKind::Accent : ButtonKind::Neutral,
                       rect_contains(lt_.opt_btn_standard, mouse_));
-            paint_btn(c, lt_.opt_btn_revert, L"Revert all", ButtonKind::Neutral,
-                      rect_contains(lt_.opt_btn_revert, mouse_), opt_saved_.empty());
+            paint_btn(c, lt_.opt_btn_defaults, L"Restore defaults", ButtonKind::Neutral,
+                      rect_contains(lt_.opt_btn_defaults, mouse_), restore_disabled);
             paint_btn(c, lt_.opt_btn_rebuild, L"Rebuild caches", ButtonKind::Neutral,
                       rect_contains(lt_.opt_btn_rebuild, mouse_));
             paint_btn(c, lt_.opt_btn_explorer, L"Restart Explorer", ButtonKind::Neutral,
@@ -583,8 +606,8 @@ bool MainWindow::mouse_optimize_down(POINT pt)
         optimize_apply_safe();
         return true;
     }
-    if (rect_contains(lt_.opt_btn_revert, pt)) {
-        optimize_revert_all();
+    if (rect_contains(lt_.opt_btn_defaults, pt)) {
+        optimize_restore_defaults();
         return true;
     }
     if (rect_contains(lt_.opt_btn_explorer, pt)) {

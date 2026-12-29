@@ -617,6 +617,16 @@ bool tune_tweak_is_applied(const TuneTweak& tweak, const std::vector<TuneValue>&
     return !tweak.ops.empty();
 }
 
+bool tune_tweak_is_default(const TuneTweak& tweak, const std::vector<TuneValue>& current_values)
+{
+    for (size_t i = 0; i < tweak.ops.size(); ++i) {
+        const TuneValue current = i < current_values.size() ? current_values[i] : tune_absent();
+        if (!tune_values_equal(tweak.ops[i].default_value, current))
+            return false;
+    }
+    return !tweak.ops.empty();
+}
+
 bool tune_ops_require_admin(const std::vector<TuneOp>& ops)
 {
     for (const TuneOp& op : ops) {
@@ -656,6 +666,22 @@ bool remove_saved_tweak(std::vector<TuneSavedTweak>& saved, const std::wstring& 
         return false;
     saved.erase(it, saved.end());
     return true;
+}
+
+std::vector<const TuneTweak*> tune_restore_defaults_targets(
+    const std::vector<TuneSavedTweak>& saved, const std::vector<bool>& at_default)
+{
+    const std::vector<TuneTweak>& catalog = tune_catalog();
+    std::vector<const TuneTweak*> out;
+    for (size_t n = catalog.size(); n > 0; --n) {
+        const size_t i = n - 1;
+        const TuneTweak& t = catalog[i];
+        const bool saved_entry = find_saved_tweak(saved, t.id) != nullptr;
+        const bool def = i < at_default.size() && at_default[i];
+        if (saved_entry || !def)
+            out.push_back(&t);
+    }
+    return out;
 }
 
 std::wstring tune_state_to_ini(const std::vector<TuneSavedTweak>& saved)

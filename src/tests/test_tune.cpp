@@ -201,6 +201,13 @@ void test_tune()
     CHECK(!tune_tweak_is_applied(tw_state, { tune_dword(0), tune_absent() }));
     TuneTweak empty_tweak;
     CHECK(!tune_tweak_is_applied(empty_tweak, {}));
+    TuneTweak tw_def;
+    tw_def.ops = { op_dw, op_abs };
+    CHECK(tune_tweak_is_default(tw_def, { tune_dword(0), tune_absent() }));
+    CHECK(tune_tweak_is_default(tw_def, { tune_dword(0) })); // missing == absent
+    CHECK(!tune_tweak_is_default(tw_def, { tune_dword(1), tune_absent() }));
+    CHECK(!tune_tweak_is_default(tw_def, { tune_dword(0), tune_dword(0) }));
+    CHECK(!tune_tweak_is_default(empty_tweak, {}));
 
     // ------------------------------------------------ state serialization
     std::vector<TuneSavedTweak> saved;
@@ -243,6 +250,25 @@ void test_tune()
     CHECK(remove_saved_tweak(mut, L"explorer.menu_delay"));
     CHECK(!remove_saved_tweak(mut, L"explorer.menu_delay"));
     CHECK(mut.empty());
+
+    // Restore defaults targets: saved records + non-default rows, reverse order.
+    {
+        const std::vector<TuneTweak>& cat = tune_catalog();
+        CHECK(cat.size() > 2);
+        std::vector<bool> at_def(cat.size(), true);
+        at_def[0] = false;
+        std::vector<TuneSavedTweak> rsaved(1);
+        rsaved[0].id = cat.back().id;
+        const auto targets = tune_restore_defaults_targets(rsaved, at_def);
+        CHECK(targets.size() == 2);
+        if (targets.size() == 2) {
+            CHECK(targets[0]->id == cat.back().id);
+            CHECK(targets[1] == &cat[0]);
+        }
+        CHECK(tune_restore_defaults_targets({}, at_def).size() == 1);
+        CHECK(tune_restore_defaults_targets({}, {}).size() == cat.size());
+        CHECK(tune_restore_defaults_targets({}, std::vector<bool>(cat.size(), true)).empty());
+    }
 
     // ----------------------------------------- platform tune apply/revert
     const std::wstring root =

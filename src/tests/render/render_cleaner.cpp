@@ -286,6 +286,7 @@ struct UxFakes {
     // debloat page
     std::vector<int> deb_status;
     std::vector<char> deb_available;
+    std::vector<char> deb_at_default;
     std::vector<DebloatSavedTweak> deb_saved;
     int deb_apply_calls = 0;
     int deb_revert_calls = 0;
@@ -677,7 +678,8 @@ bool fake_debloat_state_save(const std::vector<DebloatSavedTweak>& saved)
     return true;
 }
 void fake_debloat_refresh_states(const std::vector<DebloatSavedTweak>& saved,
-                                 std::vector<int>& statuses, std::vector<bool>& available)
+                                 std::vector<int>& statuses, std::vector<bool>& available,
+                                 std::vector<bool>& at_default)
 {
     (void)saved;
     const size_t n = debloat_catalog().size();
@@ -685,10 +687,18 @@ void fake_debloat_refresh_states(const std::vector<DebloatSavedTweak>& saved,
         g_fx.deb_status.assign(n, 0);
     if (g_fx.deb_available.size() != n)
         g_fx.deb_available.assign(n, 1);
+    if (g_fx.deb_at_default.size() != n)
+        g_fx.deb_at_default.assign(n, 1);
     statuses = g_fx.deb_status;
     available.assign(n, false);
-    for (size_t i = 0; i < n; ++i)
+    at_default.assign(n, true);
+    for (size_t i = 0; i < n; ++i) {
         available[i] = g_fx.deb_available[i] != 0;
+        const int st = g_fx.deb_status[i];
+        at_default[i] = g_fx.deb_at_default[i] != 0 &&
+                        st != static_cast<int>(DebloatRowStatus::Applied) &&
+                        st != static_cast<int>(DebloatRowStatus::Drifted);
+    }
 }
 bool fake_debloat_apply(const DebloatTweak& tweak, std::vector<DebloatSavedTweak>& saved,
                         std::wstring& error, bool persist_state)
@@ -714,6 +724,8 @@ bool fake_debloat_apply(const DebloatTweak& tweak, std::vector<DebloatSavedTweak
         g_fx.deb_status.assign(catalog.size(), 0);
     if (g_fx.deb_available.size() != catalog.size())
         g_fx.deb_available.assign(catalog.size(), 1);
+    if (g_fx.deb_at_default.size() != catalog.size())
+        g_fx.deb_at_default.assign(catalog.size(), 1);
     DebloatSavedTweak entry;
     entry.id = tweak.id;
     for (const DebloatOp& op : tweak.ops) {
@@ -738,6 +750,7 @@ bool fake_debloat_apply(const DebloatTweak& tweak, std::vector<DebloatSavedTweak
     if (!find_debloat_saved(saved, tweak.id))
         upsert_debloat_saved(saved, entry);
     g_fx.deb_status[idx] = static_cast<int>(DebloatRowStatus::Applied);
+    g_fx.deb_at_default[idx] = 0;
     return true;
 }
 bool fake_debloat_revert(const DebloatTweak& tweak, std::vector<DebloatSavedTweak>& saved,
@@ -762,8 +775,11 @@ bool fake_debloat_revert(const DebloatTweak& tweak, std::vector<DebloatSavedTwea
         return false;
     if (g_fx.deb_status.size() != catalog.size())
         g_fx.deb_status.assign(catalog.size(), 0);
+    if (g_fx.deb_at_default.size() != catalog.size())
+        g_fx.deb_at_default.assign(catalog.size(), 1);
     remove_debloat_saved(saved, tweak.id);
     g_fx.deb_status[idx] = static_cast<int>(DebloatRowStatus::NotApplied);
+    g_fx.deb_at_default[idx] = 1;
     return true;
 }
 
@@ -1013,6 +1029,12 @@ void seed_optimize_fakes()
 {
     g_fx.tune_reg.clear();
     g_fx.tune_saved.clear();
+    for (const TuneTweak& t : tune_catalog()) {
+        for (const TuneOp& op : t.ops) {
+            if (op.default_value.kind != TuneValueKind::Absent)
+                g_fx.tune_reg[tune_reg_map_key(op)] = op.default_value;
+        }
+    }
     const TuneTweak* menu = find_tune(L"explorer.menu_delay");
     if (menu && !menu->ops.empty())
         g_fx.tune_reg[tune_reg_map_key(menu->ops[0])] = tune_string(L"400");
@@ -1826,6 +1848,7 @@ static void ux_reset_fakes()
     g_fx.shell_error.clear();
     g_fx.deb_status.clear();
     g_fx.deb_available.clear();
+    g_fx.deb_at_default.clear();
     g_fx.deb_saved.clear();
     g_fx.deb_apply_calls = 0;
     g_fx.deb_revert_calls = 0;
@@ -1899,10 +1922,12 @@ static void ux_reset_window_state(UxCtx& ux)
     w.settings_scroll_ = 0;
     w.optimize_scroll_ = 0;
     w.opt_applied_.clear();
+    w.opt_at_default_.clear();
     w.opt_saved_.clear();
     w.debloat_scroll_ = 0;
     w.deb_status_.clear();
     w.deb_available_.clear();
+    w.deb_at_default_.clear();
     w.deb_saved_.clear();
     w.link_ready_ = false;
     w.link_last_clean_.clear();
@@ -2855,28 +2880,74 @@ static bool ux_flow_optimize(UxCtx& ux)
              "staged=" + std::to_string(w.opt_safe_staged_.size()) + "/" +
                  std::to_string(remaining_standard) + " total_standard=" +
                  std::to_string(standard_expected));
+    // Not-applied row with a custom non-default value must also be reset.
+    size_t custom_i = static_cast<size_t>(-1);
+    for (size_t i = 0; i < tune_catalog().size(); ++i) {
+        const TuneTweak& t = tune_catalog()[i];
+        if (find_saved_tweak(w.opt_saved_, t.id) || t.ops.empty())
+            continue;
+        if (!tune_values_equal(t.ops[0].default_value, tune_dword(123456789)) &&
+            !tune_values_equal(t.ops[0].target, tune_dword(123456789))) {
+            custom_i = i;
+            break;
+        }
+    }
+    if (custom_i != static_cast<size_t>(-1))
+        g_fx.tune_reg[fake_tune_reg_id(tune_catalog()[custom_i].ops[0])] = tune_dword(123456789);
+    w.optimize_refresh_states();
+    const bool custom_row_ready =
+        custom_i != static_cast<size_t>(-1) && !w.opt_applied_[custom_i] &&
+        !w.opt_at_default_[custom_i] && !find_saved_tweak(w.opt_saved_, tune_catalog()[custom_i].id);
+    const auto opt_targets = tune_restore_defaults_targets(w.opt_saved_, w.opt_at_default_);
     g_fx.dialogs.clear();
     g_fx.dialog_answers = { 1 };
-    const int reverts_before_all = g_fx.tune_revert_calls;
-    const size_t saved_before_all = g_fx.tune_saved.size();
-    ux_click(w, w.lt_.opt_btn_revert);
-    const bool revert_all_cancel =
-        g_fx.tune_revert_calls == reverts_before_all && !g_fx.tune_saved.empty();
+    const int reverts_before_defaults = g_fx.tune_revert_calls;
+    const size_t saved_before_defaults = g_fx.tune_saved.size();
+    ux_click(w, w.lt_.opt_btn_defaults);
+    const bool defaults_cancel =
+        g_fx.tune_revert_calls == reverts_before_defaults && !g_fx.tune_saved.empty() &&
+        w.opt_safe_preview_ && !g_fx.dialogs.empty() &&
+        g_fx.dialogs.back().title == L"Restore Optimize defaults" &&
+        !g_fx.dialogs.back().buttons.empty() &&
+        g_fx.dialogs.back().buttons[0] == L"Restore defaults";
     g_fx.dialogs.clear();
     g_fx.dialog_answers = { 0 };
-    ux_click(w, w.lt_.opt_btn_revert);
+    ux_click(w, w.lt_.opt_btn_defaults);
     bool none_left = !w.opt_applied_.empty();
     for (bool b : w.opt_applied_)
         if (b)
             none_left = false;
-    const bool revert_all_ok =
-        g_fx.tune_saved.empty() && none_left &&
-        g_fx.tune_revert_calls == reverts_before_all + static_cast<int>(saved_before_all) &&
-        w.status_.find(L"Reverted") != std::wstring::npos;
-    ux_check(ux, flow, n, "revert-all", revert_all_cancel && revert_all_ok,
-             std::string("cancel=") + (revert_all_cancel ? "1" : "0") + " reverted=" +
-                 std::to_string(g_fx.tune_revert_calls - reverts_before_all) + "/" +
-                 std::to_string(saved_before_all));
+    bool all_default = !w.opt_at_default_.empty();
+    for (bool b : w.opt_at_default_)
+        if (!b)
+            all_default = false;
+    const bool custom_reset =
+        custom_i == static_cast<size_t>(-1) ||
+        tune_values_equal(fake_tune_read(tune_catalog()[custom_i].ops[0]),
+                          tune_catalog()[custom_i].ops[0].default_value);
+    const bool defaults_ok =
+        custom_row_ready && g_fx.tune_saved.empty() && none_left && all_default &&
+        !w.opt_safe_preview_ && w.opt_safe_staged_.empty() && custom_reset &&
+        g_fx.tune_revert_calls ==
+            reverts_before_defaults + static_cast<int>(opt_targets.size()) &&
+        w.status_.find(L"Restored") != std::wstring::npos &&
+        w.status_.find(L"defaults") != std::wstring::npos;
+    ux_check(ux, flow, n, "restore-defaults", defaults_cancel && defaults_ok,
+             std::string("cancel=") + (defaults_cancel ? "1" : "0") + " reverted=" +
+                 std::to_string(g_fx.tune_revert_calls - reverts_before_defaults) + "/" +
+                 std::to_string(opt_targets.size()) + " saved=" +
+                 std::to_string(saved_before_defaults) + " custom=" +
+                 (custom_row_ready ? "1" : "0"));
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    const int reverts_noop = g_fx.tune_revert_calls;
+    ux_click(w, w.lt_.opt_btn_defaults);
+    const bool defaults_noop =
+        g_fx.dialogs.empty() && g_fx.tune_revert_calls == reverts_noop &&
+        w.status_.find(L"already at their defaults") != std::wstring::npos;
+    ux_check(ux, flow, n, "restore-defaults-noop", defaults_noop,
+             std::string("dialogs=") + std::to_string(g_fx.dialogs.size()) +
+                 " calls=" + std::to_string(g_fx.tune_revert_calls - reverts_noop));
 
     // Rebuild cache and restart Explorer confirmations use the fake boundary.
     g_fx.dialogs.clear();
@@ -2972,6 +3043,7 @@ static bool ux_flow_debloat(UxCtx& ux)
     const size_t ncat = debloat_catalog().size();
     g_fx.deb_status.assign(ncat, 0);
     g_fx.deb_available.assign(ncat, 1);
+    g_fx.deb_at_default.clear();
     g_fx.deb_saved.clear();
     const size_t unavailable_i = debloat_catalog_index(L"apps.mixed_reality_portal");
     if (unavailable_i != static_cast<size_t>(-1)) {
@@ -3076,6 +3148,7 @@ static bool ux_flow_debloat(UxCtx& ux)
 
     g_fx.deb_status.assign(ncat, 0);
     g_fx.deb_available.assign(ncat, 1);
+    g_fx.deb_at_default.clear();
     g_fx.deb_saved.clear();
     g_fx.deb_apply_calls = 0;
     g_fx.deb_revert_calls = 0;
@@ -3168,19 +3241,68 @@ static bool ux_flow_debloat(UxCtx& ux)
                  std::to_string(wheel_scroll) + " max=" + std::to_string(max_scroll) +
                  " drag=" + (drag_ok ? "ok" : "fail"));
 
+    // A NotApplied row with a custom non-default value must also be reset.
+    size_t custom_deb_i = static_cast<size_t>(-1);
+    for (size_t i = 0; i < ncat; ++i) {
+        const DebloatTweak& t = debloat_catalog()[i];
+        if (t.ops.empty() || debloat_tweak_has_removal(t) || !w.deb_available_[i] ||
+            find_debloat_saved(w.deb_saved_, t.id) ||
+            w.deb_status_[i] != static_cast<int>(DebloatRowStatus::NotApplied))
+            continue;
+        custom_deb_i = i;
+        break;
+    }
+    if (custom_deb_i != static_cast<size_t>(-1)) {
+        g_fx.deb_at_default[custom_deb_i] = 0;
+        w.debloat_refresh();
+    }
+    const bool custom_deb_ready =
+        custom_deb_i != static_cast<size_t>(-1) && !w.deb_at_default_[custom_deb_i] &&
+        w.deb_status_[custom_deb_i] == static_cast<int>(DebloatRowStatus::NotApplied);
+    const auto deb_targets =
+        debloat_restore_defaults_targets(w.deb_saved_, w.deb_available_, w.deb_at_default_);
     g_fx.dialogs.clear();
     g_fx.dialog_answers = { 1 };
-    ux_click(w, w.lt_.deb_btn_revert);
-    const bool rev_cancel = g_fx.deb_revert_calls == 0;
+    ux_click(w, w.lt_.deb_btn_defaults);
+    const bool deb_cancel = g_fx.deb_revert_calls == 0 && !w.deb_saved_.empty() &&
+                            w.deb_safe_preview_ && !g_fx.dialogs.empty() &&
+                            g_fx.dialogs.back().title == L"Restore Debloat defaults" &&
+                            !g_fx.dialogs.back().buttons.empty() &&
+                            g_fx.dialogs.back().buttons[0] == L"Restore defaults";
     g_fx.dialogs.clear();
     g_fx.dialog_answers = { 0 };
-    ux_click(w, w.lt_.deb_btn_revert);
-    const bool rev_all = w.deb_saved_.empty() &&
-                         g_fx.deb_revert_calls == static_cast<int>(safe_expected) &&
-                         w.status_.find(L"Reverted ") != std::wstring::npos;
-    ux_check(ux, flow, n, "revert-all", rev_cancel && rev_all,
-             std::string("cancel=") + (rev_cancel ? "1" : "0") + " calls=" +
-                 std::to_string(g_fx.deb_revert_calls));
+    ux_click(w, w.lt_.deb_btn_defaults);
+    bool deb_all_default = true;
+    bool deb_all_clear = true;
+    for (size_t i = 0; i < ncat; ++i) {
+        if (i == unavailable_i)
+            continue;
+        if (!w.deb_at_default_[i] || w.deb_status_[i] != static_cast<int>(DebloatRowStatus::NotApplied))
+            deb_all_default = false;
+        if (find_debloat_saved(w.deb_saved_, debloat_catalog()[i].id))
+            deb_all_clear = false;
+    }
+    const bool deb_restored =
+        custom_deb_ready && w.deb_saved_.empty() && deb_all_clear && deb_all_default &&
+        !w.deb_safe_preview_ && w.deb_safe_staged_.empty() &&
+        g_fx.deb_revert_calls == static_cast<int>(deb_targets.size()) &&
+        w.status_.find(L"Restored") != std::wstring::npos &&
+        w.status_.find(L"defaults") != std::wstring::npos;
+    ux_check(ux, flow, n, "restore-defaults", deb_cancel && deb_restored,
+             std::string("cancel=") + (deb_cancel ? "1" : "0") + " calls=" +
+                 std::to_string(g_fx.deb_revert_calls) + "/" +
+                 std::to_string(deb_targets.size()) + " custom=" +
+                 (custom_deb_ready ? "1" : "0"));
+    g_fx.dialogs.clear();
+    g_fx.dialog_answers = { 0 };
+    const int deb_reverts_noop = g_fx.deb_revert_calls;
+    ux_click(w, w.lt_.deb_btn_defaults);
+    const bool deb_noop = g_fx.dialogs.empty() &&
+                          g_fx.deb_revert_calls == deb_reverts_noop &&
+                          w.status_.find(L"already at their defaults") != std::wstring::npos;
+    ux_check(ux, flow, n, "restore-defaults-noop", deb_noop,
+             std::string("dialogs=") + std::to_string(g_fx.dialogs.size()) +
+                 " calls=" + std::to_string(g_fx.deb_revert_calls - deb_reverts_noop));
     return true;
 }
 

@@ -10,15 +10,6 @@
 
 namespace {
 
-bool debloat_row_has_removal(const DebloatTweak& t)
-{
-    for (const DebloatOp& op : t.ops) {
-        if (op.kind == DebloatOpKind::AppxPackage || op.kind == DebloatOpKind::Command)
-            return true;
-    }
-    return false;
-}
-
 std::wstring debloat_restart_suffix(const DebloatTweak& t, bool applied)
 {
     if (t.needs_reboot)
@@ -50,7 +41,7 @@ void MainWindow::debloat_load_state()
 
 void MainWindow::debloat_refresh()
 {
-    ::debloat_refresh_states(deb_saved_, deb_status_, deb_available_);
+    ::debloat_refresh_states(deb_saved_, deb_status_, deb_available_, deb_at_default_);
 }
 
 void MainWindow::debloat_toggle(size_t index)
@@ -70,7 +61,7 @@ void MainWindow::debloat_toggle(size_t index)
     if (deb_safe_preview_) {
         const bool standard = deb_preset_level_ == 2;
         const bool candidate =
-            (standard || !t.advanced) && !debloat_row_has_removal(t) &&
+            (standard || !t.advanced) && !debloat_tweak_has_removal(t) &&
             (st == static_cast<int>(DebloatRowStatus::NotApplied) ||
              st == static_cast<int>(DebloatRowStatus::Drifted));
         if (candidate) {
@@ -124,7 +115,7 @@ void MainWindow::debloat_toggle(size_t index)
         }
         message = L"Reverted: " + t.title + debloat_restart_suffix(t, false);
     } else {
-        const bool removal = debloat_row_has_removal(t);
+        const bool removal = debloat_tweak_has_removal(t);
         if (t.advanced || removal) {
             std::wstring msg = L"\"" + t.title + L"\"\n\n" + t.description;
             if (removal) {
@@ -206,7 +197,7 @@ void MainWindow::debloat_preset_action(int level)
     std::vector<size_t> staged;
     for (size_t i = 0; i < catalog.size(); ++i) {
         const DebloatTweak& t = catalog[i];
-        if (debloat_row_has_removal(t))
+        if (debloat_tweak_has_removal(t))
             continue;
         if (preset == 1 && t.advanced)
             continue;
@@ -263,7 +254,7 @@ void MainWindow::debloat_apply_tick()
         std::wstring first_unavailable;
         for (size_t i = 0; i < catalog.size(); ++i) {
             const DebloatTweak& t = catalog[i];
-            if (debloat_row_has_removal(t))
+            if (debloat_tweak_has_removal(t))
                 continue;
             if (apply_level == 1 && t.advanced)
                 continue;
@@ -321,37 +312,54 @@ void MainWindow::debloat_apply_tick()
         InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void MainWindow::debloat_revert_all()
+void MainWindow::debloat_restore_defaults()
 {
     if (deb_apply_active_)
+        return;
+    const std::vector<const DebloatTweak*> targets =
+        debloat_restore_defaults_targets(deb_saved_, deb_available_, deb_at_default_);
+    const bool has_preview = deb_safe_preview_ || !deb_safe_staged_.empty();
+    if (targets.empty() && !has_preview) {
+        set_status(L"Debloat settings are already at their defaults.");
+        return;
+    }
+    const int r = dialog_message(
+        hwnd_, theme_, dpi_, L"Restore Debloat defaults",
+        L"Restore all Debloat rows and selections to their defaults? " +
+            std::to_wstring(targets.size()) +
+            L" rows will revert to their saved originals (or catalog defaults when no original was "
+            L"saved) and any preview selection will be cleared. Apps/OneDrive may need internet to "
+            L"reinstall; failures stay recorded for retry.",
+        { L"Restore defaults", L"Cancel" }, -1, 1);
+    if (r != 0)
         return;
     deb_safe_preview_ = false;
     deb_preset_level_ = 0;
     deb_safe_staged_.clear();
     deb_apply_failures_.clear();
-    if (deb_saved_.empty()) {
-        set_status(L"Nothing to revert.");
+    deb_apply_level_ = 0;
+    deb_apply_current_.clear();
+    deb_apply_last_error_.clear();
+    if (targets.empty()) {
+        debloat_refresh();
+        set_status(L"Debloat selections cleared; rows are already at their defaults.");
         return;
     }
-    std::vector<std::wstring> ids;
-    ids.reserve(deb_saved_.size());
-    for (auto it = deb_saved_.rbegin(); it != deb_saved_.rend(); ++it)
-        ids.push_back(it->id);
-    const int r = dialog_message(
-        hwnd_, theme_, dpi_, L"Revert all debloat changes",
-        L"Restore the saved originals for " + std::to_wstring(ids.size()) +
-            L" applied rows? Apps/OneDrive may need internet to reinstall; failures stay recorded "
-            L"for retry.",
-        { L"Revert all", L"Cancel" }, -1, 1);
-    if (r != 0)
-        return;
+    if (!lc_dev_mode() && !is_user_elevated()) {
+        bool needs_admin = false;
+        for (const DebloatTweak* t : targets) {
+            if (t->requires_admin || debloat_tweak_requires_admin(*t))
+                needs_admin = true;
+        }
+        if (needs_admin) {
+            set_status(L"Run LightCleaner as administrator to restore Debloat defaults.");
+            return;
+        }
+    }
     int reverted = 0;
     int failed = 0;
     std::wstring last_error;
-    for (const std::wstring& id : ids) {
-        const DebloatTweak* t = find_debloat(id);
-        if (!t)
-            continue;
+    for (const DebloatTweak* t : targets) {
         std::wstring err;
         if (::debloat_revert(*t, deb_saved_, err, true))
             ++reverted;
@@ -363,9 +371,9 @@ void MainWindow::debloat_revert_all()
     }
     debloat_refresh();
     if (failed == 0)
-        set_status(L"Reverted " + std::to_wstring(reverted) + L" debloat rows.");
+        set_status(L"Restored " + std::to_wstring(reverted) + L" debloat rows to defaults.");
     else
-        set_status(L"Reverted " + std::to_wstring(reverted) + L"; " + std::to_wstring(failed) +
+        set_status(L"Restored " + std::to_wstring(reverted) + L"; " + std::to_wstring(failed) +
                    L" failed and stay pending." +
                    (last_error.empty() ? L"" : (L" " + last_error)));
 }
@@ -499,13 +507,16 @@ void MainWindow::paint_debloat(Canvas& c)
     }
 
     // Sticky summary bar.
+    const bool restore_disabled =
+        debloat_restore_defaults_targets(deb_saved_, deb_available_, deb_at_default_).empty() &&
+        !deb_safe_preview_ && deb_safe_staged_.empty();
     const RECT bar = lt_.deb_summary;
     c.boxed(bar.left, bar.top, bar.right, bar.bottom, s(8), theme_.card, theme_.border);
     int safe_total = 0, safe_applied = 0, standard_total = 0, standard_applied = 0, pending = 0;
     int standard_unavailable = 0;
     for (size_t i = 0; i < catalog.size(); ++i) {
         const DebloatTweak& t = catalog[i];
-        const bool removal = debloat_row_has_removal(t);
+        const bool removal = debloat_tweak_has_removal(t);
         const bool safe = !t.advanced && !removal;
         const bool standard = !removal;
         const bool available = i >= deb_available_.size() || deb_available_[i];
@@ -553,7 +564,7 @@ void MainWindow::paint_debloat(Canvas& c)
                   ButtonKind::Neutral, false, true);
         paint_btn(c, lt_.deb_btn_standard, standard_active ? L"Applying..." : L"Check Standard",
                   ButtonKind::Neutral, false, true);
-        paint_btn(c, lt_.deb_btn_revert, L"Revert all", ButtonKind::Neutral, false, true);
+        paint_btn(c, lt_.deb_btn_defaults, L"Restore defaults", ButtonKind::Neutral, false, true);
         paint_btn(c, lt_.deb_btn_explorer, L"Restart Explorer", ButtonKind::Neutral, false, true);
     } else {
         const bool preview = deb_safe_preview_ && !deb_safe_staged_.empty();
@@ -594,8 +605,8 @@ void MainWindow::paint_debloat(Canvas& c)
         paint_btn(c, lt_.deb_btn_standard, standard_label,
                   standard_preview ? ButtonKind::Accent : ButtonKind::Neutral,
                   rect_contains(lt_.deb_btn_standard, mouse_));
-        paint_btn(c, lt_.deb_btn_revert, L"Revert all", ButtonKind::Neutral,
-                  rect_contains(lt_.deb_btn_revert, mouse_), deb_saved_.empty());
+        paint_btn(c, lt_.deb_btn_defaults, L"Restore defaults", ButtonKind::Neutral,
+                  rect_contains(lt_.deb_btn_defaults, mouse_), restore_disabled);
         paint_btn(c, lt_.deb_btn_explorer, L"Restart Explorer", ButtonKind::Neutral,
                   rect_contains(lt_.deb_btn_explorer, mouse_));
     }
@@ -639,8 +650,8 @@ bool MainWindow::mouse_debloat_down(POINT pt)
         debloat_apply_safe();
         return true;
     }
-    if (rect_contains(lt_.deb_btn_revert, pt)) {
-        debloat_revert_all();
+    if (rect_contains(lt_.deb_btn_defaults, pt)) {
+        debloat_restore_defaults();
         return true;
     }
     if (rect_contains(lt_.deb_btn_explorer, pt)) {

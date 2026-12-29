@@ -335,15 +335,44 @@ void test_debloat()
     CHECK(tune_revert(newkey, ktsaved, err));
     CHECK(!reg_key_exists(nop.key_path));
 
+    // Restore defaults targets: saved + available non-default rows, reverse order.
+    {
+        CHECK(catalog.size() > 3);
+        std::vector<bool> avail(catalog.size(), true);
+        std::vector<bool> at_def(catalog.size(), true);
+        avail[2] = false;
+        at_def[2] = false;
+        at_def[1] = false;
+        std::vector<DebloatSavedTweak> rsaved(1);
+        rsaved[0].id = catalog[0].id;
+        const auto targets = debloat_restore_defaults_targets(rsaved, avail, at_def);
+        CHECK(targets.size() == 2);
+        if (targets.size() == 2) {
+            CHECK(targets[0] == &catalog[1]);
+            CHECK(targets[1] == &catalog[0]);
+        }
+        CHECK(debloat_restore_defaults_targets({}, avail, at_def).size() == 1);
+        CHECK(debloat_restore_defaults_targets({}, avail,
+                                               std::vector<bool>(catalog.size(), true))
+                  .empty());
+        bool expected_removal = false;
+        for (const DebloatOp& op : catalog[1].ops)
+            if (op.kind == DebloatOpKind::AppxPackage || op.kind == DebloatOpKind::Command)
+                expected_removal = true;
+        CHECK(debloat_tweak_has_removal(catalog[1]) == expected_removal);
+    }
+
     // Read-only live refresh: registry/SCM/task/Appx probe must return a
     // status+availability per catalog row without crashing (values vary by PC).
     {
         const HRESULT hr_com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         std::vector<int> statuses;
         std::vector<bool> available;
-        debloat_refresh_states({}, statuses, available);
+        std::vector<bool> at_default;
+        debloat_refresh_states({}, statuses, available, at_default);
         CHECK(statuses.size() == catalog.size());
         CHECK(available.size() == catalog.size());
+        CHECK(at_default.size() == catalog.size());
         bool range_ok = true;
         for (int st : statuses)
             if (st < 0 || st > 3)

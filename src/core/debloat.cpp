@@ -201,17 +201,22 @@ bool debloat_tweak_requires_admin(const DebloatTweak& tweak)
     return false;
 }
 
+bool debloat_tweak_has_removal(const DebloatTweak& tweak)
+{
+    for (const DebloatOp& op : tweak.ops) {
+        if (op.kind == DebloatOpKind::AppxPackage || op.kind == DebloatOpKind::Command)
+            return true;
+    }
+    return false;
+}
+
 std::vector<const DebloatTweak*> debloat_standard_preset()
 {
     std::vector<const DebloatTweak*> out;
     for (const DebloatTweak& t : debloat_catalog()) {
         if (t.ops.empty())
             continue;
-        bool has_removal = false;
-        for (const DebloatOp& op : t.ops)
-            if (op.kind == DebloatOpKind::AppxPackage || op.kind == DebloatOpKind::Command)
-                has_removal = true;
-        if (!has_removal)
+        if (!debloat_tweak_has_removal(t))
             out.push_back(&t);
     }
     return out;
@@ -268,6 +273,24 @@ const DebloatSavedOp* find_debloat_saved_op(const DebloatSavedTweak* entry,
         if (op.identity == identity)
             return &op;
     return nullptr;
+}
+
+std::vector<const DebloatTweak*> debloat_restore_defaults_targets(
+    const std::vector<DebloatSavedTweak>& saved, const std::vector<bool>& available,
+    const std::vector<bool>& at_default)
+{
+    const std::vector<DebloatTweak>& catalog = debloat_catalog();
+    std::vector<const DebloatTweak*> out;
+    for (size_t n = catalog.size(); n > 0; --n) {
+        const size_t i = n - 1;
+        const DebloatTweak& t = catalog[i];
+        const bool saved_entry = find_debloat_saved(saved, t.id) != nullptr;
+        const bool avail = i >= available.size() || available[i];
+        const bool def = i < at_default.size() && at_default[i];
+        if (saved_entry || (avail && !def))
+            out.push_back(&t);
+    }
+    return out;
 }
 
 std::wstring debloat_state_to_ini(const std::vector<DebloatSavedTweak>& saved)

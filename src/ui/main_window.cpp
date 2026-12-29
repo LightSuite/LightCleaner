@@ -1100,10 +1100,10 @@ void MainWindow::relayout()
             int bx = cx1 - pad_x;
             lt_.opt_btn_explorer = RECT{ bx - s(142), btn_y, bx, btn_y + s(32) };
             bx = lt_.opt_btn_explorer.left - s(8);
-            lt_.opt_btn_rebuild = RECT{ bx - s(150), btn_y, bx, btn_y + s(32) };
+            lt_.opt_btn_rebuild = RECT{ bx - s(132), btn_y, bx, btn_y + s(32) };
             bx = lt_.opt_btn_rebuild.left - s(8);
-            lt_.opt_btn_revert = RECT{ bx - s(100), btn_y, bx, btn_y + s(32) };
-            bx = lt_.opt_btn_revert.left - s(8);
+            lt_.opt_btn_defaults = RECT{ bx - s(140), btn_y, bx, btn_y + s(32) };
+            bx = lt_.opt_btn_defaults.left - s(8);
             lt_.opt_btn_standard = RECT{ bx - s(168), btn_y, bx, btn_y + s(32) };
             bx = lt_.opt_btn_standard.left - s(8);
             lt_.opt_btn_safe = RECT{ bx - s(130), btn_y, bx, btn_y + s(32) };
@@ -1191,8 +1191,8 @@ void MainWindow::relayout()
         int bx = cx1 - pad_x;
         lt_.deb_btn_explorer = RECT{ bx - s(142), btn_y, bx, btn_y + s(32) };
         bx = lt_.deb_btn_explorer.left - s(8);
-        lt_.deb_btn_revert = RECT{ bx - s(100), btn_y, bx, btn_y + s(32) };
-        bx = lt_.deb_btn_revert.left - s(8);
+        lt_.deb_btn_defaults = RECT{ bx - s(140), btn_y, bx, btn_y + s(32) };
+        bx = lt_.deb_btn_defaults.left - s(8);
         lt_.deb_btn_standard = RECT{ bx - s(168), btn_y, bx, btn_y + s(32) };
         bx = lt_.deb_btn_standard.left - s(8);
         lt_.deb_btn_safe = RECT{ bx - s(130), btn_y, bx, btn_y + s(32) };

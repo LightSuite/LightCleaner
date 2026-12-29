@@ -54,6 +54,7 @@ const DebloatTweak* find_debloat(const std::wstring& id);
 std::wstring debloat_category_label(DebloatCategory category);
 std::wstring debloat_op_identity(const DebloatOp& op);
 bool debloat_tweak_requires_admin(const DebloatTweak& tweak);
+bool debloat_tweak_has_removal(const DebloatTweak& tweak);
 std::vector<const DebloatTweak*> debloat_safe_preset();
 // Level 2 preset: all non-removal rows (safe + advanced policies, tasks and
 // services). App/OneDrive removals stay manual with confirmation.
@@ -92,6 +93,12 @@ std::vector<DebloatSavedTweak>& upsert_debloat_saved(std::vector<DebloatSavedTwe
 bool remove_debloat_saved(std::vector<DebloatSavedTweak>& saved, const std::wstring& id);
 const DebloatSavedOp* find_debloat_saved_op(const DebloatSavedTweak* entry,
                                             const std::wstring& identity);
+// Debloat rows that Restore defaults must revert, in reverse catalog order:
+// every saved row plus every available row whose current state differs from
+// the catalog defaults/unavailable default (at_default aligned with catalog).
+std::vector<const DebloatTweak*> debloat_restore_defaults_targets(
+    const std::vector<DebloatSavedTweak>& saved, const std::vector<bool>& available,
+    const std::vector<bool>& at_default);
 
 std::wstring debloat_state_to_ini(const std::vector<DebloatSavedTweak>& saved);
 std::vector<DebloatSavedTweak> debloat_state_from_ini(const std::wstring& text);

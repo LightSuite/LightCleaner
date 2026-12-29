@@ -137,7 +137,7 @@ public:
         RECT opt_summary{};
         RECT opt_btn_safe{};
         RECT opt_btn_standard{};
-        RECT opt_btn_revert{};
+        RECT opt_btn_defaults{};
         RECT opt_btn_rebuild{};
         RECT opt_btn_explorer{};
         int opt_content_h = 0;
@@ -150,7 +150,7 @@ public:
         RECT deb_summary{};
         RECT deb_btn_safe{};
         RECT deb_btn_standard{};
-        RECT deb_btn_revert{};
+        RECT deb_btn_defaults{};
         RECT deb_btn_explorer{};
         int deb_content_h = 0;
         // schedule
@@ -381,7 +381,7 @@ public:
     void optimize_apply_standard();
     void optimize_preset_action(int level);
     void optimize_apply_tick();
-    void optimize_revert_all();
+    void optimize_restore_defaults();
     void optimize_rebuild_cache();
     void optimize_restart_explorer();
 
@@ -397,7 +397,7 @@ public:
     void debloat_apply_standard();
     void debloat_preset_action(int level);
     void debloat_apply_tick();
-    void debloat_revert_all();
+    void debloat_restore_defaults();
     void debloat_restart_explorer();
 
     // ---- schedule page (schedule_view.cpp)
@@ -595,6 +595,7 @@ public:
     int optimize_scroll_ = 0;
     bool opt_drag_scroll_ = false;
     std::vector<bool> opt_applied_;
+    std::vector<bool> opt_at_default_;
     std::vector<TuneSavedTweak> opt_saved_;
     bool opt_safe_preview_ = false;
     int opt_preset_level_ = 0; // 1 safe, 2 standard
@@ -614,6 +615,7 @@ public:
     bool deb_drag_scroll_ = false;
     std::vector<int> deb_status_;
     std::vector<bool> deb_available_;
+    std::vector<bool> deb_at_default_;
     std::vector<DebloatSavedTweak> deb_saved_;
     bool deb_safe_preview_ = false;
     int deb_preset_level_ = 0; // 1 safe, 2 standard
