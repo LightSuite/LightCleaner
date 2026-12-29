@@ -1891,8 +1891,8 @@ void MainWindow::poll_link_commands()
     if (lc_dev_mode() || !link_ready_ || closing_)
         return;
     const ULONGLONG now = GetTickCount64();
-    if (link_last_poll_tick_ != 0 && now - link_last_poll_tick_ < 1000)
-        return; // the 530 ms tick polls LightLink commands at most once a second
+    if (link_last_poll_tick_ != 0 && now - link_last_poll_tick_ < 150)
+        return; // the 120 ms tick polls LightLink commands at most every ~150 ms
     link_last_poll_tick_ = now;
     lightlink_poll_commands(
         "cleaner",
