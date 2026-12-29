@@ -9,11 +9,14 @@
 //                                 Internal: cleanup step run from a temp copy
 //   --elevated                    Internal: marks the elevated relaunch
 //
-// Payload: LightCleaner.exe embedded as RCDATA resource 501.
+// The installer and app are the same executable: setup mode is selected by
+// a "setup"/"uninstall" file name (or setup CLI flags), and installation
+// copies this binary to LightCleaner.exe. No embedded PE payload.
 
 #include <algorithm>
 #include <cstdio>
 #include <cwchar>
+#include <cwctype>
 #include <string>
 #include <vector>
 
@@ -42,7 +45,6 @@
 
 namespace {
 
-constexpr UINT kPayloadResource = 501;
 constexpr wchar_t kAppName[] = L"LightCleaner";
 constexpr wchar_t kPublisher[] = L"Daniel Khadour";
 constexpr wchar_t kRepoUrl[] = L"https://github.com/LightSuite/LightCleaner";
@@ -230,42 +232,13 @@ bool delete_file_if_exists(const std::wstring& path)
 
 bool write_payload(const std::wstring& target, std::wstring& error)
 {
-    HINSTANCE inst = GetModuleHandleW(nullptr);
-    HRSRC res = FindResourceW(inst, MAKEINTRESOURCEW(kPayloadResource), RT_RCDATA);
-    if (!res) {
-        error = L"The installer payload is missing.";
-        return false;
-    }
-    DWORD size = SizeofResource(inst, res);
-    const void* data = LockResource(LoadResource(inst, res));
-    if (!data || size == 0) {
-        error = L"Could not read the installer payload.";
-        return false;
-    }
-    HANDLE f = CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
-                           nullptr);
-    if (f == INVALID_HANDLE_VALUE) {
+    // The installer and app are the same binary, so install a copy of self.
+    const std::wstring self = module_path();
+    if (lower_ws(self) == lower_ws(target))
+        return true;
+    if (!CopyFileW(self.c_str(), target.c_str(), FALSE)) {
         error = L"Could not write " + target +
                 L". If LightCleaner is running, close it and try again.";
-        return false;
-    }
-    const BYTE* p = static_cast<const BYTE*>(data);
-    DWORD left = size;
-    bool ok = true;
-    while (left > 0) {
-        DWORD wrote = 0;
-        const DWORD chunk = std::min<DWORD>(left, 1u << 20);
-        if (!WriteFile(f, p, chunk, &wrote, nullptr) || wrote != chunk) {
-            ok = false;
-            break;
-        }
-        p += chunk;
-        left -= chunk;
-    }
-    CloseHandle(f);
-    if (!ok) {
-        DeleteFileW(target.c_str());
-        error = L"Could not write " + target + L".";
         return false;
     }
     return true;
@@ -1195,6 +1168,14 @@ void enable_dpi_awareness()
 Options parse_options()
 {
     Options o;
+    std::wstring leaf = module_path();
+    const size_t slash = leaf.find_last_of(L"\\/");
+    if (slash != std::wstring::npos)
+        leaf = leaf.substr(slash + 1);
+    for (wchar_t& ch : leaf)
+        ch = static_cast<wchar_t>(towlower(ch));
+    if (leaf.find(L"uninstall") != std::wstring::npos)
+        o.uninstall_mode = true;
     for (const std::wstring& a : split_args(GetCommandLineW())) {
         if (a == L"--uninstall")
             o.uninstall_mode = true;
@@ -1235,7 +1216,7 @@ Options parse_options()
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
+int WINAPI setup_entry(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
     enable_dpi_awareness();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);

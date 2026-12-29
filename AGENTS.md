@@ -99,8 +99,10 @@ Read `docs/agents/memory.md` first and update it at task close.
   failure; missing services/tasks/packages are skipped, never created. No op pair may overlap
   with Optimize (ownership test); never touch Defender, Windows Update, UAC/BitLocker/VBS,
   firewall, visuals/previews or edition spoofing. All mutations are blocked in DEV.
-- Version: single source `src\app_version.h`; bump also `src\app.manifest` and
-  `src\setup\setup.manifest` to `X.Y.Z.0`; release tags `v<version>`.
+- Version: single source `src\app_version.h`; bump also `src\app.manifest` to `X.Y.Z.0`;
+  release tags `v<version>`. Setup/uninstaller is the same binary as the app (mode selected
+  by filename/args), so `LightCleanerSetup.exe` is a copy of `LightCleaner.exe` with no
+  embedded payload.
 
 ## Docs and QA
 

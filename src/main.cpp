@@ -1,4 +1,5 @@
 #include <cwchar>
+#include <cwctype>
 #include <string>
 #include <vector>
 
@@ -21,7 +22,54 @@
 #include "text.h"
 #include "ui/main_window.h"
 
+int WINAPI setup_entry(HINSTANCE, HINSTANCE, PWSTR, int);
+
 namespace {
+
+bool contains_ci(const std::wstring& text, const wchar_t* needle)
+{
+    const size_t n = wcslen(needle);
+    if (n == 0 || text.size() < n)
+        return false;
+    for (size_t i = 0; i + n <= text.size(); ++i) {
+        bool match = true;
+        for (size_t j = 0; j < n; ++j) {
+            if (towlower(text[i + j]) != towlower(needle[j])) {
+                match = false;
+                break;
+            }
+        }
+        if (match)
+            return true;
+    }
+    return false;
+}
+
+bool wants_setup_mode()
+{
+    std::wstring self = exe_path();
+    const size_t slash = self.find_last_of(L"\\/");
+    if (slash != std::wstring::npos)
+        self = self.substr(slash + 1);
+    if (contains_ci(self, L"setup") || contains_ci(self, L"uninstall"))
+        return true;
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    bool setup_arg = false;
+    if (argv) {
+        for (int i = 1; i < argc && !setup_arg; ++i) {
+            const std::wstring a = argv[i];
+            setup_arg = a == L"--uninstall" || a == L"--uninstall-continue" ||
+                        a == L"--unattended" || a == L"--elevated" ||
+                        a == L"--no-system" || a == L"--no-shortcuts" ||
+                        a == L"--no-desktop" || a == L"--no-startmenu" ||
+                        a == L"--no-launch" || a == L"--remove-data" ||
+                        a == L"--auto" || a == L"--dir";
+        }
+        LocalFree(argv);
+    }
+    return setup_arg;
+}
 
 struct ComScope {
     HRESULT hr;
@@ -138,6 +186,8 @@ bool relaunch_elevated(bool start_minimized, bool start_silent)
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
+    if (wants_setup_mode())
+        return setup_entry(instance, nullptr, nullptr, 0);
     enable_per_monitor_dpi();
     ComScope com;
     INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_STANDARD_CLASSES };
