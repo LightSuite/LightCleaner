@@ -552,10 +552,6 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_sil
         UpdateWindow(hwnd_);
         maybe_offer_shortcuts();
     }
-    // Allow an unelevated launcher/second instance to wake or quit this
-    // elevated instance (--quit and the single-instance show path).
-    ChangeWindowMessageFilterEx(hwnd_, WM_APP_SHOW, MSGFLT_ALLOW, nullptr);
-    ChangeWindowMessageFilterEx(hwnd_, WM_APP_QUIT, MSGFLT_ALLOW, nullptr);
     return true;
 }
 
@@ -565,12 +561,8 @@ void MainWindow::maybe_offer_shortcuts()
         return;
     const bool have_desktop = desktop_shortcut_exists();
     const bool have_start = start_menu_shortcut_exists();
-    if (have_desktop && have_start) {
-        // Already created (for example by the installer or a previous run):
-        // refresh both targets to the current exe without asking again.
-        create_app_shortcuts();
+    if (have_desktop && have_start)
         return;
-    }
     if (model_.settings.shortcuts_prompted)
         return;
     int r = dialog_message(hwnd_, theme_, dpi_, L"Create shortcuts",

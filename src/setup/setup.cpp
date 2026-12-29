@@ -837,64 +837,10 @@ bool spawn_direct(const std::wstring& exe, DWORD& pid)
     return true;
 }
 
-bool spawn_with_shell_token(const std::wstring& exe, DWORD& pid)
-{
-    // Launch at the desktop shell's normal (non-elevated) integrity level by
-    // duplicating explorer's token. Deterministic, unlike passing the path
-    // through explorer.exe (which can fall back to opening Documents).
-    HWND shell = GetShellWindow();
-    if (!shell)
-        return false;
-    DWORD shell_pid = 0;
-    GetWindowThreadProcessId(shell, &shell_pid);
-    if (!shell_pid)
-        return false;
-    HANDLE shell_proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shell_pid);
-    if (!shell_proc)
-        return false;
-    HANDLE token = nullptr;
-    const bool opened = OpenProcessToken(shell_proc, TOKEN_DUPLICATE | TOKEN_QUERY, &token) != FALSE;
-    CloseHandle(shell_proc);
-    if (!opened || !token)
-        return false;
-    HANDLE primary = nullptr;
-    const bool duplicated =
-        DuplicateTokenEx(token, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary,
-                         &primary) != FALSE;
-    CloseHandle(token);
-    if (!duplicated || !primary)
-        return false;
-    const std::wstring cmd = L"\"" + exe + L"\"";
-    std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
-    mutable_cmd.push_back(L'\0');
-    const std::wstring workdir = parent_dir(exe);
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    const bool created =
-        CreateProcessWithTokenW(primary, LOGON_WITH_PROFILE, exe.c_str(), mutable_cmd.data(), 0,
-                                nullptr, workdir.empty() ? nullptr : workdir.c_str(), &si, &pi) !=
-        FALSE;
-    CloseHandle(primary);
-    if (!created)
-        return false;
-    pid = pi.dwProcessId;
-    allow_child_foreground(pid);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
-}
-
 void launch_app_after_install(const std::wstring& exe)
 {
     DWORD pid = 0;
-    // LightCleaner runs elevated by default; setup is already elevated, so
-    // spawn it directly and avoid a second UAC prompt right after install.
-    if (is_elevated() && spawn_direct(exe, pid))
-        return;
-    if (spawn_with_shell_token(exe, pid))
-        return;
-    if (!is_elevated() && spawn_direct(exe, pid))
+    if (spawn_direct(exe, pid))
         return;
     wchar_t win[MAX_PATH] = L"";
     const UINT n = GetWindowsDirectoryW(win, static_cast<UINT>(std::size(win)));
@@ -1301,20 +1247,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         std::wstring status;
         const bool ok = uninstall_cleanup(g_opt.uninstall_dir, g_opt.uninstall_remove_data, !g_opt.no_system, status);
         // Self-delete the temp copy after this process exits.
-        wchar_t cmd[MAX_PATH + 64] = L"";
-        swprintf(cmd, std::size(cmd), L"cmd.exe /c ping -n 2 127.0.0.1 >nul & del /f /q \"%ls\"", module_path().c_str());
-        STARTUPINFOW si{};
-        si.cb = sizeof(si);
-        si.dwFlags = STARTF_USESHOWWINDOW;
-        si.wShowWindow = SW_HIDE;
-        PROCESS_INFORMATION pi{};
-        std::vector<wchar_t> mutable_cmd(cmd, cmd + wcslen(cmd));
-        mutable_cmd.push_back(L'\0');
-        if (CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
-                           &si, &pi)) {
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-        }
+        MoveFileExW(module_path().c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
         return ok ? 0 : 1;
     }
 

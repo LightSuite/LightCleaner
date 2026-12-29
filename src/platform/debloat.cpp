@@ -35,35 +35,6 @@ std::wstring state_path()
     return join_path(storage_root(), L"debloat_state.ini");
 }
 
-std::wstring base64_encode(const std::vector<unsigned char>& data)
-{
-    static const char* chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    out.reserve(((data.size() + 2) / 3) * 4);
-    for (size_t i = 0; i < data.size(); i += 3) {
-        const unsigned int b0 = data[i];
-        const unsigned int b1 = i + 1 < data.size() ? data[i + 1] : 0;
-        const unsigned int b2 = i + 2 < data.size() ? data[i + 2] : 0;
-        const unsigned int v = (b0 << 16) | (b1 << 8) | b2;
-        out.push_back(chars[(v >> 18) & 63]);
-        out.push_back(chars[(v >> 12) & 63]);
-        out.push_back(i + 1 < data.size() ? chars[(v >> 6) & 63] : '=');
-        out.push_back(i + 2 < data.size() ? chars[v & 63] : '=');
-    }
-    return std::wstring(out.begin(), out.end());
-}
-
-std::wstring encode_ps_command(const std::wstring& script)
-{
-    std::vector<unsigned char> bytes(script.size() * 2);
-    for (size_t i = 0; i < script.size(); ++i) {
-        const wchar_t ch = script[i];
-        bytes[i * 2] = static_cast<unsigned char>(ch & 0xFF);
-        bytes[i * 2 + 1] = static_cast<unsigned char>((ch >> 8) & 0xFF);
-    }
-    return base64_encode(bytes);
-}
-
 std::wstring quote_arg(const std::wstring& arg)
 {
     if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos)
@@ -201,8 +172,8 @@ bool run_capture(const std::wstring& command_line, DWORD timeout_ms, std::string
 bool run_powershell(const std::wstring& script, DWORD timeout_ms, std::string& output,
                     std::wstring& error)
 {
-    const std::wstring cmd = quote_arg(powershell_exe()) + L" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
-                             encode_ps_command(script);
+    const std::wstring cmd =
+        quote_arg(powershell_exe()) + L" -NoProfile -NonInteractive -Command " + quote_arg(script);
     DWORD code = 1;
     if (!run_capture(cmd, timeout_ms, output, code, error))
         return false;
@@ -254,8 +225,8 @@ std::map<std::wstring, AppxInfo> appx_query_all()
     std::map<std::wstring, AppxInfo> out;
     const std::wstring script =
         L"$ErrorActionPreference='SilentlyContinue';"
-        L"Get-AppxPackage | ForEach-Object { $_.Name + \"`t\" + $_.PackageFullName + \"`t\" + "
-        L"$_.PackageFamilyName + \"`t\" + $_.Version }";
+        L"Get-AppxPackage | ForEach-Object { $_.Name + [char]9 + $_.PackageFullName + [char]9 + "
+        L"$_.PackageFamilyName + [char]9 + $_.Version }";
     std::string raw;
     std::wstring error;
     if (!run_powershell(script, 30000, raw, error))
