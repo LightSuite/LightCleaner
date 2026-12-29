@@ -13,6 +13,7 @@
 #include "../core/format.h"
 #include "../core/schedule.h"
 #include "../core/session_guard.h"
+#include "../core/ui_scale.h"
 #include "../platform/lightlink.h"
 #include "../platform/process_state.h"
 #include "../platform/shell_integration.h"
@@ -24,6 +25,22 @@
 #include "themed_menu.h"
 
 namespace {
+
+constexpr int kMainLogicalWidth = 1180;
+constexpr int kMainLogicalHeight = 760;
+
+RECT work_area_for_window(HWND hwnd)
+{
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    const HMONITOR monitor = hwnd ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) : nullptr;
+    if (monitor && GetMonitorInfoW(monitor, &info))
+        return info.rcWork;
+    RECT work{};
+    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0))
+        work = RECT{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    return work;
+}
 
 constexpr int kNavCount = 9;
 const wchar_t* kNavLabels[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
@@ -503,11 +520,12 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_sil
     silent_ = start_silent;
     theme_ = load_theme(0);
 
-    HDC screen = GetDC(nullptr);
-    dpi_ = GetDeviceCaps(screen, LOGPIXELSX);
-    ReleaseDC(nullptr, screen);
-    if (dpi_ < 96)
-        dpi_ = 96;
+    monitor_dpi_ = static_cast<int>(GetDpiForSystem());
+    if (monitor_dpi_ <= 0)
+        monitor_dpi_ = 96;
+    const RECT work = work_area_for_window(nullptr);
+    dpi_ = resolve_ui_dpi(monitor_dpi_, work.right - work.left, work.bottom - work.top,
+                          kMainLogicalWidth, kMainLogicalHeight);
     rebuild_fonts();
     icon_small_ = create_themed_app_icon(theme_, GetSystemMetrics(SM_CXSMICON));
     icon_big_ = create_themed_app_icon(theme_, GetSystemMetrics(SM_CXICON));
@@ -524,9 +542,7 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_sil
     wc.lpszClassName = class_name();
     RegisterClassExW(&wc);
 
-    RECT work{};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    int w = s(1180), h = s(760);
+    int w = s(kMainLogicalWidth), h = s(kMainLogicalHeight);
     if (w > work.right - work.left)
         w = work.right - work.left;
     if (h > work.bottom - work.top)
@@ -542,6 +558,7 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_sil
             *error = create_error_.empty() ? L"Could not create the main window." : create_error_;
         return false;
     }
+    sync_ui_scale(nullptr, true);
     if (!model_ok_) {
         if (error)
             *error = create_error_.empty() ? L"Could not load the rule database." : create_error_;
@@ -648,6 +665,16 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
         on_dpi_changed(nd, suggested);
         return 0;
     }
+    case WM_DISPLAYCHANGE:
+        sync_ui_scale(nullptr, true);
+        return 0;
+    case WM_MOVE:
+        if (!adjusting_window_ && last_monitor_) {
+            const HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+            if (monitor && monitor != last_monitor_)
+                sync_ui_scale(nullptr, false);
+        }
+        return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
         mmi->ptMinTrackSize.x = s(1000);
@@ -655,6 +682,10 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
         return 0;
     }
     case WM_SETTINGCHANGE:
+        if (lparam && wcscmp(reinterpret_cast<const wchar_t*>(lparam), L"WorkArea") == 0) {
+            sync_ui_scale(nullptr, false);
+            return 0;
+        }
         if (lparam && wcscmp(reinterpret_cast<const wchar_t*>(lparam), L"ImmersiveColorSet") == 0)
             on_theme_changed();
         return 0;
@@ -914,15 +945,51 @@ void MainWindow::on_size()
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void MainWindow::on_dpi_changed(int new_dpi, const RECT* suggested)
+void MainWindow::sync_ui_scale(const RECT* suggested, bool recenter)
 {
-    if (new_dpi >= 96)
-        dpi_ = new_dpi;
-    rebuild_fonts();
-    update_icons();
-    if (suggested)
-        SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
-                     suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!hwnd_)
+        return;
+    const int window_dpi = static_cast<int>(GetDpiForWindow(hwnd_));
+    if (window_dpi > 0)
+        monitor_dpi_ = window_dpi;
+    const HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    const RECT work = work_area_for_window(hwnd_);
+    const int work_w = work.right - work.left;
+    const int work_h = work.bottom - work.top;
+    const int new_dpi =
+        resolve_ui_dpi(monitor_dpi_, work_w, work_h, kMainLogicalWidth, kMainLogicalHeight);
+    const bool scale_changed = new_dpi != dpi_;
+    dpi_ = new_dpi;
+    last_monitor_ = monitor;
+    if (scale_changed) {
+        rebuild_fonts();
+        update_icons();
+    }
+
+    RECT current{};
+    GetWindowRect(hwnd_, &current);
+    int outer_w = current.right - current.left;
+    int outer_h = current.bottom - current.top;
+    if (scale_changed || recenter) {
+        outer_w = s(kMainLogicalWidth);
+        outer_h = s(kMainLogicalHeight);
+    }
+    if (outer_w > work_w)
+        outer_w = work_w;
+    if (outer_h > work_h)
+        outer_h = work_h;
+    int x = suggested ? suggested->left : current.left;
+    int y = suggested ? suggested->top : current.top;
+    if (recenter || (!suggested && scale_changed)) {
+        x = work.left + (work_w - outer_w) / 2;
+        y = work.top + (work_h - outer_h) / 2;
+    }
+    x = std::clamp<int>(x, work.left, std::max<int>(work.left, work.right - outer_w));
+    y = std::clamp<int>(y, work.top, std::max<int>(work.top, work.bottom - outer_h));
+
+    adjusting_window_ = true;
+    SetWindowPos(hwnd_, nullptr, x, y, outer_w, outer_h, SWP_NOZORDER | SWP_NOACTIVATE);
+    adjusting_window_ = false;
     RECT rc{};
     GetClientRect(hwnd_, &rc);
     client_w_ = rc.right - rc.left;
@@ -930,6 +997,13 @@ void MainWindow::on_dpi_changed(int new_dpi, const RECT* suggested)
     relayout();
     InvalidateRect(hwnd_, nullptr, FALSE);
     UpdateWindow(hwnd_);
+}
+
+void MainWindow::on_dpi_changed(int new_dpi, const RECT* suggested)
+{
+    if (new_dpi > 0)
+        monitor_dpi_ = new_dpi;
+    sync_ui_scale(suggested, false);
 }
 
 void MainWindow::on_theme_changed()

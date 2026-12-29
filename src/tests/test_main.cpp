@@ -2,6 +2,7 @@
 #include <string>
 
 #include "test_util.h"
+#include "ui_scale.h"
 
 int g_checks = 0;
 int g_failures = 0;
@@ -32,6 +33,12 @@ int main()
     test_dev();
     test_tune();
     test_debloat();
+    // Resolution-adaptive UI DPI (1180x760 logical main window).
+    CHECK(resolve_ui_dpi(96, 1920, 1040, 1180, 760) == 96);
+    CHECK(resolve_ui_dpi(96, 3840, 2120, 1180, 760) == 196);
+    CHECK(resolve_ui_dpi(144, 3840, 2120, 1180, 760) == 196);
+    CHECK(resolve_ui_dpi(96, 1366, 728, 1180, 760) == 82);
+    CHECK(resolve_ui_dpi(144, 1920, 1040, 1180, 760) == 117);
     if (g_failures == 0) {
         std::printf("TEST_OK %d checks\n", g_checks);
         return 0;

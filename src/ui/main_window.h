@@ -259,6 +259,7 @@ public:
     void on_paint(HDC dc, const RECT* dirty = nullptr);
     void on_size();
     void on_dpi_changed(int new_dpi, const RECT* suggested);
+    void sync_ui_scale(const RECT* suggested, bool recenter);
     void on_theme_changed();
     void on_mouse_move(POINT pt);
     void on_lbutton_down(POINT pt);
@@ -474,6 +475,9 @@ public:
     Theme theme_;
     UiFonts fonts_;
     int dpi_ = 96;
+    int monitor_dpi_ = 96;
+    HMONITOR last_monitor_ = nullptr;
+    bool adjusting_window_ = false;
     int client_w_ = 0;
     int client_h_ = 0;
     bool start_minimized_ = false;
