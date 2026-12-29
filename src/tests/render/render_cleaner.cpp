@@ -2018,7 +2018,25 @@ static bool ux_flow_clean_standard(UxCtx& ux)
     w.model_.settings.expert_mode = false;
     w.rebuild_clean_lists();
     w.relayout();
-    ux_check(ux, flow, n, "initial", w.page_==MainWindow::PageClean && !w.model_.settings.expert_mode && !w.std_groups_.empty(), "page=clean mode=standard groups>0");
+    const int cy = (w.lt_.btn_primary.top + w.lt_.btn_primary.bottom) / 2;
+    const bool header32 = (w.lt_.btn_primary.bottom - w.lt_.btn_primary.top) == w.s(32) &&
+                          (w.lt_.seg_std.bottom - w.lt_.seg_std.top) == w.s(32) &&
+                          (w.lt_.seg_expert.bottom - w.lt_.seg_expert.top) == w.s(32) &&
+                          (w.lt_.search.bottom - w.lt_.search.top) == w.s(32) &&
+                          (w.lt_.seg_std.top + w.lt_.seg_std.bottom) / 2 == cy &&
+                          (w.lt_.seg_expert.top + w.lt_.seg_expert.bottom) / 2 == cy &&
+                          (w.lt_.search.top + w.lt_.search.bottom) / 2 == cy;
+    const bool right_edge = w.lt_.btn_primary.right == w.lt_.content.right &&
+                            w.lt_.std_global_bar.right == w.lt_.content.right &&
+                            w.lt_.std_list.right == w.lt_.content.right &&
+                            w.lt_.footer.right == w.lt_.content.right;
+    const bool bar_pad = w.lt_.std_global_pill[3].right == w.lt_.std_global_bar.right - w.s(16) &&
+                         w.lt_.footer_action.right == w.lt_.footer.right - w.s(16);
+    const bool min_text = w.fonts_.small_strong.pixel_size >= 11.5f * w.dpi_ / 96.0f;
+    ux_check(ux, flow, n, "initial", w.page_==MainWindow::PageClean && !w.model_.settings.expert_mode && !w.std_groups_.empty() &&
+             header32 && right_edge && bar_pad && min_text,
+             "page=clean mode=standard groups>0 header32=" + std::string(header32?"1":"0") +
+             " right=" + (right_edge?"1":"0") + " pad=" + (bar_pad?"1":"0") + " text12=" + (min_text?"1":"0"));
 
     // Level switch 1 (Minimal)
     ux_click(w, w.lt_.std_global_pill[1]);
@@ -2205,8 +2223,20 @@ static bool ux_flow_expert_tree(UxCtx& ux)
     w.relayout();
     // Switch to Expert through the real segmented header control.
     ux_click(w, w.lt_.seg_expert);
-    ux_check(ux, flow, n, "initial-mode-switch", w.model_.settings.expert_mode && !w.expert_rows_.empty(),
-             "expert rows="+std::to_string(w.expert_rows_.size()));
+    const bool expert_right = w.lt_.details_card.right == w.lt_.content.right &&
+                              w.lt_.tree_card.right <= w.lt_.details_card.left;
+    int check_row = w.expert_rows_.empty() ? -1 : 0;
+    bool check14 = false;
+    if (check_row >= 0) {
+        RECT b = w.expert_check_rect(check_row);
+        RECT rr = w.expert_row_rect(check_row);
+        check14 = (b.right - b.left) == w.s(14) && (b.bottom - b.top) == w.s(14) &&
+                  (b.top + b.bottom) / 2 == (rr.top + rr.bottom) / 2;
+    }
+    ux_check(ux, flow, n, "initial-mode-switch", w.model_.settings.expert_mode && !w.expert_rows_.empty() &&
+             expert_right && check14,
+             "expert rows="+std::to_string(w.expert_rows_.size()) + " right="+(expert_right?"1":"0") +
+             " check14="+(check14?"1":"0"));
 
     // Expand/collapse a category/group via on_expert_click on chevron area
     int cat_row = -1, grp_row = -1;
@@ -2237,9 +2267,10 @@ static bool ux_flow_expert_tree(UxCtx& ux)
         rid = w.model_.rules[idx].id;
         bool before = ux_has_enabled(w, rid);
         RECT box = w.expert_check_rect(rule_row);
+        const bool box14 = (box.right - box.left) == w.s(14) && (box.bottom - box.top) == w.s(14);
         w.on_expert_click(center_of(box), false, false);
         bool after = ux_has_enabled(w, rid);
-        rule_toggled_same = (after != before);
+        rule_toggled_same = box14 && (after != before);
         rule_toggled_same = rule_toggled_same && (w.enabled_set_.count(rid) == (after?1:0));
         RECT box2 = w.expert_check_rect(rule_row);
         w.on_expert_click(center_of(box2), false, false);

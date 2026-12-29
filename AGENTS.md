@@ -9,6 +9,7 @@ Read `docs/agents/memory.md` first and update it at task close.
 Known visual gaps (seen in screenshots; some captures were mid-edit: confirm in code, delete the line if already fixed, fix only when that view is in scope):
 - Settings on/off options are checkboxes: use toggles.
 - Nav selection: apply the standard fill + accent pill.
+- Clean view: buttons inside bars align to 16px card padding while page header Analyze/cards align to 16px window margin; list checkboxes are 14x14.
 
 ## Purpose and architecture
 

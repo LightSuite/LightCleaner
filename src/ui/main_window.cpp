@@ -1027,11 +1027,11 @@ void MainWindow::relayout()
 
     const int btn_w = s(124), btn_h = s(32), by = s(14);
     lt_.btn_primary = RECT{ cx1 - btn_w, by, cx1, by + btn_h };
-    const int seg_w = s(78), seg_h = s(28), seg_y = s(16);
+    const int seg_w = s(78), seg_h = s(32), seg_y = by;
     lt_.seg_expert = RECT{ cx1 - btn_w - s(8) - seg_w, seg_y, cx1 - btn_w - s(8), seg_y + seg_h };
     lt_.seg_std = RECT{ lt_.seg_expert.left - seg_w, seg_y, lt_.seg_expert.left, seg_y + seg_h };
     const int search_w = s(230);
-    lt_.search = RECT{ lt_.seg_std.left - s(12) - search_w, seg_y, lt_.seg_std.left - s(12), seg_y + seg_h + s(2) };
+    lt_.search = RECT{ lt_.seg_std.left - s(12) - search_w, seg_y, lt_.seg_std.left - s(12), seg_y + seg_h };
     lt_.btn_stop = RECT{ lt_.btn_primary.left - s(8) - s(92), by, lt_.btn_primary.left - s(8), by + btn_h };
 
     const int top = s(72);
@@ -1198,7 +1198,7 @@ void MainWindow::relayout()
         lt_.deb_btn_safe = RECT{ bx - s(130), btn_y, bx, btn_y + s(32) };
     } else if (page_ == PageClean) {
         lt_.footer = RECT{ cx0, H - s(16) - s(48), cx1, H - s(16) };
-        lt_.footer_action = RECT{ lt_.footer.right - s(12) - s(132), lt_.footer.top + s(8), lt_.footer.right - s(12),
+        lt_.footer_action = RECT{ lt_.footer.right - s(16) - s(132), lt_.footer.top + s(8), lt_.footer.right - s(16),
                                   lt_.footer.bottom - s(8) };
         lt_.footer_link = RECT{ lt_.footer_action.left - s(8) - s(92), lt_.footer.top + s(8),
                                 lt_.footer_action.left - s(8), lt_.footer.bottom - s(8) };
@@ -1211,7 +1211,7 @@ void MainWindow::relayout()
         lt_.std_global_bar = RECT{ cx0, body_top, cx1, body_top + s(42) };
         {
             int gw = s(92), ggap = s(4);
-            int gx = cx1 - s(6) - (gw * 4 + ggap * 3);
+            int gx = cx1 - s(16) - (gw * 4 + ggap * 3);
             int gy = body_top + (s(42) - s(28)) / 2;
             for (int k = 0; k < 4; ++k)
                 lt_.std_global_pill[k] = RECT{ gx + k * (gw + ggap), gy, gx + k * (gw + ggap) + gw, gy + s(28) };
@@ -1228,8 +1228,8 @@ void MainWindow::relayout()
                                     lt_.tree_body.right - s(kScrollTrackInset), lt_.tree_body.bottom - s(4) };
             lt_.details_card = RECT{ lt_.tree_card.right + s(8), content_top, cx1, body_bottom };
             int d_h = body_bottom - content_top;
-            lt_.details_btn_view = RECT{ lt_.details_card.left + s(12), body_bottom - s(12) - s(30),
-                                         lt_.details_card.left + s(12) + s(96), body_bottom - s(12) };
+            lt_.details_btn_view = RECT{ lt_.details_card.left + s(16), body_bottom - s(16) - s(32),
+                                         lt_.details_card.left + s(16) + s(96), body_bottom - s(16) };
             lt_.details_btn_exclude = RECT{ lt_.details_btn_view.right + s(8), lt_.details_btn_view.top,
                                             lt_.details_btn_view.right + s(8) + s(104), lt_.details_btn_view.bottom };
             int items_top = content_top + d_h * 56 / 100;
@@ -1574,6 +1574,8 @@ void MainWindow::on_mouse_move(POINT pt)
 void MainWindow::on_lbutton_down(POINT pt)
 {
     mouse_ = pt;
+    mouse_pressed_ = true;
+    clean_kbd_focus_ = false;
     const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
@@ -1620,6 +1622,7 @@ void MainWindow::on_lbutton_down(POINT pt)
 void MainWindow::on_lbutton_up(POINT pt)
 {
     mouse_ = pt;
+    mouse_pressed_ = false;
     if (page_ == PageClean)
         mouse_clean_up(pt);
     else if (page_ == PageOptimize)
@@ -2174,36 +2177,45 @@ void MainWindow::draw_header(Canvas& c)
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
 }
 
+void MainWindow::paint_focus_ring(Canvas& c, RECT r, int radius, COLORREF fill, COLORREF edge)
+{
+    if (r.right > r.left && r.bottom > r.top)
+        c.ring(r.left, r.top, r.right, r.bottom, radius, std::max(1, s(2)), edge, fill);
+}
+
 void MainWindow::paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonKind kind, bool hovered,
                            bool disabled)
 {
     if (disabled)
         hovered = false;
+    const bool pressed = hovered && mouse_pressed_;
     COLORREF fill = theme_.control, edge = theme_.border, fg = theme_.text;
     switch (kind) {
     case ButtonKind::Accent:
-        fill = hovered ? style_accent_hover(theme_) : theme_.accent;
+        fill = pressed ? style_accent_pressed(theme_) : (hovered ? style_accent_hover(theme_) : theme_.accent);
         edge = fill;
         fg = theme_.on_accent;
         break;
     case ButtonKind::Neutral:
-        fill = hovered ? theme_.hover : theme_.control;
+        fill = pressed ? theme_.pressed : (hovered ? theme_.hover : theme_.control);
         edge = theme_.border;
         fg = theme_.text;
         break;
     case ButtonKind::Danger:
-        fill = hovered ? blend_color(theme_.bad, theme_.text, 0.12) : theme_.bad;
+        fill = pressed ? blend_color(theme_.bad, theme_.text, 0.22)
+                       : (hovered ? blend_color(theme_.bad, theme_.text, 0.12) : theme_.bad);
         edge = fill;
         fg = theme_.on_accent;
         break;
     case ButtonKind::Link:
         if (hovered)
-            c.round_fill(r.left, r.top, r.right, r.bottom, s(6), style_hover_fill(theme_));
+            c.round_fill(r.left, r.top, r.right, r.bottom, s(6),
+                         pressed ? style_press_fill(theme_) : style_hover_fill(theme_));
         c.text(fonts_.button, label, inset_rect(r, s(6), 0), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                disabled ? style_disabled(theme_) : theme_.accent);
         return;
     case ButtonKind::Ghost:
-        fill = hovered ? style_hover_fill(theme_) : theme_.bg;
+        fill = pressed ? style_press_fill(theme_) : (hovered ? style_hover_fill(theme_) : theme_.bg);
         edge = hovered ? theme_.border : theme_.bg;
         fg = theme_.text2;
         break;
@@ -2217,7 +2229,8 @@ void MainWindow::paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonK
     c.text(fonts_.button, label, inset_rect(r, s(6), 0), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
 }
 
-void MainWindow::paint_check(Canvas& c, RECT box, bool checked, bool tri_mid, bool disabled, bool hovered)
+void MainWindow::paint_check(Canvas& c, RECT box, bool checked, bool tri_mid, bool disabled, bool hovered,
+                             bool pressed)
 {
     const int rad = s(4);
     COLORREF bg = theme_.bg, edge = blend_color(theme_.bg, theme_.text2, 0.65);
@@ -2226,7 +2239,9 @@ void MainWindow::paint_check(Canvas& c, RECT box, bool checked, bool tri_mid, bo
         edge = theme_.accent;
     }
     if (hovered && !disabled && !checked && !tri_mid)
-        edge = theme_.accent;
+        edge = pressed ? theme_.text : theme_.accent;
+    if (pressed && !disabled && !checked && !tri_mid)
+        bg = style_press_fill(theme_);
     if (disabled) {
         bg = theme_.control;
         edge = theme_.border;
@@ -2304,7 +2319,9 @@ void MainWindow::paint_segmented(Canvas& c, const std::vector<RECT>& pills, cons
         RECT r = pills[i];
         bool active = static_cast<int>(i) == active_idx;
         bool hover = rect_contains(r, mouse_pt);
-        COLORREF fill = active ? theme_.accent : (hover ? style_hover_fill(theme_) : theme_.bg);
+        bool pressed = hover && mouse_pressed_;
+        COLORREF fill = active ? (pressed ? style_accent_pressed(theme_) : theme_.accent)
+                               : (pressed ? style_press_fill(theme_) : (hover ? style_hover_fill(theme_) : theme_.bg));
         COLORREF edge = active ? theme_.accent : theme_.border;
         COLORREF fg = active ? theme_.on_accent : (hover ? theme_.text : theme_.text2);
         c.boxed(r.left, r.top, r.right, r.bottom, s(6), fill, edge);
@@ -2313,16 +2330,17 @@ void MainWindow::paint_segmented(Canvas& c, const std::vector<RECT>& pills, cons
     }
 }
 
-void MainWindow::paint_empty(Canvas& c, RECT area, const std::wstring& title, const std::wstring& hint)
+void MainWindow::paint_empty(Canvas& c, RECT area, const std::wstring& title, const std::wstring& hint,
+                             bool strong_hint)
 {
     int cx = (area.left + area.right) / 2;
     int cy = (area.top + area.bottom) / 2;
     RECT tr{ area.left + s(24), cy - s(26), area.right - s(24), cy - s(2) };
     c.text(fonts_.body_strong, title, tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-           theme_.text2);
+           strong_hint ? theme_.text : theme_.text2);
     RECT hr{ area.left + s(24), cy, area.right - s(24), cy + s(22) };
     c.text(fonts_.small, hint, hr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-           style_disabled(theme_));
+           strong_hint ? theme_.text2 : style_disabled(theme_));
     (void)cx;
 }
 

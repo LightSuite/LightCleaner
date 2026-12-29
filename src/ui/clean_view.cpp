@@ -295,9 +295,27 @@ RECT MainWindow::expert_check_rect(int row) const
     RECT r = expert_row_rect(row);
     int depth = row >= 0 && row < static_cast<int>(expert_rows_.size()) ? expert_rows_[row].depth : 0;
     int off = depth == 0 ? 32 : depth == 1 ? 46 : 60;
-    RECT box{ lt_.tree_card.left + s(off), r.top + s(6), lt_.tree_card.left + s(off) + s(17),
-              r.top + s(6) + s(17) };
+    const int cs = s(14);
+    RECT box{ lt_.tree_card.left + s(off), r.top + (r.bottom - r.top - cs) / 2,
+              lt_.tree_card.left + s(off) + cs, r.top + (r.bottom - r.top - cs) / 2 + cs };
     return box;
+}
+
+RECT MainWindow::expert_chevron_rect(int row) const
+{
+    RECT r = expert_row_rect(row);
+    int depth = row >= 0 && row < static_cast<int>(expert_rows_.size()) ? expert_rows_[row].depth : 0;
+    int x = depth == 0 ? 6 : 20;
+    const int cs = s(24);
+    return RECT{ lt_.tree_card.left + s(x), r.top + (r.bottom - r.top - cs) / 2,
+                 lt_.tree_card.left + s(x) + cs, r.top + (r.bottom - r.top - cs) / 2 + cs };
+}
+
+RECT MainWindow::details_item_check_rect(const RECT& rr, int item_h) const
+{
+    const int cs = s(14);
+    return RECT{ rr.left + s(2), rr.top + (item_h - cs) / 2, rr.left + s(2) + cs,
+                 rr.top + (item_h - cs) / 2 + cs };
 }
 
 std::vector<size_t> MainWindow::all_enabled_available_rules() const
@@ -1165,10 +1183,15 @@ void MainWindow::paint_clean(Canvas& c)
         draw_text_edit(c, fonts_.body, search_edit_, lt_.search, theme_.text, theme_.text2, L"Search rules...",
                        focus_ == FocusCleanSearch, theme_.bg, theme_.border, theme_.accent);
     }
-    // Primary header button: Analyze (or Stop while scanning/cleaning handled in footer).
+    // One primary action per view: Clean when there is selected work, otherwise Analyze.
     bool busy = scanning_ || cleaning_;
+    size_t selected_rules = 0;
+    selected_scan_bytes(&selected_rules);
+    const bool report_shown = show_last_report_ && !last_report_.rules.empty();
+    const bool clean_primary = selected_rules > 0 && !busy && !report_shown;
     bool hover_primary = rect_contains(lt_.btn_primary, mouse_) && !busy;
-    paint_btn(c, lt_.btn_primary, L"Analyze", ButtonKind::Accent, hover_primary, busy);
+    paint_btn(c, lt_.btn_primary, L"Analyze", clean_primary ? ButtonKind::Neutral : ButtonKind::Accent,
+              hover_primary, busy);
 
     if (expert)
         paint_clean_expert(c);
@@ -1180,6 +1203,10 @@ void MainWindow::paint_clean(Canvas& c)
 void MainWindow::paint_segments(Canvas& c, RECT a, RECT b, bool expert)
 {
     paint_segmented(c, { a, b }, { L"Standard", L"Expert" }, expert ? 1 : 0, mouse_);
+    if (clean_focus_ == CleanFocusSegments && clean_kbd_focus_) {
+        RECT r = expert ? b : a;
+        paint_focus_ring(c, r, s(6), theme_.accent, theme_.on_accent);
+    }
 }
 
 void MainWindow::paint_global_level_bar(Canvas& c, bool expert)
@@ -1189,7 +1216,7 @@ void MainWindow::paint_global_level_bar(Canvas& c, bool expert)
     const RECT bar = lt_.std_global_bar;
     c.boxed(bar.left, bar.top, bar.right, bar.bottom, s(8), theme_.card, theme_.border);
     c.text(fonts_.body_strong, expert ? L"Levels" : L"All apps",
-           RECT{ bar.left + s(18), bar.top, bar.left + s(100), bar.bottom },
+           RECT{ bar.left + s(16), bar.top, bar.left + s(100), bar.bottom },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
     int glvl = global_std_level();
     std::wstring hint;
@@ -1205,7 +1232,9 @@ void MainWindow::paint_global_level_bar(Canvas& c, bool expert)
         RECT pr = lt_.std_global_pill[k];
         bool is_active = (glvl == k);
         bool hov = rect_contains(pr, mouse_);
-        COLORREF fill = is_active ? theme_.accent : (hov ? theme_.hover : theme_.bg);
+        bool pressed = hov && mouse_pressed_;
+        COLORREF fill = is_active ? (pressed ? style_accent_pressed(theme_) : theme_.accent)
+                                  : (pressed ? style_press_fill(theme_) : (hov ? theme_.hover : theme_.bg));
         COLORREF edge = is_active ? theme_.accent : theme_.border;
         COLORREF fg = is_active ? theme_.on_accent : (hov ? theme_.text : theme_.text2);
         c.boxed(pr.left, pr.top, pr.right, pr.bottom, s(6), fill, edge);
@@ -1241,19 +1270,25 @@ void MainWindow::paint_clean_standard(Canvas& c)
             continue; // skip partial rows (keeps cards clean)
         const StdRow& row = std_flat_[i];
         if (row.header) {
-            c.text(fonts_.section, row.label, RECT{ r.left + s(14), r.top, r.right - s(20), r.bottom },
+            c.text(fonts_.small_strong, row.label, RECT{ r.left + s(14), r.top, r.right - s(20), r.bottom },
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
             continue;
         }
         const AppGroup& g = std_groups_[row.group_index];
         bool hover = rect_contains(r, mouse_);
-        if (hover) {
-            c.round_fill(r.left + s(6), r.top + s(2), r.right - s(6), r.bottom - s(2), s(6),
-                         style_hover_card(theme_));
-        }
-        if (std_selected_ == static_cast<int>(row.group_index)) {
-            c.round_fill(r.left + s(6), r.top + s(2), r.right - s(6), r.bottom - s(2), s(6),
-                         style_selected_card(theme_));
+        bool pressed = hover && mouse_pressed_;
+        bool selected = std_selected_ == static_cast<int>(row.group_index);
+        bool focused = clean_focus_ == CleanFocusList && clean_kbd_focus_ &&
+                       (clean_focus_row_ == i || (clean_focus_row_ < 0 && selected));
+        COLORREF row_fill = selected ? (focused ? style_selected_focus_card(theme_) : style_selected_card(theme_))
+                                     : (pressed ? style_pressed_card(theme_)
+                                                : (hover ? style_hover_card(theme_) : theme_.card));
+        if (hover || pressed || selected || focused) {
+            RECT rr{ r.left + s(6), r.top + s(2), r.right - s(6), r.bottom - s(2) };
+            if (focused)
+                paint_focus_ring(c, rr, s(6), row_fill, theme_.accent);
+            else
+                c.round_fill(rr.left, rr.top, rr.right, rr.bottom, s(6), row_fill);
         }
 
         const int level = static_cast<size_t>(row.group_index) < cached_group_levels_.size()
@@ -1351,7 +1386,9 @@ void MainWindow::paint_clean_standard(Canvas& c)
             RECT pr = pills[static_cast<size_t>(k)];
             bool is_active = k == active;
             bool hov = rect_contains(pr, mouse_);
-            COLORREF fill = is_active ? theme_.accent : (hov ? theme_.hover : theme_.bg);
+            bool pressed = hov && mouse_pressed_;
+            COLORREF fill = is_active ? (pressed ? style_accent_pressed(theme_) : theme_.accent)
+                                      : (pressed ? style_press_fill(theme_) : (hov ? theme_.hover : theme_.bg));
             COLORREF edge = is_active ? theme_.accent : theme_.border;
             COLORREF fg = is_active ? theme_.on_accent : (hov ? theme_.text : theme_.text2);
             if (k == 3 && has_session && !is_active)
@@ -1388,9 +1425,9 @@ void MainWindow::paint_clean_expert(Canvas& c)
 
     // Column header.
     int size_right = lt_.tree_body.right - s(kScrollContentInset);
-    c.text(fonts_.column, L"Rule", RECT{ lt_.tree_head.left + s(86), lt_.tree_head.top, size_right - s(108), lt_.tree_head.bottom },
+    c.text(fonts_.small_strong, L"Rule", RECT{ lt_.tree_head.left + s(86), lt_.tree_head.top, size_right - s(108), lt_.tree_head.bottom },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
-    c.text(fonts_.column, L"Size \u00B7 items", RECT{ size_right - s(108), lt_.tree_head.top, size_right, lt_.tree_head.bottom },
+    c.text(fonts_.small_strong, L"Items", RECT{ size_right - s(108), lt_.tree_head.top, size_right, lt_.tree_head.bottom },
            DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
     c.fill_rect(card.left + s(1), lt_.tree_head.bottom - s(1), card.right - s(1), lt_.tree_head.bottom, theme_.border);
 
@@ -1414,48 +1451,71 @@ void MainWindow::paint_clean_expert(Canvas& c)
             continue;
         const ExpertRow& row = expert_rows_[i];
         const bool hover = rect_contains(r, mouse_);
+        const bool pressed = hover && mouse_pressed_;
+        const bool list_focused = clean_focus_ == CleanFocusList && clean_kbd_focus_ && clean_focus_row_ == i;
+        const bool chev_focused = clean_focus_ == CleanFocusChevrons && clean_kbd_focus_ && clean_focus_row_ == i;
+        auto paint_chevron = [&](bool expanded) {
+            RECT chev = expert_chevron_rect(i);
+            bool chov = rect_contains(chev, mouse_);
+            bool cpress = chov && mouse_pressed_;
+            COLORREF cfill = cpress ? style_press_fill(theme_) : (chov ? style_hover_fill(theme_) : theme_.card);
+            if (chov || cpress || chev_focused) {
+                if (chev_focused)
+                    paint_focus_ring(c, chev, s(4), cfill, theme_.accent);
+                else
+                    c.round_fill(chev.left, chev.top, chev.right, chev.bottom, s(4), cfill);
+            }
+            c.text(fonts_.icons_small, expanded ? glyph::kChevronDown : glyph::kChevronRight, chev,
+                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, chov ? theme_.text : theme_.text2);
+        };
         if (row.kind == ExpertRow::Category) {
-            c.round_fill(r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1), s(5), style_header_bg(theme_));
+            COLORREF hfill = pressed ? style_pressed_card(theme_) : (hover ? style_hover_card(theme_) : style_header_bg(theme_));
+            RECT hr{ r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1) };
+            if (list_focused)
+                paint_focus_ring(c, hr, s(5), hfill, theme_.accent);
+            else
+                c.round_fill(hr.left, hr.top, hr.right, hr.bottom, s(5), hfill);
             if (row.key != L"all") {
                 auto it = expanded_.find(row.key);
                 bool exp = search_edit_.text.empty() ? (it == expanded_.end() ? true : it->second) : true;
-                c.text(fonts_.icons_small, exp ? glyph::kChevronDown : glyph::kChevronRight,
-                       RECT{ card.left + s(10), r.top, card.left + s(28), r.bottom },
-                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
+                paint_chevron(exp);
             }
             size_t on = 0, total = 0;
             bool hs = false;
             expert_group_checked(row.key, &on, &total, &hs);
             RECT box = expert_check_rect(i);
-            paint_check(c, box, total > 0 && on == total, on > 0 && on < total, total == 0, false);
+            paint_check(c, box, total > 0 && on == total, on > 0 && on < total, total == 0, hover,
+                        pressed);
             // Upper-case category label.
             std::wstring label = row.label;
             for (wchar_t& ch : label) {
                 if (ch >= L'a' && ch <= L'z')
                     ch = static_cast<wchar_t>(ch - L'a' + L'A');
             }
-            c.text(fonts_.section, label, RECT{ card.left + s(58), r.top, r.right - s(8), r.bottom },
+            c.text(fonts_.small_strong, label, RECT{ card.left + s(58), r.top, r.right - s(8), r.bottom },
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
             if (total > 0) {
                 c.text(fonts_.small, std::to_wstring(on) + L" / " + std::to_wstring(total),
-                       RECT{ r.right - s(110), r.top, r.right - s(8), r.bottom },
+                       RECT{ size_right - s(110), r.top, size_right, r.bottom },
                        DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
             }
             continue;
         }
         if (row.kind == ExpertRow::Group) {
-            if (hover)
-                c.round_fill(r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1), s(5), style_hover_fill(theme_));
+            RECT hr{ r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1) };
+            COLORREF gfill = pressed ? style_pressed_card(theme_) : (hover ? style_hover_card(theme_) : theme_.card);
+            if (list_focused)
+                paint_focus_ring(c, hr, s(5), gfill, theme_.accent);
+            else if (hover || pressed || chev_focused)
+                c.round_fill(hr.left, hr.top, hr.right, hr.bottom, s(5), gfill);
             auto it = expanded_.find(row.key);
             bool exp = search_edit_.text.empty() ? (it != expanded_.end() && it->second) : true;
-            c.text(fonts_.icons_small, exp ? glyph::kChevronDown : glyph::kChevronRight,
-                   RECT{ card.left + s(24), r.top, card.left + s(42), r.bottom },
-                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
+            paint_chevron(exp);
             size_t on = 0, total = 0;
             bool hs = false;
             expert_group_checked(row.key, &on, &total, &hs);
             RECT box = expert_check_rect(i);
-            paint_check(c, box, total > 0 && on == total, on > 0 && on < total, total == 0, hover);
+            paint_check(c, box, total > 0 && on == total, on > 0 && on < total, total == 0, hover, pressed);
             c.text(fonts_.body_strong, row.label, RECT{ card.left + s(72), r.top, r.right - s(8), r.bottom },
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
             if (total > 0) {
@@ -1469,12 +1529,16 @@ void MainWindow::paint_clean_expert(Canvas& c)
         const Rule& rule = model_.rules[row.rule_index];
         const bool selected = expert_selected_rule_ == static_cast<int>(row.rule_index);
         const bool on = enabled_set_.count(rule.id) != 0;
-        if (selected)
-            c.round_fill(r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1), s(5), style_selected_card(theme_));
-        else if (hover)
-            c.round_fill(r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1), s(5), style_hover_fill(theme_));
+        RECT hr{ r.left + s(4), r.top + s(1), r.right - s(4), r.bottom - s(1) };
+        COLORREF rfill = selected ? (list_focused ? style_selected_focus_card(theme_) : style_selected_card(theme_))
+                                  : (pressed ? style_pressed_card(theme_)
+                                             : (hover ? style_hover_card(theme_) : theme_.card));
+        if (list_focused)
+            paint_focus_ring(c, hr, s(5), rfill, theme_.accent);
+        else if (selected || hover || pressed)
+            c.round_fill(hr.left, hr.top, hr.right, hr.bottom, s(5), rfill);
         RECT box = expert_check_rect(i);
-        paint_check(c, box, on, false, false, hover);
+        paint_check(c, box, on, false, false, hover, pressed);
 
         // Compute badge widths to clip the name.
         int badge_w = 0;
@@ -1528,7 +1592,7 @@ void MainWindow::paint_clean_details(Canvas& c)
 
     if (expert_selected_rule_ < 0 || expert_selected_rule_ >= static_cast<int>(model_.rules.size())) {
         paint_empty(c, RECT{ card.left, card.top, card.right, card.bottom - s(40) }, L"No rule selected",
-                    L"Click a rule to inspect its targets and scan items.");
+                    L"Click a rule to inspect its targets and scan items.", true);
         return;
     }
     const size_t idx = static_cast<size_t>(expert_selected_rule_);
@@ -1561,7 +1625,7 @@ void MainWindow::paint_clean_details(Canvas& c)
     // Targets list.
     int items_top = lt_.details_items.top;
     int targets_bottom = std::max(y + s(24), items_top - s(8));
-    c.text(fonts_.section, L"TARGETS", RECT{ x0, y, x1, y + s(16) },
+    c.text(fonts_.small_strong, L"TARGETS", RECT{ x0, y, x1, y + s(16) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
     y += s(18);
     auto draw_target = [&](const std::wstring& text) -> bool {
@@ -1613,8 +1677,9 @@ void MainWindow::paint_clean_details(Canvas& c)
                 const ScanItem& it = res->items[static_cast<size_t>(i)];
                 RECT rr{ list.left, ry, list.right - s(24), ry + item_h };
                 bool hover = rect_contains(rr, mouse_);
-                RECT box{ rr.left + s(2), ry + (item_h - s(16)) / 2, rr.left + s(18), ry + (item_h - s(16)) / 2 + s(16) };
-                paint_check(c, box, it.selected, false, false, hover);
+                bool pressed = hover && mouse_pressed_;
+                RECT box = details_item_check_rect(rr, item_h);
+                paint_check(c, box, it.selected, false, false, hover, pressed);
                 std::wstring label = (it.kind == ScanItem::Kind::RegValue)
                                          ? (it.path + L"|" + it.value)
                                          : it.path;
@@ -1662,6 +1727,7 @@ void MainWindow::paint_clean_footer(Canvas& c)
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
         RECT bar{ f.left + s(430), (f.top + f.bottom) / 2 - s(3), lt_.footer_action.left - s(16),
                   (f.top + f.bottom) / 2 + s(3) };
+        (void)bar;
         if (bar.right > bar.left + s(20)) {
             c.round_fill(bar.left, bar.top, bar.right, bar.bottom, s(3), style_hover_fill(theme_));
             double frac = total > 0 ? static_cast<double>(done) / total : 0.0;
@@ -1737,13 +1803,15 @@ void MainWindow::paint_clean_footer(Canvas& c)
 
     std::wstring btn_label = (any_scanned && bytes > 0) ? (L"Clean " + format_bytes(bytes)) : L"Clean";
     bool hover_clean = rect_contains(lt_.footer_action, mouse_);
-    paint_btn(c, lt_.footer_action, btn_label, ButtonKind::Accent, hover_clean, count == 0);
+    paint_btn(c, lt_.footer_action, btn_label, count > 0 ? ButtonKind::Accent : ButtonKind::Neutral,
+              hover_clean, count == 0);
 }
 
 bool MainWindow::mouse_clean_down(POINT pt, bool ctrl, bool shift)
 {
     // Header: mode toggle.
     if (rect_contains(lt_.seg_std, pt)) {
+        clean_focus_ = CleanFocusSegments;
         if (model_.settings.expert_mode) {
             model_.settings.expert_mode = false;
             persist_settings();
@@ -1754,6 +1822,7 @@ bool MainWindow::mouse_clean_down(POINT pt, bool ctrl, bool shift)
         return true;
     }
     if (rect_contains(lt_.seg_expert, pt)) {
+        clean_focus_ = CleanFocusSegments;
         if (!model_.settings.expert_mode) {
             model_.settings.expert_mode = true;
             persist_settings();
@@ -1777,6 +1846,7 @@ bool MainWindow::mouse_clean_down(POINT pt, bool ctrl, bool shift)
 
     // Footer buttons.
     if (rect_contains(lt_.footer_action, pt)) {
+        clean_focus_ = CleanFocusFooter;
         if (cleaning_) {
             cancel_clean();
         } else if (scanning_) {
@@ -1840,6 +1910,21 @@ bool MainWindow::mouse_clean_down(POINT pt, bool ctrl, bool shift)
             return true;
         }
         if (rect_contains(lt_.tree_card, pt)) {
+            clean_focus_ = CleanFocusList;
+            for (int i = 0; i < static_cast<int>(expert_rows_.size()); ++i) {
+                if (rect_contains(expert_row_rect(i), pt)) {
+                    clean_focus_row_ = i;
+                    RECT chev = expert_chevron_rect(i);
+                    if ((expert_rows_[i].kind == ExpertRow::Category && expert_rows_[i].key != L"all") ||
+                        expert_rows_[i].kind == ExpertRow::Group) {
+                        if (rect_contains(chev, pt)) {
+                            clean_focus_ = CleanFocusChevrons;
+                            clean_focus_row_ = i;
+                        }
+                    }
+                    break;
+                }
+            }
             on_expert_click(pt, ctrl, shift);
             return true;
         }
@@ -1927,6 +2012,8 @@ bool MainWindow::mouse_clean_down(POINT pt, bool ctrl, bool shift)
                 return true;
             size_t gi = std_flat_[i].group_index;
             std_selected_ = static_cast<int>(gi);
+            clean_focus_ = CleanFocusList;
+            clean_focus_row_ = i;
             RECT opt{ r.right - s(12) - s(86), r.top + (r.bottom - r.top - s(28)) / 2, r.right - s(12),
                       r.top + (r.bottom - r.top - s(28)) / 2 + s(28) };
             if (rect_contains(opt, pt)) {
@@ -2026,11 +2113,76 @@ bool MainWindow::wheel_clean(int delta, POINT pt)
 bool MainWindow::key_clean_down(UINT vk, bool ctrl, bool shift)
 {
     (void)ctrl;
-    (void)shift;
+    if (vk == VK_TAB) {
+        const bool expert = model_.settings.expert_mode;
+        std::vector<int> order = { CleanFocusSegments, CleanFocusList, CleanFocusFooter };
+        if (expert)
+            order = { CleanFocusSegments, CleanFocusList, CleanFocusChevrons, CleanFocusFooter };
+        int pos = -1;
+        for (int i = 0; i < static_cast<int>(order.size()); ++i)
+            if (order[static_cast<size_t>(i)] == clean_focus_)
+                pos = i;
+        int next = pos < 0 ? (shift ? static_cast<int>(order.size()) - 1 : 0)
+                           : (pos + (shift ? -1 : 1) + static_cast<int>(order.size())) % static_cast<int>(order.size());
+        clean_focus_ = order[static_cast<size_t>(next)];
+        clean_kbd_focus_ = true;
+        focus_ = FocusNone;
+        clean_focus_row_ = -1;
+        if (clean_focus_ == CleanFocusList) {
+            if (expert) {
+                for (int i = 0; i < static_cast<int>(expert_rows_.size()); ++i) {
+                    if (expert_rows_[i].kind == ExpertRow::RuleRow &&
+                        expert_selected_rule_ == static_cast<int>(expert_rows_[i].rule_index)) {
+                        clean_focus_row_ = i;
+                        break;
+                    }
+                }
+            } else {
+                for (int i = 0; i < static_cast<int>(std_flat_.size()); ++i) {
+                    if (!std_flat_[i].header) {
+                        clean_focus_row_ = i;
+                        break;
+                    }
+                }
+            }
+        } else if (clean_focus_ == CleanFocusChevrons) {
+            for (int i = 0; i < static_cast<int>(expert_rows_.size()); ++i) {
+                const ExpertRow& r = expert_rows_[i];
+                if (r.kind == ExpertRow::Group || (r.kind == ExpertRow::Category && r.key != L"all")) {
+                    clean_focus_row_ = i;
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+    if (clean_focus_ == CleanFocusSegments && (vk == VK_LEFT || vk == VK_RIGHT || vk == VK_RETURN || vk == VK_SPACE)) {
+        bool want_expert = (vk == VK_LEFT) ? false : (vk == VK_RIGHT) ? true : !model_.settings.expert_mode;
+        if (model_.settings.expert_mode != want_expert) {
+            model_.settings.expert_mode = want_expert;
+            persist_settings();
+            rebuild_clean_lists();
+            relayout();
+        }
+        return true;
+    }
     if (!model_.settings.expert_mode)
         return false;
     if (model_.rules.empty())
         return false;
+    if (vk == VK_SPACE && clean_focus_ == CleanFocusChevrons && clean_focus_row_ >= 0 &&
+        clean_focus_row_ < static_cast<int>(expert_rows_.size())) {
+        const ExpertRow& row = expert_rows_[static_cast<size_t>(clean_focus_row_)];
+        if (row.kind == ExpertRow::Group || (row.kind == ExpertRow::Category && row.key != L"all")) {
+            auto it = expanded_.find(row.key);
+            bool exp = row.kind == ExpertRow::Category
+                           ? (it == expanded_.end() ? true : it->second)
+                           : (it != expanded_.end() && it->second);
+            expanded_[row.key] = !exp;
+            build_expert_rows();
+            return true;
+        }
+    }
     if (vk == VK_DOWN || vk == VK_UP) {
         int cur = expert_selected_rule_;
         int dir = vk == VK_DOWN ? 1 : -1;
@@ -2052,6 +2204,9 @@ bool MainWindow::key_clean_down(UINT vk, bool ctrl, bool shift)
         int next_pos = cur_pos < 0 ? 0 : std::max(0, std::min(cur_pos + dir, static_cast<int>(rule_rows.size()) - 1));
         int row = rule_rows[static_cast<size_t>(next_pos)];
         expert_selected_rule_ = static_cast<int>(expert_rows_[row].rule_index);
+        clean_focus_ = CleanFocusList;
+        clean_kbd_focus_ = true;
+        clean_focus_row_ = row;
         show_items_ = false;
         items_scroll_ = 0;
         int row_top = row * s(30);
@@ -2088,9 +2243,9 @@ bool MainWindow::on_expert_click(POINT pt, bool ctrl, bool shift)
         bool in_check = rect_contains(box, pt);
         bool in_chevron = false;
         if (row.kind == ExpertRow::Category && row.key != L"all")
-            in_chevron = pt.x >= lt_.tree_card.left + s(6) && pt.x <= lt_.tree_card.left + s(30);
+            in_chevron = rect_contains(expert_chevron_rect(i), pt);
         else if (row.kind == ExpertRow::Group)
-            in_chevron = pt.x >= lt_.tree_card.left + s(20) && pt.x <= lt_.tree_card.left + s(44);
+            in_chevron = rect_contains(expert_chevron_rect(i), pt);
 
         if (row.kind == ExpertRow::RuleRow) {
             if (in_check || pt.x < lt_.tree_card.left + s(84)) {

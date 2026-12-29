@@ -108,6 +108,10 @@ inline COLORREF style_hover_card(const Theme& t)
 {
     return blend_color(t.card, t.text, t.dark ? 0.07 : 0.05);
 }
+inline COLORREF style_pressed_card(const Theme& t)
+{
+    return blend_color(t.card, t.text, t.dark ? 0.14 : 0.10);
+}
 inline COLORREF style_selected_card(const Theme& t)
 {
     return blend_color(t.card, t.accent, t.dark ? 0.26 : 0.14);

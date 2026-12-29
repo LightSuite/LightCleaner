@@ -289,8 +289,11 @@ public:
     // generic painters used by all views
     void paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonKind kind, bool hovered,
                    bool disabled = false);
+    void paint_focus_ring(Canvas& c, RECT r, int radius, COLORREF fill, COLORREF edge);
+    RECT expert_chevron_rect(int row) const;
+    RECT details_item_check_rect(const RECT& row, int item_h) const;
     void paint_check(Canvas& c, RECT box, bool checked, bool tri_mid = false, bool disabled = false,
-                     bool hovered = false);
+                     bool hovered = false, bool pressed = false);
     void paint_check_row(Canvas& c, RECT row, RECT box, const std::wstring& label, bool checked,
                          bool disabled = false);
     int badge_width(Canvas& c, const std::wstring& text) const;
@@ -299,7 +302,8 @@ public:
     void paint_risk_badge(Canvas& c, int right_x, int mid_y, const Rule& rule);
     void paint_segmented(Canvas& c, const std::vector<RECT>& pills, const std::vector<std::wstring>& labels,
                          int active_idx, POINT mouse_pt);
-    void paint_empty(Canvas& c, RECT area, const std::wstring& title, const std::wstring& hint);
+    void paint_empty(Canvas& c, RECT area, const std::wstring& title, const std::wstring& hint,
+                     bool strong_hint = false);
     void paint_stepper(Canvas& c, RECT minus_r, RECT val_r, RECT plus_r, const std::wstring& value,
                        POINT mouse_pt, bool enabled = true);
 
@@ -525,6 +529,18 @@ public:
     int std_scroll_ = 0;
     int std_selected_ = -1;
     bool std_drag_scroll_ = false;
+    // Clean view interaction states (shared by paint and hit-test).
+    enum CleanFocusTarget {
+        CleanFocusNone = 0,
+        CleanFocusSegments,
+        CleanFocusList,
+        CleanFocusChevrons,
+        CleanFocusFooter
+    };
+    int clean_focus_ = CleanFocusNone;
+    int clean_focus_row_ = -1;
+    bool clean_kbd_focus_ = false;
+    bool mouse_pressed_ = false;
     int drag_start_y_ = 0;
     int drag_start_offset_ = 0;
     TextEdit search_edit_;
