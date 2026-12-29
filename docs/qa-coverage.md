@@ -4,6 +4,7 @@ Source of truth: `src\ui\*.cpp`, `src\setup\setup.cpp`, `src\tests\render\render
 Harnesses: `build\LightCleaner-render.exe --flows build\qa\flows` (15 flows, 123 steps, 123 PNG; one variant per step) and `--render build\qa\renders` (53 PNG lean, 212 PNG full light/dark x 96/144 matrix). Pure tests: `scripts\build.bat` -> `TEST_OK 4468 checks`.
 Status: **probado** = driven by a flow step (or pure test) asserting real state/handler; **falla** = known defect; **no cubrible** = windowless cannot drive it (modal HWND loop, native OS UI, real OS effects); **pendiente** = drivable/not yet covered.
 Counts: 114 rows — probado 72, falla 0, no cubrible 9, pendiente 33.
+Top-level startup alerts use `TaskDialogIndirect` (v1.7.8, ComCtl6 manifest) with MessageBoxW fallback; still `no cubrible` windowless.
 Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop, tray flyout HWND proc/foreground/capture dismiss/taskbar click, AppOptions loop, setup.exe/Uninstaller click-through, real scan/clean/delete, Task Scheduler, startup registry, uninstaller process, UAC, live window input, real optimize registry writes, shell handler deletion/backup, cache rebuild and Explorer restart, real debloat registry/service/task mutations, Appx removal/reinstall (winget), OneDrive uninstaller.
 
 ## Main window shell / navigation

@@ -3,6 +3,13 @@
 Extends global (`~/.config/opencode/AGENTS.md`) and workspace (`windows_tools/AGENTS.md`).
 Read `docs/agents/memory.md` first and update it at task close.
 
+## UI look (mandatory)
+
+**UI look**: read `windows_tools/UI-STANDARD.md` before any UI edit; it overrides older style wording.
+Known visual gaps (seen in screenshots; some captures were mid-edit: confirm in code, delete the line if already fixed, fix only when that view is in scope):
+- Settings on/off options are checkboxes: use toggles.
+- Nav selection: apply the standard fill + accent pill.
+
 ## Purpose and architecture
 
 - Portable Win32 C++17 cleaner with scheduler, startup manager, and uninstaller; owner-drawn
@@ -82,7 +89,7 @@ Read `docs/agents/memory.md` first and update it at task close.
   failure never escalates to permanent delete; registry deletion requires `.reg` backup
   first (if backup fails, skip delete); HKLM/HKCR/HKU/HKCC and machine-wide entries skipped
   without elevation; never kill processes automatically.
-- UI: never `MessageBoxW` in views; use themed `dialog_message`/`dialog_prompt`; paint only
+- UI: never `MessageBoxW` in views; dialogs per `UI-STANDARD.md` §5; paint only
   on canvas; call `relayout()` after changes; use `Theme`/`style_*` only; batch/group actions
   never show aggressive/Session confirmations, individual toggles do.
 - Optimize: never disable visual effects, animations or previews/thumbnails; behaviour/service

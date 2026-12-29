@@ -142,6 +142,22 @@ std::wstring parameters_from_command_line(const wchar_t* cmd)
     return std::wstring(p);
 }
 
+// Top-level startup/error alerts use the native Windows task dialog (Common
+// Controls 6.0), falling back to MessageBoxW only if it cannot be shown.
+void show_alert(const std::wstring& message, const std::wstring& title, bool warning = false)
+{
+    TASKDIALOGCONFIG cfg{};
+    cfg.cbSize = sizeof(cfg);
+    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+    cfg.pszWindowTitle = title.c_str();
+    cfg.pszMainIcon = warning ? TD_WARNING_ICON : TD_ERROR_ICON;
+    cfg.pszContent = message.c_str();
+    cfg.dwCommonButtons = TDCBF_OK_BUTTON;
+    if (FAILED(TaskDialogIndirect(&cfg, nullptr, nullptr, nullptr)))
+        MessageBoxW(nullptr, message.c_str(), title.c_str(),
+                    (warning ? MB_ICONWARNING : MB_ICONERROR) | MB_OK);
+}
+
 // Relaunches this production GUI process elevated via the standard UAC "runas"
 // verb, preserving the original arguments. Returns false after showing a clear
 // message when the user declines or elevation is unavailable.
@@ -149,8 +165,7 @@ bool relaunch_elevated(bool start_minimized, bool start_silent)
 {
     const std::wstring self = exe_path();
     if (self.empty()) {
-        MessageBoxW(nullptr, L"LightCleaner could not resolve its executable path.",
-                    L"LightCleaner", MB_ICONERROR | MB_OK);
+        show_alert(L"LightCleaner could not resolve its executable path.", L"LightCleaner");
         return false;
     }
     std::wstring params = parameters_from_command_line(GetCommandLineW());
@@ -174,7 +189,7 @@ bool relaunch_elevated(bool start_minimized, bool start_silent)
         } else {
             msg = L"LightCleaner could not start with administrator rights:\n\n" + format_win_error(err);
         }
-        MessageBoxW(nullptr, msg.c_str(), L"LightCleaner", MB_ICONWARNING | MB_OK);
+        show_alert(msg, L"LightCleaner", true);
         return false;
     }
     if (sei.hProcess)
@@ -247,9 +262,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     if (dev_mode) {
         // Refuse to run elevated in dev: the harness must never be elevated.
         if (is_user_elevated()) {
-            MessageBoxW(nullptr,
-                        L"LightCleaner DEV must not run elevated. Aborting.",
-                        L"LightCleaner DEV", MB_ICONERROR | MB_OK);
+            show_alert(L"LightCleaner DEV must not run elevated. Aborting.", L"LightCleaner DEV");
             return 1;
         }
         // Resolve the sandbox root (mandatory in dev).
@@ -260,10 +273,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         lc_set_dev_root(root);
         std::wstring canon_root = lc_dev_root();
         if (canon_root.empty()) {
-            MessageBoxW(nullptr,
-                        L"LightCleaner DEV could not resolve a valid sandbox root "
-                        L"(--dev-root). Aborting.",
-                        L"LightCleaner DEV", MB_ICONERROR | MB_OK);
+            show_alert(L"LightCleaner DEV could not resolve a valid sandbox root "
+                       L"(--dev-root). Aborting.",
+                       L"LightCleaner DEV");
             return 1;
         }
         ensure_directory(canon_root);
@@ -273,10 +285,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         const std::wstring expected = lc_data_root_path(appdata, true);
         const std::wstring roaming = appdata.empty() ? std::wstring() : storage_root();
         if (appdata.empty() || _wcsicmp(roaming.c_str(), expected.c_str()) != 0) {
-            MessageBoxW(nullptr,
-                        L"LightCleaner DEV could not resolve its isolated data folders. "
-                        L"Aborting instead of touching the installed app's data.",
-                        L"LightCleaner DEV", MB_ICONERROR | MB_OK);
+            show_alert(L"LightCleaner DEV could not resolve its isolated data folders. "
+                       L"Aborting instead of touching the installed app's data.",
+                       L"LightCleaner DEV");
             return 1;
         }
     }
@@ -320,11 +331,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     if (!dev_mode) {
         if (!is_user_elevated()) {
             if (relaunch_attempted) {
-                MessageBoxW(nullptr,
-                            L"LightCleaner still does not have administrator rights after the elevation "
-                            L"request.\n\nSign in with an administrator account or ask an administrator to "
-                            L"allow LightCleaner.",
-                            L"LightCleaner", MB_ICONERROR | MB_OK);
+                show_alert(L"LightCleaner still does not have administrator rights after the elevation "
+                           L"request.\n\nSign in with an administrator account or ask an administrator to "
+                           L"allow LightCleaner.",
+                           L"LightCleaner");
                 return 1;
             }
             std::wstring task_error;
@@ -358,10 +368,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     if (dev_mode && !mutex) {
         // Fail closed: a DEV instance whose isolated mutex cannot be created
         // must abort, never fall through toward the prod single-instance path.
-        MessageBoxW(nullptr,
-                    L"LightCleaner DEV could not create its single-instance mutex. "
-                    L"Aborting instead of risking the installed app's instance.",
-                    L"LightCleaner DEV", MB_ICONERROR | MB_OK);
+        show_alert(L"LightCleaner DEV could not create its single-instance mutex. "
+                   L"Aborting instead of risking the installed app's instance.",
+                   L"LightCleaner DEV");
         return 1;
     }
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -376,8 +385,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     }
 
     if (!text_init()) {
-        MessageBoxW(nullptr, L"LightCleaner could not initialize DirectWrite text rendering.", L"LightCleaner",
-                    MB_ICONERROR | MB_OK);
+        show_alert(L"LightCleaner could not initialize DirectWrite text rendering.", L"LightCleaner");
         if (mutex) {
             ReleaseMutex(mutex);
             CloseHandle(mutex);
@@ -394,7 +402,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
             app.shutdown();
         } else {
             std::wstring msg = L"LightCleaner could not start:\n\n" + error;
-            MessageBoxW(nullptr, msg.c_str(), L"LightCleaner", MB_ICONERROR | MB_OK);
+            show_alert(msg, L"LightCleaner");
             exit_code = 1;
         }
     }

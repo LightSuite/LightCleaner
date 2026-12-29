@@ -209,7 +209,7 @@ void paint_dialog(DialogState& st, HDC target, int w, int h)
         bool danger = ii == st.danger_button && !primary;
         bool cancel = !primary && !danger;
         COLORREF fill = primary ? st.theme.accent : danger ? st.theme.bad : st.theme.control;
-        COLORREF fg = (primary || danger) ? (primary ? st.theme.on_accent : RGB(255, 255, 255)) : st.theme.text;
+        COLORREF fg = (primary || danger) ? st.theme.on_accent : st.theme.text;
         COLORREF edge = cancel ? st.theme.border : fill;
         c.boxed(r.left, r.top, r.right, r.bottom, st.s(6), fill, edge);
         c.text(st.fonts.button, st.buttons[i], r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);

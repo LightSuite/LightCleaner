@@ -2194,7 +2194,7 @@ void MainWindow::paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonK
     case ButtonKind::Danger:
         fill = hovered ? blend_color(theme_.bad, theme_.text, 0.12) : theme_.bad;
         edge = fill;
-        fg = theme_.dark ? RGB(0, 0, 0) : RGB(255, 255, 255);
+        fg = theme_.on_accent;
         break;
     case ButtonKind::Link:
         if (hovered)
