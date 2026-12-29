@@ -77,6 +77,32 @@ void ScanPool::store_result(size_t rule_index, RuleScanResult&& result, size_t g
     results_[rule_index] = std::move(result);
 }
 
+void ScanPool::clear_results()
+{
+    std::lock_guard<std::mutex> lock(results_mutex_);
+    results_.clear();
+    retained_items_ = 0;
+}
+
+void ScanPool::reclaim_idle_workers()
+{
+    if (!started_)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stopping_ = true;
+    }
+    cv_.notify_all();
+    for (std::thread& t : threads_) {
+        if (t.joinable())
+            t.join();
+    }
+    threads_.clear();
+    started_ = false;
+    stopping_ = false;
+    stop_flag_.store(false);
+}
+
 void ScanPool::stop()
 {
     {
@@ -93,6 +119,7 @@ void ScanPool::stop()
     threads_.clear();
     hwnd_ = nullptr;
     started_ = false;
+    clear_results();
 }
 
 size_t ScanPool::begin_generation(const std::vector<std::wstring>& exclusions)

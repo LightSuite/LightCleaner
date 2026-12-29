@@ -58,7 +58,7 @@ std::wstring build_rule_expression(const Rule& rule)
         add_line(line);
     }
     add_line(L"section:" + to_lower_ascii(rule.section));
-    add_line(L"name:" + to_lower_ascii(rule.display_name));
+    add_line(L"name:" + to_lower_ascii(rule_label_text(rule)));
     if (!rule.warning.empty())
         add_line(L"warning:" + to_lower_ascii(rule.warning));
     return expr;
@@ -331,7 +331,7 @@ bool rule_looks_rebuildable(const Rule& rule)
 {
     if (rule.has_warning || !rule.warning.empty())
         return false;
-    std::wstring name = to_lower_ascii(rule.section + L" " + rule.display_name);
+    std::wstring name = to_lower_ascii(rule.section + L" " + rule_label_text(rule));
     static const wchar_t* const kRebuildablePhrases[] = {
         L"cache",        L"temporary",        L"temp files",    L"temp folder",
         L"logs",         L"log files",        L"log file",      L"crash reports",

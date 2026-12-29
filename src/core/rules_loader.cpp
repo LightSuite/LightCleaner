@@ -63,7 +63,6 @@ bool parse_file_key(const std::wstring& value, FileKey& out)
     if (dir.empty())
         return false;
     out.dir = dir;
-    out.raw = value;
     if (parts.size() > 1) {
         std::wstring pat_part = trim_ws(parts[1]);
         if (!pat_part.empty()) {
@@ -115,7 +114,6 @@ bool parse_reg_key(const std::wstring& value, RegKey& out)
     }
     if (out.path.empty())
         return false;
-    out.raw = value;
     return true;
 }
 
@@ -126,7 +124,6 @@ bool parse_exclude_key(const std::wstring& value, ExcludeKey& out)
         return false;
     std::wstring kind = to_lower_ascii(trim_ws(value.substr(0, first)));
     std::wstring rest = value.substr(first + 1);
-    out.raw = value;
     if (kind == L"reg") {
         out.kind = ExcludeKey::Kind::Reg;
         out.path = trim_ws(rest);
@@ -395,19 +392,18 @@ void parse_rules_document(const std::wstring& text, RuleSource source,
                           std::vector<Rule>& out, int* invalid_out,
                           std::vector<std::wstring>* warnings_out)
 {
-    IniDocument doc = parse_ini_text(text);
-    if (warnings_out)
-        warnings_out->insert(warnings_out->end(), doc.warnings.begin(), doc.warnings.end());
-
     const bool builtin = source == RuleSource::Builtin;
     const bool custom = source == RuleSource::Custom;
     const bool trust_basic = builtin || custom;
 
-    for (const IniEntry& entry : doc.entries) {
+    parse_ini_text_stream(
+        text,
+        [&](IniEntry&& entry) {
         Rule rule;
         rule.source = source;
         rule.section = ini_strip_winapp_suffix(entry.name);
-        rule.display_name = rule.section.empty() ? entry.name : rule.section;
+        if (builtin || custom)
+            rule.display_name = rule.section.empty() ? entry.name : rule.section;
 
         std::wstring explicit_id;
         std::wstring description;
@@ -550,7 +546,7 @@ void parse_rules_document(const std::wstring& text, RuleSource source,
         if (!rule.has_actions()) {
             if (invalid_out)
                 ++(*invalid_out);
-            continue;
+            return;
         }
 
         if (has_explicit_category) {
@@ -575,7 +571,8 @@ void parse_rules_document(const std::wstring& text, RuleSource source,
         }
 
         out.push_back(std::move(rule));
-    }
+        },
+        nullptr, nullptr, warnings_out);
 }
 
 RulesLoadResult load_all_rules(const std::wstring& builtin_text,
@@ -589,6 +586,8 @@ RulesLoadResult load_all_rules(const std::wstring& builtin_text,
     std::vector<Rule> winapp2_rules;
     std::vector<Rule> custom_rules;
     std::vector<Rule> winapp3_rules;
+    builtin_rules.reserve(64);
+    winapp2_rules.reserve(4200);
 
     if (!builtin_text.empty()) {
         int invalid = 0;
@@ -630,6 +629,10 @@ RulesLoadResult load_all_rules(const std::wstring& builtin_text,
     }
 
     std::unordered_set<std::wstring> seen_sections;
+    seen_sections.reserve(builtin_rules.size() + winapp2_rules.size() + custom_rules.size() +
+                          winapp3_rules.size());
+    result.rules.reserve(builtin_rules.size() + winapp2_rules.size() + custom_rules.size() +
+                         winapp3_rules.size());
     auto merge_source = [&](std::vector<Rule>& source_rules) {
         for (Rule& rule : source_rules) {
             std::wstring key = to_lower_ascii(rule.section);

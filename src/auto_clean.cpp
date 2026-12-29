@@ -111,7 +111,7 @@ int run_profile_clean(AppModel& model, const ScheduleProfile& profile, bool quie
         }
         CleanReportRule crr;
         crr.rule_id = job.rule.id;
-        crr.name = job.rule.display_name;
+        crr.name = rule_label_text(job.rule);
         crr.bytes = rr.bytes;
         crr.cleaned = rr.cleaned;
         crr.skipped = rr.skipped;

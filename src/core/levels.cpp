@@ -156,7 +156,9 @@ std::wstring derive_external_app_name(const Rule& rule)
     std::wstring group = strip_browser_suffix(rule.group);
     if (!group.empty() && !is_generic_group(group))
         return group;
-    std::wstring name = rule.display_name.empty() ? rule.section : rule.display_name;
+    std::wstring name = rule_label_text(rule);
+    if (name.empty())
+        name = rule.section;
     size_t dash = name.find(L" - ");
     if (dash != std::wstring::npos)
         name = name.substr(0, dash);
@@ -174,7 +176,7 @@ const CuratedApp* match_curated(const Rule& rule)
     // Windows app bucket instead of becoming dozens of one-rule apps.
     if (rule.category == L"Windows")
         return curated_by_key(L"windows");
-    std::wstring hay = lower_ascii(rule.section + L" " + rule.display_name + L" " + rule.group);
+    std::wstring hay = lower_ascii(rule.section + L" " + rule_label_text(rule) + L" " + rule.group);
     for (const CuratedApp& app : kCurated) {
         if (wcscmp(app.key, L"windows") == 0)
             continue;
@@ -214,6 +216,10 @@ void apply_app_groups(std::vector<Rule>& rules)
     for (Rule& rule : rules) {
         rule.app_key.clear();
         rule.app_name.clear();
+        // Undetected entries never appear in app groups; skip the derived
+        // name/slug allocations for thousands of inactive Winapp2 rows.
+        if (!rule.detected)
+            continue;
         if (rule.source == RuleSource::Builtin) {
             std::wstring id = rule.id;
             size_t colon = id.find(L':');

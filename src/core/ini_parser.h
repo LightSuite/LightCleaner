@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,6 +24,15 @@ struct IniDocument {
 // lines, ';' or '#' comment lines, key lines without '=' are ignored with a
 // warning. Key names are trimmed and upper-cased.
 IniDocument parse_ini_text(const std::wstring& text);
+
+// Streaming parser used by the rule loader: parses the document without
+// materializing every section at once and hands each finished entry to
+// on_entry. Version/declared-entry headers and warnings match parse_ini_text.
+void parse_ini_text_stream(const std::wstring& text,
+                           const std::function<void(IniEntry&&)>& on_entry,
+                           int* version_out = nullptr,
+                           int* declared_entries_out = nullptr,
+                           std::vector<std::wstring>* warnings_out = nullptr);
 
 // True when the section name looks like a Winapp2 entry ("Name *" suffix).
 bool ini_name_has_winapp_suffix(const std::wstring& name);

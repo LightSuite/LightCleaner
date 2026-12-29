@@ -803,6 +803,12 @@ void ScanPool::start(HWND notify_hwnd, int threads)
     (void)threads;
 }
 void ScanPool::stop() {}
+void ScanPool::clear_results()
+{
+    std::lock_guard<std::mutex> lk(g_pool.m);
+    g_pool.results.clear();
+}
+void ScanPool::reclaim_idle_workers() {}
 size_t ScanPool::begin_generation(const std::vector<std::wstring>& exclusions)
 {
     std::lock_guard<std::mutex> lk(g_pool.m);
@@ -3336,6 +3342,19 @@ static bool ux_flow_jump_navigation(UxCtx& ux)
     const bool no_stuck = !w.std_drag_scroll_ && !w.expert_drag_scroll_ && w.focus_==MainWindow::FocusNone;
     ux_check(ux, flow, n, "sidebar-hit-all-pages", all_nav_ok, "pages=9");
     ux_check(ux, flow, n, "no-stuck-state", no_stuck, "drag/focus clear");
+    // View caches are released when leaving their pages (reloaded on entry).
+    const bool caches_released = w.opt_applied_.empty() && w.deb_status_.empty() &&
+                                 w.startup_entries_.empty() && w.programs_.empty() &&
+                                 w.sched_tasks_.empty() &&
+                                 (w.scan_results_.empty() || w.scanning_);
+    ux_check(ux, flow, n, "view-caches-released", caches_released,
+             std::string("opt=") + std::to_string(w.opt_applied_.size()) +
+                 " deb=" + std::to_string(w.deb_status_.size()) +
+                 " startup=" + std::to_string(w.startup_entries_.size()) +
+                 " programs=" + std::to_string(w.programs_.size()) +
+                 " sched=" + std::to_string(w.sched_tasks_.size()) +
+                 " scan=" + std::to_string(w.scan_results_.size()) +
+                 " scanning=" + (w.scanning_ ? "1" : "0"));
     return true;
 }
 

@@ -106,7 +106,7 @@ void app_options_paint(AppOptionsState& st, HDC dc, int w, int h)
                 badge_w += st.owner->badge_width(c, L"Admin") + st.s(6);
             right -= badge_w + st.s(8);
         }
-        c.text(st.fonts.body, rule.display_name, RECT{ box.right + st.s(10), y, std::max(static_cast<int>(box.right) + st.s(30), right), y + row_h },
+        c.text(st.fonts.body, rule_label_text(rule), RECT{ box.right + st.s(10), y, std::max(static_cast<int>(box.right) + st.s(30), right), y + row_h },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, st.theme.text);
     }
     if (n == 0)
@@ -292,7 +292,7 @@ void MainWindow::open_app_options_dialog(size_t group_index)
         const Rule& rb = model_.rules[b];
         if (ra.risk != rb.risk)
             return static_cast<int>(ra.risk) < static_cast<int>(rb.risk);
-        return ra.display_name < rb.display_name;
+        return rule_label_text(ra) < rule_label_text(rb);
     });
 
 #ifdef LIGHTCLEANER_UX_HARNESS

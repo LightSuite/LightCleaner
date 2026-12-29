@@ -97,6 +97,20 @@ void test_ini_parser()
     }
     CHECK(!doc.warnings.empty());
 
+    // Streaming parser produces the same document shape/warnings.
+    std::vector<IniEntry> streamed;
+    int s_version = 0, s_declared = 0;
+    std::vector<std::wstring> s_warnings;
+    parse_ini_text_stream(
+        text, [&](IniEntry&& e) { streamed.push_back(std::move(e)); }, &s_version, &s_declared,
+        &s_warnings);
+    CHECK(s_version == doc.version);
+    CHECK(s_declared == doc.declared_entries);
+    CHECK(streamed.size() == doc.entries.size());
+    CHECK(s_warnings.size() == doc.warnings.size());
+    if (streamed.size() == 2)
+        CHECK(streamed[1].name == L"Beta" && streamed[1].key_values.size() == 2);
+
     CHECK(ini_name_has_winapp_suffix(L"Name *"));
     CHECK(!ini_name_has_winapp_suffix(L"Name"));
     CHECK(ini_strip_winapp_suffix(L"Name *") == L"Name");
@@ -308,6 +322,15 @@ void test_rules_parsing()
         if (r.detects.size() == 1) {
             CHECK(!r.detects[0].is_file);
             CHECK(r.detects[0].target == L"HKCU\\Software\\NoSuchKeyLightCleaner");
+        }
+        // External rules skip duplicated display_name/raw strings but keep the
+        // same user-visible labels through the pure helpers.
+        CHECK(r.display_name.empty());
+        CHECK(rule_label_text(r) == L"Ext App");
+        CHECK(r.file_keys.size() == 1);
+        if (r.file_keys.size() == 1) {
+            CHECK(r.file_keys[0].raw.empty());
+            CHECK(file_key_text(r.file_keys[0]) == L"%AppData%\\ExtApp\\Cache|*|RECURSE");
         }
     }
 

@@ -31,9 +31,10 @@ std::wstring lower_u(const std::wstring& s)
 
 void MainWindow::uninstall_refresh()
 {
-    std::wstring keep_id;
+    std::wstring keep_id = uninst_keep_id_;
     if (uninst_selected_ >= 0 && uninst_selected_ < static_cast<int>(programs_.size()))
         keep_id = programs_[static_cast<size_t>(uninst_selected_)].id;
+    uninst_keep_id_.clear();
     programs_ = enumerate_installed_programs();
     program_index_by_id_.clear();
     for (size_t i = 0; i < programs_.size(); ++i)

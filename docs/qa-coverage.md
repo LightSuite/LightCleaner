@@ -11,7 +11,7 @@ Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop
 
 | Control / surface | Code | Status | Evidence / gap |
 |---|---|---|---|
-| Sidebar 9 nav items (Clean, Boost, Optimize, Debloat, Schedule, Startup, Uninstaller, Exclusions, Settings) | `main_window.cpp` `kNavCount`, hit/paint/switch_page, `nav_version=4` migration | probado | `nav-jump 02,04` (pages=9), `nav-jump 03` (selection preserved), `boost 01`, `optimize 01`, `debloat 01` |
+| Sidebar 9 nav items (Clean, Boost, Optimize, Debloat, Schedule, Startup, Uninstaller, Exclusions, Settings) | `main_window.cpp` `kNavCount`, hit/paint/switch_page, `nav_version=4` migration | probado | `nav-jump 02,04` (pages=9), `nav-jump 03` (selection preserved), `nav-jump 06` (view caches released on leave), `boost 01`, `optimize 01`, `debloat 01` |
 | Page title/subtitle + relayout at min size | `main_window.cpp:915-1183`, `:1854` | probado | every flow asserts page/title; renders `*-min` |
 | Window min size / DPI change / theme change | `main_window.cpp:651,889,907` | pendiente | renders cover DPI variants; live `WM_DPICHANGED`/`WM_SETTINGCHANGE` not driven |
 | Close to tray vs quit (`tray_on_close`) | `main_window.cpp:744-750` | pendiente | toggle covered (`settings 06`); actual WM_CLOSE branch not driven |

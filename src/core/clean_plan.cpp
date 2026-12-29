@@ -364,14 +364,14 @@ std::vector<std::wstring> validate_rule_targets(const Rule& rule)
         std::wstring canonical = replace_wildcards(canonicalize_path(expanded));
         std::wstring reason = delete_target_block_reason(canonical, rule.allow_shallow, rule.allow_system);
         if (!reason.empty()) {
-            std::wstring label = fk.raw.empty() ? fk.dir : fk.raw;
+            std::wstring label = file_key_text(fk);
             problems.push_back(label + L": " + reason);
         }
     }
     for (const RegKey& rk : rule.reg_keys) {
         std::wstring reason = registry_target_block_reason(rk.path);
         if (!reason.empty()) {
-            std::wstring label = rk.raw.empty() ? rk.path : rk.raw;
+            std::wstring label = reg_key_text(rk);
             problems.push_back(label + L": " + reason);
         }
     }

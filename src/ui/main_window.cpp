@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cwchar>
 #include <functional>
+#include <malloc.h>
 #include <thread>
 
 #include <windowsx.h>
@@ -14,6 +15,7 @@
 #include "../core/schedule.h"
 #include "../core/session_guard.h"
 #include "../core/ui_scale.h"
+#include "../platform/debloat.h"
 #include "../platform/lightlink.h"
 #include "../platform/process_state.h"
 #include "../platform/shell_integration.h"
@@ -823,13 +825,19 @@ bool MainWindow::on_create(HINSTANCE instance)
 
     rebuild_fonts();
     refresh_enabled_set();
-    rebuild_clean_lists();
     if (model_.first_run)
         model_.save_settings();
-    startup_refresh();
-    uninstall_refresh();
-    schedule_select(0);
-    schedule_refresh_tasks();
+    if (page_ == PageClean) {
+        rebuild_clean_lists();
+    }
+    if (page_ == PageSchedule) {
+        schedule_select(0);
+        schedule_refresh_tasks();
+    } else if (page_ == PageStartup) {
+        startup_refresh();
+    } else if (page_ == PageUninstaller) {
+        uninstall_refresh();
+    }
 
     int threads = static_cast<int>(std::thread::hardware_concurrency());
     if (threads < 2)
@@ -883,6 +891,7 @@ void MainWindow::on_destroy()
         tray_.remove();
         tray_added_ = false;
     }
+    debloat_clear_appx_cache();
     if (icon_big_) {
         DestroyIcon(icon_big_);
         icon_big_ = nullptr;
@@ -1453,6 +1462,8 @@ void MainWindow::switch_page(int page)
 {
     if (page == page_)
         return;
+    const int leaving = page_;
+    release_page_caches(leaving, page);
     page_ = page;
     focus_ = FocusNone;
     model_.settings.last_page = page;
@@ -1506,6 +1517,94 @@ void MainWindow::refresh_enabled_set()
     enabled_set_.clear();
     for (const std::wstring& id : model_.settings.enabled_rule_ids)
         enabled_set_.insert(id);
+}
+
+void MainWindow::release_scan_caches()
+{
+    if (scanning_ || cleaning_)
+        return;
+    scan_results_.clear();
+    scan_result_valid_.clear();
+    scan_requested_.clear();
+    scan_run_indices_.clear();
+    scan_run_seen_.clear();
+    pool_.clear_results();
+    boost_rules_cache_.clear();
+    boost_rules_valid_ = false;
+    boost_bytes_valid_ = false;
+    totals_dirty_ = true;
+}
+
+void MainWindow::release_page_caches(int leaving_page, int entering_page)
+{
+    const bool scan_pages = entering_page == PageClean || entering_page == PageBoost;
+    switch (leaving_page) {
+    case PageClean:
+        std_groups_.clear();
+        std_flat_.clear();
+        expert_rows_.clear();
+        expert_key_rules_.clear();
+        if (!scan_pages)
+            release_scan_caches();
+        break;
+    case PageBoost:
+        if (!scan_pages)
+            release_scan_caches();
+        break;
+    case PageOptimize:
+        if (!opt_apply_active_) {
+            opt_applied_.clear();
+            opt_at_default_.clear();
+            opt_saved_.clear();
+            opt_safe_staged_.clear();
+            opt_apply_failures_.clear();
+            opt_apply_queue_.clear();
+            opt_apply_current_.clear();
+            opt_apply_last_error_.clear();
+        }
+        break;
+    case PageDebloat:
+        if (!deb_apply_active_) {
+            deb_status_.clear();
+            deb_available_.clear();
+            deb_at_default_.clear();
+            deb_saved_.clear();
+            deb_safe_staged_.clear();
+            deb_apply_failures_.clear();
+            deb_apply_queue_.clear();
+            deb_apply_current_.clear();
+            deb_apply_last_error_.clear();
+            debloat_clear_appx_cache();
+        }
+        break;
+    case PageSchedule:
+        sched_tasks_.clear();
+        break;
+    case PageStartup:
+        if (startup_selected_ >= 0 &&
+            startup_selected_ < static_cast<int>(startup_entries_.size()))
+            startup_keep_id_ = startup_entries_[static_cast<size_t>(startup_selected_)].id;
+        startup_entries_.clear();
+        startup_selected_ = -1;
+        break;
+    case PageUninstaller:
+        if (uninst_task_stage_ == 0) {
+            if (uninst_selected_ >= 0 &&
+                uninst_selected_ < static_cast<int>(programs_.size()))
+                uninst_keep_id_ = programs_[static_cast<size_t>(uninst_selected_)].id;
+            programs_.clear();
+            program_view_.clear();
+            program_index_by_id_.clear();
+            leftovers_.clear();
+            uninst_shared_.reset();
+            uninst_show_leftovers_ = false;
+        }
+        break;
+    default:
+        break;
+    }
+    if (leaving_page != PageClean && leaving_page != PageBoost)
+        _heapmin();
 }
 
 void MainWindow::rebuild_clean_lists()
@@ -1780,7 +1879,10 @@ void MainWindow::on_char(wchar_t ch)
 void MainWindow::on_timer(UINT_PTR id)
 {
     if (id == 1) {
-        refresh_process_snapshot();
+        // The running-app snapshot is only consumed by the Boost view; other
+        // pages refresh it lazily when needed (clean dialog/tray panel/LightLink).
+        if (page_ == PageBoost)
+            refresh_process_snapshot();
         poll_link_commands();
         publish_link_state();
         caret_on_ = !caret_on_;
@@ -1928,6 +2030,7 @@ void MainWindow::refresh_link_boost_temp(bool force)
     const ULONGLONG tick_now = GetTickCount64();
     if (!force && link_boost_temp_tick_ != 0 && tick_now - link_boost_temp_tick_ < 5000)
         return;
+    refresh_process_snapshot();
     if (safe_boost_scan_ready()) {
         link_boost_temp_ = static_cast<long long>(safe_boost_bytes());
         link_boost_temp_tick_ = tick_now;
@@ -2012,6 +2115,7 @@ void MainWindow::on_link_command(const char* cmd, const char* arg)
 
 void MainWindow::show_tray_menu(POINT screen_pt)
 {
+    refresh_process_snapshot();
     std::vector<std::wstring> profile_names;
     for (const ScheduleProfile& p : model_.settings.profiles)
         profile_names.push_back(p.name);

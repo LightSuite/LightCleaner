@@ -143,7 +143,7 @@ void MainWindow::build_expert_rows()
         if (!model_.settings.show_undetected && !rule.detected)
             continue;
         if (filtering) {
-            std::wstring hay = lower_str(rule.display_name + L" " + rule.group + L" " + rule.category + L" " +
+            std::wstring hay = lower_str(rule_label_text(rule) + L" " + rule.group + L" " + rule.category + L" " +
                                          rule.id + L" " + rule.app_name + L" " + rule_source_key(rule.source) + L" " +
                                          rule.warning);
             bool all = true;
@@ -222,12 +222,12 @@ void MainWindow::build_expert_rows()
                 continue;
             std::vector<size_t> idx = gp.second;
             std::sort(idx.begin(), idx.end(), [this](size_t a, size_t b) {
-                return lower_str(model_.rules[a].display_name) < lower_str(model_.rules[b].display_name);
+                return lower_str(rule_label_text(model_.rules[a])) < lower_str(rule_label_text(model_.rules[b]));
             });
             for (size_t ri : idx) {
                 ExpertRow rr;
                 rr.kind = ExpertRow::RuleRow;
-                rr.label = model_.rules[ri].display_name;
+                rr.label = rule_label_text(model_.rules[ri]);
                 rr.rule_index = ri;
                 rr.depth = 2;
                 expert_rows_.push_back(rr);
@@ -397,7 +397,7 @@ bool MainWindow::confirm_session_rules(const Rule& rule, const std::wstring& tit
         return true;
     std::wstring msg = session_guard_warning_text(rule);
     msg += L"\n\n";
-    msg += rule.display_name;
+    msg += rule_label_text(rule);
     if (rule.has_warning && !rule.warning.empty()) {
         msg += L"\n";
         msg += rule.warning;
@@ -412,7 +412,7 @@ bool MainWindow::confirm_aggressive_rule(const Rule& rule)
     if (model_.settings.suppress_alerts)
         return true;
     std::wstring msg = L"Aggressive rules can remove settings or user content that the app cannot rebuild.\n\n";
-    msg += rule.display_name;
+    msg += rule_label_text(rule);
     if (!rule.warning.empty()) {
         msg += L"\n";
         msg += rule.warning;
@@ -715,14 +715,23 @@ void MainWindow::on_scan_update(size_t generation, long long rule_index)
             }
             if (scan_done_count_ >= scan_total_count_) {
                 scanning_ = false;
+                bool will_clean = false;
                 if (clean_after_scan_) {
                     clean_after_scan_ = false;
+                    will_clean = true;
                     start_clean();
                 } else if (boost_after_scan_) {
                     boost_after_scan_ = false;
                     active_mode_ = L"boost";
+                    will_clean = true;
                     start_clean();
                 }
+                // Workers and the pool's duplicate result copy are no longer
+                // needed once every rule in the run reported back.
+                pool_.clear_results();
+                pool_.reclaim_idle_workers();
+                if (!will_clean && page_ != PageClean && page_ != PageBoost)
+                    release_scan_caches();
             }
         }
     }
@@ -823,6 +832,7 @@ void MainWindow::start_clean()
     // Manual cleaning: offer to close running apps that hold selected targets
     // (schedules/auto-clean and one-click Boost never close anything).
     if (!lc_dev_mode() && !schedule_mode && active_mode_ != L"boost") {
+        refresh_process_snapshot();
         std::vector<AppProcess> apps;
         for (const Job& job : jobs) {
             for (const AppProcess& app : app_processes_for_rule(job.rule)) {
@@ -886,7 +896,7 @@ void MainWindow::start_clean()
                 break;
             {
                 std::lock_guard<std::mutex> lock(shared->name_mutex);
-                shared->current_name = jobs[static_cast<size_t>(i)].rule.display_name;
+                shared->current_name = rule_label_text(jobs[static_cast<size_t>(i)].rule);
             }
             shared->current.store(i + 1);
             RuleCleanResult rr;
@@ -899,7 +909,7 @@ void MainWindow::start_clean()
             }
             CleanReportRule crr;
             crr.rule_id = jobs[static_cast<size_t>(i)].rule.id;
-            crr.name = jobs[static_cast<size_t>(i)].rule.display_name;
+            crr.name = rule_label_text(jobs[static_cast<size_t>(i)].rule);
             crr.bytes = rr.bytes;
             crr.cleaned = rr.cleaned;
             crr.skipped = rr.skipped;
@@ -973,10 +983,10 @@ void MainWindow::finish_clean()
         schedule_refresh_tasks();
     }
     active_mode_ = L"manual";
-    // Scanned items are gone now; force a fresh analysis before the next clean.
-    std::fill(scan_result_valid_.begin(), scan_result_valid_.end(), false);
-    std::fill(scan_requested_.begin(), scan_requested_.end(), false);
-    totals_dirty_ = true; global_level_dirty_ = true; group_levels_dirty_ = true;
+    // Scanned items are gone now; release the scan caches and force a fresh
+    // analysis before the next clean.
+    release_scan_caches();
+    global_level_dirty_ = true; group_levels_dirty_ = true;
     boost_bytes_valid_ = false;
     if (was_boost)
         set_status(boost_status_);
@@ -1601,7 +1611,7 @@ void MainWindow::paint_clean_details(Canvas& c)
 
     // Title + badges.
     paint_risk_badge(c, x1, card.top + pad + s(10), rule);
-    c.text(fonts_.body_strong, rule.display_name, RECT{ x0, card.top + pad, x1 - s(20), card.top + pad + rule_h },
+    c.text(fonts_.body_strong, rule_label_text(rule), RECT{ x0, card.top + pad, x1 - s(20), card.top + pad + rule_h },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
 
     int y = card.top + pad + rule_h + s(2);

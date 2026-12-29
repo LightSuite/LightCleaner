@@ -79,9 +79,27 @@ int parse_number(const std::wstring& text, size_t start)
 
 } // namespace
 
-IniDocument parse_ini_text(const std::wstring& text)
+void parse_ini_text_stream(const std::wstring& text,
+                           const std::function<void(IniEntry&&)>& on_entry,
+                           int* version_out,
+                           int* declared_entries_out,
+                           std::vector<std::wstring>* warnings_out)
 {
-    IniDocument doc;
+    int version = 0;
+    int declared_entries = 0;
+    bool have_section = false;
+    IniEntry current;
+    auto warn = [&](std::wstring&& message) {
+        if (warnings_out)
+            warnings_out->push_back(std::move(message));
+    };
+    auto flush = [&]() {
+        if (have_section)
+            on_entry(std::move(current));
+        current = IniEntry{};
+        have_section = false;
+    };
+
     // Parse in place over the caller's text (winapp2.ini is ~1.8 MB): only a
     // BOM offset is skipped, never a full copy.
     std::wstring::size_type start = (!text.empty() && text[0] == 0xFEFF) ? 1 : 0;
@@ -100,16 +118,16 @@ IniDocument parse_ini_text(const std::wstring& text)
             continue;
 
         if (trimmed[0] == L';' || trimmed[0] == L'#') {
-            if (doc.entries.empty()) {
+            if (!have_section) {
                 std::wstring body = trim_ascii(trimmed.substr(1));
-                if (doc.version == 0 && starts_with_ci(body, L"version:")) {
+                if (version == 0 && starts_with_ci(body, L"version:")) {
                     int v = parse_number(body, 8);
                     if (v > 0)
-                        doc.version = v;
-                } else if (doc.declared_entries == 0 && starts_with_ci(body, L"# of entries:")) {
+                        version = v;
+                } else if (declared_entries == 0 && starts_with_ci(body, L"# of entries:")) {
                     int n = parse_number(body, 13);
                     if (n > 0)
-                        doc.declared_entries = n;
+                        declared_entries = n;
                 }
             }
             continue;
@@ -117,43 +135,57 @@ IniDocument parse_ini_text(const std::wstring& text)
 
         if (trimmed[0] == L'[') {
             if (trimmed.back() != L']' || trimmed.size() < 3) {
-                doc.warnings.push_back(L"line " + std::to_wstring(line_no) +
-                                       L": malformed section header ignored");
+                warn(L"line " + std::to_wstring(line_no) +
+                     L": malformed section header ignored");
                 continue;
             }
             std::wstring name = trim_ascii(trimmed.substr(1, trimmed.size() - 2));
             if (name.empty()) {
-                doc.warnings.push_back(L"line " + std::to_wstring(line_no) +
-                                       L": empty section name ignored");
+                warn(L"line " + std::to_wstring(line_no) +
+                     L": empty section name ignored");
                 continue;
             }
-            IniEntry entry;
-            entry.name = name;
-            entry.line_number = line_no;
-            doc.entries.push_back(std::move(entry));
+            flush();
+            current.name = std::move(name);
+            current.line_number = line_no;
+            have_section = true;
             continue;
         }
 
         std::wstring::size_type eq = trimmed.find(L'=');
         if (eq == std::wstring::npos) {
-            doc.warnings.push_back(L"line " + std::to_wstring(line_no) +
-                                   L": malformed line without '=' ignored");
+            warn(L"line " + std::to_wstring(line_no) +
+                 L": malformed line without '=' ignored");
             continue;
         }
         std::wstring key = trim_ascii(trimmed.substr(0, eq));
         if (key.empty()) {
-            doc.warnings.push_back(L"line " + std::to_wstring(line_no) +
-                                   L": empty key ignored");
+            warn(L"line " + std::to_wstring(line_no) +
+                 L": empty key ignored");
             continue;
         }
-        if (doc.entries.empty()) {
-            doc.warnings.push_back(L"line " + std::to_wstring(line_no) +
-                                   L": key outside any section ignored");
+        if (!have_section) {
+            warn(L"line " + std::to_wstring(line_no) +
+                 L": key outside any section ignored");
             continue;
         }
         std::wstring value = trim_ascii(trimmed.substr(eq + 1));
-        doc.entries.back().key_values.emplace_back(upper_ascii_str(key), value);
+        current.key_values.emplace_back(upper_ascii_str(key), value);
     }
+    flush();
+    if (version_out)
+        *version_out = version;
+    if (declared_entries_out)
+        *declared_entries_out = declared_entries;
+}
+
+IniDocument parse_ini_text(const std::wstring& text)
+{
+    IniDocument doc;
+    parse_ini_text_stream(
+        text,
+        [&](IniEntry&& entry) { doc.entries.push_back(std::move(entry)); },
+        &doc.version, &doc.declared_entries, &doc.warnings);
     return doc;
 }
 

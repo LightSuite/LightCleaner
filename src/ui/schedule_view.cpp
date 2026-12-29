@@ -40,6 +40,10 @@ void MainWindow::schedule_select(int index)
 
 void MainWindow::schedule_refresh_tasks()
 {
+    if (page_ != PageSchedule) {
+        sched_tasks_.clear();
+        return;
+    }
     sched_tasks_.assign(model_.settings.profiles.size(), TaskInfo{});
     for (size_t i = 0; i < model_.settings.profiles.size(); ++i) {
         TaskInfo info;

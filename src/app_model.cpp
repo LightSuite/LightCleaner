@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <malloc.h>
 
 #include "app_version.h"
 #include "core/session_guard.h"
@@ -79,6 +80,10 @@ bool AppModel::load(std::wstring& error)
     sources.winapp3_loaded = file_exists(sources.winapp3_path);
 
     meta = load_all_rules(builtin_text, winapp2_text, sources.custom_path, sources.winapp3_path);
+    builtin_text.clear();
+    builtin_text.shrink_to_fit();
+    winapp2_text.clear();
+    winapp2_text.shrink_to_fit();
     rules = std::move(meta.rules);
     sources.custom_entries = meta.custom_entries;
     sources.winapp3_entries = meta.winapp3_entries;
@@ -95,6 +100,7 @@ bool AppModel::load(std::wstring& error)
         settings.autostart = startup_self_is_enabled(exe);
     }
     ensure_valid_selection();
+    _heapmin();
     return true;
 }
 
@@ -107,11 +113,16 @@ void AppModel::reload_rules()
     sources.custom_loaded = file_exists(sources.custom_path);
     sources.winapp3_loaded = file_exists(sources.winapp3_path);
     meta = load_all_rules(builtin_text, winapp2_text, sources.custom_path, sources.winapp3_path);
+    builtin_text.clear();
+    builtin_text.shrink_to_fit();
+    winapp2_text.clear();
+    winapp2_text.shrink_to_fit();
     rules = std::move(meta.rules);
     sources.custom_entries = meta.custom_entries;
     sources.winapp3_entries = meta.winapp3_entries;
     apply_app_groups(rules);
     ensure_valid_selection();
+    _heapmin();
 }
 
 std::vector<AppGroup> AppModel::standard_groups() const
@@ -231,7 +242,7 @@ bool write_analyze_json(const AppModel& model, const std::vector<size_t>& indice
         total_files += result.file_count;
         total_regs += result.reg_count;
         json += "    {\"id\": \"" + json_escape(rule.id) + "\", \"name\": \"" +
-                json_escape(rule.display_name) + "\", \"risk\": \"" +
+                json_escape(rule_label_text(rule)) + "\", \"risk\": \"" +
                 std::string(wide_to_utf8(risk_class_key(rule.risk))) +
                 "\", \"bytes\": " + std::to_string(result.bytes) + ", \"files\": " +
                 std::to_string(result.file_count) + ", \"registry\": " +

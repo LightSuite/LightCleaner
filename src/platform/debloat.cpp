@@ -669,6 +669,13 @@ bool needs_admin(const DebloatTweak& tweak)
 
 } // namespace
 
+void debloat_clear_appx_cache()
+{
+    g_appx_cache.clear();
+    g_appx_cache_valid = false;
+    g_appx_cache_tick = 0;
+}
+
 void debloat_state_load(std::vector<DebloatSavedTweak>& out)
 {
     out.clear();

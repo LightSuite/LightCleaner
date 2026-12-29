@@ -281,6 +281,8 @@ public:
     void persist_settings();
     void refresh_enabled_set();
     void rebuild_clean_lists();
+    void release_page_caches(int leaving_page, int entering_page);
+    void release_scan_caches();
     void draw_frame(Canvas& c);
     void draw_sidebar(Canvas& c);
     void draw_header(Canvas& c);
@@ -643,6 +645,7 @@ public:
 
     // startup page state
     std::vector<StartupEntry> startup_entries_;
+    std::wstring startup_keep_id_;
     int startup_selected_ = -1;
     int startup_scroll_ = 0;
     std::wstring startup_status_;
@@ -651,6 +654,7 @@ public:
     std::vector<InstalledProgram> programs_;
     std::vector<size_t> program_view_;
     std::unordered_map<std::wstring, int> program_index_by_id_;
+    std::wstring uninst_keep_id_;
     int uninst_selected_ = -1;
     int uninst_scroll_ = 0;
     TextEdit uninst_search_edit_;

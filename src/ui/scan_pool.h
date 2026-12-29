@@ -35,6 +35,11 @@ public:
     // the first begin_generation()/enqueue() so an idle app holds no threads.
     void start(HWND notify_hwnd, int threads);
     void stop();
+    // Drops retained per-rule results/items (keeps the notify window).
+    void clear_results();
+    // Joins idle workers after a completed scan while keeping hwnd_/config so
+    // the next scan can respawn them lazily.
+    void reclaim_idle_workers();
 
     // Starts a new generation: clears previous results and applies exclusions.
     size_t begin_generation(const std::vector<std::wstring>& exclusions);

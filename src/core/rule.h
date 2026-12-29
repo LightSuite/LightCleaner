@@ -95,6 +95,47 @@ struct DetectKey {
     std::wstring target;
 };
 
+// Human-readable original key expression for details/validation labels.
+// Parsed rules no longer retain a duplicate copy of every key value.
+inline std::wstring file_key_text(const FileKey& fk)
+{
+    if (!fk.raw.empty())
+        return fk.raw;
+    std::wstring text = fk.dir + L"|";
+    for (size_t i = 0; i < fk.patterns.size(); ++i) {
+        if (i)
+            text += L";";
+        text += fk.patterns[i];
+    }
+    if (fk.remove_self)
+        text += L"|REMOVESELF";
+    else if (fk.recurse)
+        text += L"|RECURSE";
+    return text;
+}
+
+inline std::wstring reg_key_text(const RegKey& rk)
+{
+    if (!rk.raw.empty())
+        return rk.raw;
+    if (rk.value_only && !rk.value.empty())
+        return rk.path + L"|" + rk.value;
+    return rk.path;
+}
+
+inline std::wstring exclude_key_text(const ExcludeKey& ex)
+{
+    if (!ex.raw.empty())
+        return ex.raw;
+    const wchar_t* kind = ex.kind == ExcludeKey::Kind::File
+                              ? L"FILE"
+                              : (ex.kind == ExcludeKey::Kind::Path ? L"PATH" : L"REG");
+    std::wstring text = std::wstring(kind) + L"|" + ex.path;
+    if (ex.kind != ExcludeKey::Kind::Reg)
+        text += L"|" + ex.pattern;
+    return text;
+}
+
 struct Rule {
     std::wstring id;          // "<source>:<section>" (stable selection key)
     std::wstring section;     // source section name without the trailing " *"
@@ -123,3 +164,10 @@ struct Rule {
 
     bool has_actions() const { return !file_keys.empty() || !reg_keys.empty(); }
 };
+
+// Display label for a rule; large external databases leave display_name empty
+// to avoid duplicating the section string for every entry.
+inline const std::wstring& rule_label_text(const Rule& rule)
+{
+    return rule.display_name.empty() ? rule.section : rule.display_name;
+}

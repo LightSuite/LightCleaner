@@ -97,7 +97,7 @@ void MainWindow::paint_exclusions(Canvas& c)
         if (rule.excludes.empty() || !rule.detected)
             continue;
         for (const ExcludeKey& ex : rule.excludes)
-            rule_rows.emplace_back(rule.display_name, ex.raw);
+            rule_rows.emplace_back(rule_label_text(rule), exclude_key_text(ex));
     }
     c.text(fonts_.section, L"RULE EXCLUSIONS FROM WINAPP2.INI (" + std::to_wstring(rule_rows.size()) + L") \u00B7 READ-ONLY",
            RECT{ rc_card.left + s(16), rc_card.top + s(6), rc_card.right - s(16), rc_card.top + s(26) },

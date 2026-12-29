@@ -8,9 +8,10 @@
 
 void MainWindow::startup_refresh()
 {
-    std::wstring previous_id;
+    std::wstring previous_id = startup_keep_id_;
     if (startup_selected_ >= 0 && startup_selected_ < static_cast<int>(startup_entries_.size()))
         previous_id = startup_entries_[static_cast<size_t>(startup_selected_)].id;
+    startup_keep_id_.clear();
     startup_entries_ = enumerate_startup_entries();
     startup_selected_ = -1;
     if (!previous_id.empty()) {
