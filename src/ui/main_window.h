@@ -373,6 +373,11 @@ public:
     void paint_risk_badge(Canvas& c, int right_x, int mid_y, const Rule& rule);
     void paint_segmented(Canvas& c, const std::vector<RECT>& pills, const std::vector<std::wstring>& labels,
                          int active_idx, POINT mouse_pt);
+    void paint_button_surface(Canvas& c, RECT r, int radius, COLORREF fill, COLORREF border,
+                              COLORREF bottom);
+    void paint_selector_bar(Canvas& c, RECT first, RECT second, bool second_active);
+    void paint_level_segments(Canvas& c, const std::vector<RECT>& pills, int active_idx, bool has_session,
+                              bool enabled = true);
     void paint_empty(Canvas& c, RECT area, const std::wstring& title, const std::wstring& hint,
                      bool strong_hint = false);
     void paint_stepper(Canvas& c, RECT minus_r, RECT val_r, RECT plus_r, const std::wstring& value,

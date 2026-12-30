@@ -13,6 +13,28 @@ inline uint32_t pixel_value(COLORREF color)
            static_cast<uint32_t>(GetBValue(color));
 }
 
+// Fluent ARGB tokens use a non-zero high byte. Legacy COLORREF/RGB values have
+// a zero high byte and stay fully opaque (the alpha byte is effectively 255).
+inline int color_alpha(COLORREF color)
+{
+    const int a = static_cast<int>((static_cast<uint32_t>(color) >> 24) & 0xFFu);
+    return a == 0 ? 255 : a;
+}
+
+inline uint32_t blend_pixel(uint32_t dst, uint32_t src, int alpha)
+{
+    if (alpha >= 255)
+        return src;
+    if (alpha <= 0)
+        return dst;
+    const uint32_t inv = static_cast<uint32_t>(255 - alpha);
+    const uint32_t a = static_cast<uint32_t>(alpha);
+    const uint32_t r = (((src >> 16) & 0xFFu) * a + ((dst >> 16) & 0xFFu) * inv + 127u) / 255u;
+    const uint32_t g = (((src >> 8) & 0xFFu) * a + ((dst >> 8) & 0xFFu) * inv + 127u) / 255u;
+    const uint32_t b = ((src & 0xFFu) * a + (dst & 0xFFu) * inv + 127u) / 255u;
+    return (r << 16) | (g << 8) | b;
+}
+
 void release_gdi(HDC& dc, HBITMAP& bitmap, HGDIOBJ& old_bitmap, uint32_t*& pixels,
                  IDWriteBitmapRenderTarget*& target)
 {
@@ -257,10 +279,16 @@ void Canvas::fill_rect(int l, int t, int r, int b, COLORREF color)
 
     GdiFlush(); // pending GDI ops must complete before direct bit writes
     const uint32_t value = pixel_value(color);
+    const int alpha = color_alpha(color);
     for (int y = t; y < b; ++y) {
         uint32_t* row = pixels_ + static_cast<size_t>(y) * static_cast<size_t>(stride_);
-        for (int x = l; x < r; ++x)
-            row[x] = value;
+        if (alpha >= 255) {
+            for (int x = l; x < r; ++x)
+                row[x] = value;
+        } else {
+            for (int x = l; x < r; ++x)
+                row[x] = blend_pixel(row[x], value, alpha);
+        }
     }
 }
 
@@ -300,12 +328,18 @@ void Canvas::round_fill(int l, int t, int r, int b, int radius, COLORREF color)
 
     const uint32_t solid = (static_cast<uint32_t>(cr) << 16) | (static_cast<uint32_t>(cg) << 8) |
                            static_cast<uint32_t>(cb);
+    const int alpha = color_alpha(color);
     for (int y = y0; y < y1; ++y) {
         const int cy = y < t + radius ? t + radius : (y >= b - radius ? b - radius : -1);
+        uint32_t* row = pixels_ + static_cast<size_t>(y) * static_cast<size_t>(stride_);
         if (cy < 0) {
-            // Middle band: fully covered row — bulk fill, no per-pixel cover math.
-            uint32_t* row = pixels_ + static_cast<size_t>(y) * static_cast<size_t>(stride_);
-            std::fill_n(row + x0, static_cast<size_t>(x1 - x0), solid);
+            // Middle band: fully covered row.
+            if (alpha >= 255) {
+                std::fill_n(row + x0, static_cast<size_t>(x1 - x0), solid);
+            } else {
+                for (int x = x0; x < x1; ++x)
+                    row[x] = blend_pixel(row[x], solid, alpha);
+            }
             continue;
         }
         for (int x = x0; x < x1; ++x) {
@@ -322,21 +356,10 @@ void Canvas::round_fill(int l, int t, int r, int b, int radius, COLORREF color)
                     }
                 }
             }
-            const size_t index = static_cast<size_t>(y) * static_cast<size_t>(stride_) +
-                                 static_cast<size_t>(x);
-            if (cover == 16) {
-                pixels_[index] = (static_cast<uint32_t>(cr) << 16) |
-                                 (static_cast<uint32_t>(cg) << 8) | static_cast<uint32_t>(cb);
-                continue;
-            }
             if (cover == 0)
                 continue;
-            const uint32_t old = pixels_[index];
-            const int nr = (cr * cover + static_cast<int>((old >> 16) & 255) * (16 - cover)) / 16;
-            const int ng = (cg * cover + static_cast<int>((old >> 8) & 255) * (16 - cover)) / 16;
-            const int nb = (cb * cover + static_cast<int>(old & 255) * (16 - cover)) / 16;
-            pixels_[index] = (static_cast<uint32_t>(nr) << 16) |
-                             (static_cast<uint32_t>(ng) << 8) | static_cast<uint32_t>(nb);
+            const int a = cover == 16 ? alpha : (alpha * cover + 8) / 16;
+            row[x] = blend_pixel(row[x], solid, a);
         }
     }
 }
