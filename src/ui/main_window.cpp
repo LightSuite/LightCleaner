@@ -47,6 +47,22 @@ RECT work_area_for_window(HWND hwnd)
 
 constexpr int kNavCount = 10;
 const wchar_t* kNavLabels[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Integrations", L"Exclusions", L"Settings" };
+
+// Caret blink period from the user's Windows setting (SPI/caret blink).
+// INFINITE or 0 means the caret stays solid; poll slowly for setting changes.
+constexpr UINT kCaretPollSolid = 1000;
+UINT caret_blink_ms()
+{
+    const UINT blink = GetCaretBlinkTime();
+    if (blink == 0 || blink == INFINITE)
+        return kCaretPollSolid;
+    return std::max<UINT>(100, blink);
+}
+bool caret_blinks()
+{
+    const UINT blink = GetCaretBlinkTime();
+    return blink != 0 && blink != INFINITE;
+}
 const wchar_t* kNavGlyphs[] = { L"\uE74D", L"\uE945", L"\uE90F", L"\uE7C3", L"\uE823", L"\uE7E8", L"\uE71D", L"\uE774", L"\uE711", L"\uE713" };
 const wchar_t* kPageTitles[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Integrations", L"Exclusions", L"Settings" };
 const wchar_t* kPageSubtitlesStandard[] = {
@@ -981,6 +997,8 @@ bool MainWindow::on_create(HINSTANCE instance)
         }
     }
     SetTimer(hwnd_, 1, 530, nullptr);
+    caret_blink_ms_ = caret_blink_ms();
+    SetTimer(hwnd_, 7, caret_blink_ms_, nullptr);
     created_ = true;
     return true;
 }
@@ -998,6 +1016,7 @@ void MainWindow::on_destroy()
     KillTimer(hwnd_, 4);
     KillTimer(hwnd_, 5);
     KillTimer(hwnd_, 6);
+    KillTimer(hwnd_, 7);
     if (tray_added_) {
         tray_.remove();
         tray_added_ = false;
@@ -1480,8 +1499,14 @@ void MainWindow::relayout()
             const int fx = lt_.int_search.right + s(8);
             for (int i = 0; i < 3; ++i)
                 lt_.int_filter[i] = RECT{ fx + i * fw, section_top, fx + (i + 1) * fw, section_top + toolbar_h };
-            const int restore_w = s(112);
-            lt_.int_btn_restore = RECT{ cx1 - restore_w, section_top, cx1, section_top + toolbar_h };
+            const int restore_w = s(96);
+            const int default_w = s(148);
+            lt_.int_btn_default_windows =
+                RECT{ cx1 - default_w, section_top, cx1, section_top + toolbar_h };
+            lt_.int_btn_restore = RECT{ lt_.int_btn_default_windows.left - s(8) - restore_w,
+                                        section_top,
+                                        lt_.int_btn_default_windows.left - s(8),
+                                        section_top + toolbar_h };
             const int card_top = section_top + toolbar_h + s(12);
             lt_.int_list_card = RECT{ cx0, card_top, cx1, bottom };
             const int head_h = s(34);
@@ -1562,16 +1587,20 @@ void MainWindow::relayout()
             }
         }
     } else if (page_ == PageExclusions) {
+        // Input (+ button) -> 8 -> description (20) -> 12 -> cards.
         lt_.excl_input = RECT{ cx0, top, cx1 - s(120), top + s(32) };
         lt_.excl_add = RECT{ lt_.excl_input.right + s(8), top, cx1, top + s(32) };
-        int avail = bottom - (top + s(44));
-        int card_h = (avail - s(8)) * 52 / 100;
-        lt_.excl_list_card = RECT{ cx0, top + s(44), cx1, top + s(44) + card_h };
+        lt_.excl_desc = RECT{ cx0, lt_.excl_input.bottom + s(8), cx1,
+                              lt_.excl_input.bottom + s(8) + s(20) };
+        const int cards_top = lt_.excl_desc.bottom + s(12);
+        int avail = bottom - cards_top;
+        int card_h = std::max(s(80), (avail - s(12)) * 52 / 100);
+        lt_.excl_list_card = RECT{ cx0, cards_top, cx1, cards_top + card_h };
         lt_.excl_list = RECT{ lt_.excl_list_card.left + s(1), lt_.excl_list_card.top + s(30),
                               lt_.excl_list_card.right - s(1), lt_.excl_list_card.bottom - s(1) };
         lt_.excl_scroll = RECT{ lt_.excl_list.right - s(kScrollTrackInset + kScrollTrackWidth), lt_.excl_list.top + s(2),
                                 lt_.excl_list.right - s(kScrollTrackInset), lt_.excl_list.bottom - s(4) };
-        lt_.excl_rule_card = RECT{ cx0, lt_.excl_list_card.bottom + s(8), cx1, bottom };
+        lt_.excl_rule_card = RECT{ cx0, lt_.excl_list_card.bottom + s(12), cx1, bottom };
         lt_.excl_rule_list = RECT{ lt_.excl_rule_card.left + s(1), lt_.excl_rule_card.top + s(30),
                                    lt_.excl_rule_card.right - s(1), lt_.excl_rule_card.bottom - s(1) };
         lt_.excl_rule_scroll = RECT{ lt_.excl_rule_list.right - s(kScrollTrackInset + kScrollTrackWidth), lt_.excl_rule_list.top + s(2),
@@ -1902,6 +1931,7 @@ void MainWindow::on_lbutton_down(POINT pt)
     mouse_ = pt;
     mouse_pressed_ = true;
     clean_kbd_focus_ = false;
+    caret_on_ = true;
     const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
@@ -2002,6 +2032,7 @@ void MainWindow::on_key_down(UINT vk)
     if (vk == VK_ESCAPE) {
         if (focus_ != FocusNone) {
             focus_ = FocusNone;
+            caret_on_ = true;
             InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
@@ -2029,6 +2060,7 @@ void MainWindow::on_key_down(UINT vk)
     else if (focus_ == FocusIntegrationsSearch)
         edit = &int_search_edit_;
     if (edit) {
+        caret_on_ = true;
         bool is_search = (focus_ == FocusCleanSearch || focus_ == FocusUninstSearch ||
                           focus_ == FocusIntegrationsSearch);
         if (vk == VK_RETURN) {
@@ -2110,6 +2142,7 @@ void MainWindow::on_char(wchar_t ch)
         edit = &int_search_edit_;
     if (!edit)
         return;
+    caret_on_ = true;
     edit->handle_char(ch, 256);
     if (focus_ == FocusCleanSearch)
         rebuild_clean_lists();
@@ -2131,7 +2164,6 @@ void MainWindow::on_timer(UINT_PTR id)
         publish_link_state();
         if (page_ == PageIntegrations)
             integrations_poll();
-        caret_on_ = !caret_on_;
         // Keep the footer (analysis/clean progress) refreshing while busy.
         if ((focus_ != FocusNone || scanning_ || cleaning_ || page_ == PageBoost) &&
             IsWindowVisible(hwnd_))
@@ -2156,6 +2188,19 @@ void MainWindow::on_timer(UINT_PTR id)
         debloat_apply_tick();
     } else if (id == 6) {
         optimize_apply_tick();
+    } else if (id == 7) {
+        const UINT period = caret_blink_ms();
+        if (period != caret_blink_ms_) {
+            caret_blink_ms_ = period;
+            SetTimer(hwnd_, 7, period, nullptr);
+        }
+        if (!caret_blinks()) {
+            caret_on_ = true;
+        } else {
+            caret_on_ = !caret_on_;
+            if (focus_ != FocusNone && IsWindowVisible(hwnd_))
+                InvalidateRect(hwnd_, nullptr, FALSE);
+        }
     } else if (id == 9) {
         // Coalesced hover repaint (see on_mouse_move).
         KillTimer(hwnd_, 9);
@@ -2541,16 +2586,13 @@ void MainWindow::paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonK
     if (disabled)
         hovered = false;
     const bool pressed = hovered && mouse_pressed_;
-    COLORREF fill = theme_.control, edge = theme_.border, fg = theme_.text;
+    COLORREF fill = theme_.control, edge = style_button_border(theme_), fg = theme_.text;
     switch (kind) {
     case ButtonKind::Accent:
-        fill = pressed ? style_accent_pressed(theme_) : (hovered ? style_accent_hover(theme_) : theme_.accent);
-        edge = fill;
-        fg = theme_.on_accent;
-        break;
     case ButtonKind::Neutral:
+        // Action buttons all share the Analyze look: white fill + soft outline.
         fill = pressed ? theme_.pressed : (hovered ? theme_.hover : theme_.control);
-        edge = theme_.border;
+        edge = style_button_border(theme_);
         fg = theme_.text;
         break;
     case ButtonKind::Danger:
@@ -2567,14 +2609,14 @@ void MainWindow::paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonK
                disabled ? style_disabled(theme_) : theme_.accent);
         return;
     case ButtonKind::Ghost:
-        fill = pressed ? style_press_fill(theme_) : (hovered ? style_hover_fill(theme_) : theme_.bg);
-        edge = hovered ? theme_.border : theme_.bg;
+        fill = pressed ? style_press_fill(theme_) : (hovered ? style_hover_fill(theme_) : theme_.control);
+        edge = style_button_border(theme_);
         fg = theme_.text2;
         break;
     }
     if (disabled) {
         fill = theme_.control;
-        edge = theme_.border;
+        edge = style_button_border(theme_);
         fg = style_disabled(theme_);
     }
     c.boxed(r.left, r.top, r.right, r.bottom, s(6), fill, edge);
@@ -2585,7 +2627,7 @@ void MainWindow::paint_check(Canvas& c, RECT box, bool checked, bool tri_mid, bo
                              bool pressed)
 {
     const int rad = s(4);
-    COLORREF bg = theme_.bg, edge = blend_color(theme_.bg, theme_.text2, 0.65);
+    COLORREF bg = theme_.control, edge = style_button_border(theme_);
     if (checked || tri_mid) {
         bg = theme_.accent;
         edge = theme_.accent;
@@ -2596,7 +2638,7 @@ void MainWindow::paint_check(Canvas& c, RECT box, bool checked, bool tri_mid, bo
         bg = style_press_fill(theme_);
     if (disabled) {
         bg = theme_.control;
-        edge = theme_.border;
+        edge = style_button_border(theme_);
     }
     c.boxed(box.left, box.top, box.right, box.bottom, rad, bg, edge);
     int cx = (box.left + box.right) / 2, cy = (box.top + box.bottom) / 2;
@@ -2673,9 +2715,9 @@ void MainWindow::paint_segmented(Canvas& c, const std::vector<RECT>& pills, cons
         bool hover = rect_contains(r, mouse_pt);
         bool pressed = hover && mouse_pressed_;
         COLORREF fill = active ? (pressed ? style_accent_pressed(theme_) : theme_.accent)
-                               : (pressed ? style_press_fill(theme_) : (hover ? style_hover_fill(theme_) : theme_.bg));
-        COLORREF edge = active ? theme_.accent : theme_.border;
-        COLORREF fg = active ? theme_.on_accent : (hover ? theme_.text : theme_.text2);
+                               : (pressed ? style_press_fill(theme_) : (hover ? style_hover_fill(theme_) : theme_.control));
+        COLORREF edge = active ? theme_.accent : style_button_border(theme_);
+        COLORREF fg = active ? theme_.on_accent : theme_.text;
         c.boxed(r.left, r.top, r.right, r.bottom, s(6), fill, edge);
         c.text(active ? fonts_.small_strong : fonts_.small, labels[i], inset_rect(r, s(4), 0),
                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
@@ -2702,10 +2744,10 @@ void MainWindow::paint_stepper(Canvas& c, RECT minus_r, RECT val_r, RECT plus_r,
     auto draw_step = [&](RECT r, const wchar_t* glyph) {
         bool hover = enabled && rect_contains(r, mouse_pt);
         COLORREF fill = hover ? theme_.hover : theme_.control;
-        COLORREF edge = theme_.border;
+        COLORREF edge = style_button_border(theme_);
         if (!enabled) {
             fill = theme_.control;
-            edge = theme_.border;
+            edge = style_button_border(theme_);
         }
         c.boxed(r.left, r.top, r.right, r.bottom, s(5), fill, edge);
         c.text(fonts_.icons_small, glyph, r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,

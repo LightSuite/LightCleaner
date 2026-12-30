@@ -192,12 +192,8 @@ void paint_dialog(DialogState& st, HDC target, int w, int h)
         y += st.s(18) + st.s(6);
         st.rc_field = RECT{ pad, y, w - pad, y + st.s(34) };
         draw_text_edit(c, st.fonts.body, st.edit, st.rc_field, st.theme.text, st.theme.text2,
-                       st.has_placeholder ? st.placeholder : L"", true, st.theme.bg, st.theme.border,
-                       st.theme.accent);
-        if (st.editing && st.caret_on) {
-            // Caret drawn by draw_text_edit only when focused; blinking handled
-            // by the timer invalidating the field (second overlay skipped).
-        }
+                       st.has_placeholder ? st.placeholder : L"", true, st.theme.control, st.theme.border,
+                       st.theme.accent, st.editing && st.caret_on);
     }
     place_buttons(st, c, w, h);
     for (size_t i = 0; i < st.buttons.size(); ++i) {
@@ -207,10 +203,9 @@ void paint_dialog(DialogState& st, HDC target, int w, int h)
         bool primary = st.prompt ? (ii == 0)
                                  : (ii == (st.primary_button >= 0 ? st.primary_button : default_primary));
         bool danger = ii == st.danger_button && !primary;
-        bool cancel = !primary && !danger;
-        COLORREF fill = primary ? st.theme.accent : danger ? st.theme.bad : st.theme.control;
-        COLORREF fg = (primary || danger) ? st.theme.on_accent : st.theme.text;
-        COLORREF edge = cancel ? st.theme.border : fill;
+        COLORREF fill = danger ? st.theme.bad : st.theme.control;
+        COLORREF fg = danger ? st.theme.on_accent : st.theme.text;
+        COLORREF edge = danger ? fill : style_button_border(st.theme);
         c.boxed(r.left, r.top, r.right, r.bottom, st.s(6), fill, edge);
         c.text(st.fonts.button, st.buttons[i], r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
     }
@@ -267,6 +262,7 @@ LRESULT CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         if (st->prompt) {
             bool in = rect_contains(st->rc_field, pt);
             st->editing = in;
+            st->caret_on = true;
             SetFocus(hwnd);
             if (in) {
                 st->edit.caret = st->edit.anchor = st->edit.text.size();
@@ -319,6 +315,7 @@ LRESULT CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                 return 0;
             }
             if (st->edit.handle_key(static_cast<UINT>(wparam), ctrl, shift)) {
+                st->caret_on = true;
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
@@ -329,6 +326,7 @@ LRESULT CALLBACK dialog_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         wchar_t ch = static_cast<wchar_t>(wparam);
         if (st->prompt && st->editing && ch >= 0x20 && ch != 0x7F) {
             st->edit.handle_char(ch, 1024);
+            st->caret_on = true;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
@@ -420,7 +418,11 @@ int run_dialog(HWND owner, DialogState& st)
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
     st.caret_on = true;
-    SetTimer(hwnd, kCaretTimer, 530, nullptr);
+    {
+        const UINT blink = GetCaretBlinkTime();
+        const UINT period = (blink == 0 || blink == INFINITE) ? 1000u : std::max<UINT>(100, blink);
+        SetTimer(hwnd, kCaretTimer, period, nullptr);
+    }
     InvalidateRect(hwnd, nullptr, FALSE);
     UpdateWindow(hwnd);
 

@@ -1083,8 +1083,9 @@ void paint_setup(SetupState& st, HDC dc, int w, int h)
         const int size = st.s(18);
         RECT box{ r.left, r.top + (r.bottom - r.top - size) / 2, r.left + size,
                   r.top + (r.bottom - r.top - size) / 2 + size };
-        c.boxed(box.left, box.top, box.right, box.bottom, st.s(4), checked ? st.theme.accent : st.theme.bg,
-                checked ? st.theme.accent : blend_color(st.theme.bg, st.theme.text2, 0.65));
+        c.boxed(box.left, box.top, box.right, box.bottom, st.s(4),
+                checked ? st.theme.accent : st.theme.control,
+                checked ? st.theme.accent : style_button_border(st.theme));
         if (checked)
             c.text(st.fonts.icons_small, L"\uE73E", box, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                    st.theme.on_accent);
@@ -1092,15 +1093,15 @@ void paint_setup(SetupState& st, HDC dc, int w, int h)
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, st.theme.text);
     };
     auto button = [&](RECT r, const std::wstring& label, bool primary, bool danger, bool hover, bool enabled) {
-        COLORREF fill = primary ? (hover ? style_accent_hover(st.theme) : st.theme.accent)
-                                : danger ? (hover ? blend_color(st.theme.bad, st.theme.text, 0.12) : st.theme.bad)
-                                         : (hover ? st.theme.hover : st.theme.control);
-        COLORREF edge = primary || danger ? fill : st.theme.border;
-        COLORREF fg = primary ? st.theme.on_accent : danger ? (st.theme.dark ? RGB(0, 0, 0) : RGB(255, 255, 255))
-                                                             : st.theme.text;
+        (void)primary;
+        COLORREF fill = danger ? (hover ? blend_color(st.theme.bad, st.theme.text, 0.12) : st.theme.bad)
+                               : (hover ? st.theme.hover : st.theme.control);
+        COLORREF edge = danger ? fill : style_button_border(st.theme);
+        COLORREF fg = danger ? (st.theme.dark ? RGB(0, 0, 0) : RGB(255, 255, 255))
+                             : st.theme.text;
         if (!enabled) {
             fill = st.theme.control;
-            edge = st.theme.border;
+            edge = style_button_border(st.theme);
             fg = style_disabled(st.theme);
         }
         c.boxed(r.left, r.top, r.right, r.bottom, st.s(6), fill, edge);

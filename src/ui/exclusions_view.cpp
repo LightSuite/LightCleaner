@@ -42,11 +42,11 @@ void MainWindow::paint_exclusions(Canvas& c)
 {
     draw_text_edit(c, fonts_.body, excl_edit_, lt_.excl_input, theme_.text, theme_.text2,
                    L"PATH|C:\\folder\\file  or  REG|HKCU\\Software\\Vendor\\Key", focus_ == FocusExclInput,
-                   theme_.bg, theme_.border, theme_.accent);
+                   theme_.control, theme_.border, theme_.accent, caret_on_);
     bool hover_add = rect_contains(lt_.excl_add, mouse_);
     paint_btn(c, lt_.excl_add, L"Add exclusion", ButtonKind::Accent, hover_add, excl_edit_.text.empty());
     c.text(fonts_.small, L"PATH matches a file, folder or wildcard pattern (folders exclude everything inside). REG excludes a key subtree.",
-           RECT{ lt_.excl_input.left, lt_.excl_input.bottom + s(1), lt_.excl_input.right, lt_.excl_list_card.top - s(1) },
+           lt_.excl_desc,
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
 
     // User exclusions list.

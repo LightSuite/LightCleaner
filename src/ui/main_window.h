@@ -65,6 +65,7 @@ struct UninstallShared {
 struct IntegrationsShellShared {
     std::mutex m;
     std::vector<ShellEntry> entries;
+    bool has_backup = false;
     bool done = false;
 };
 
@@ -236,6 +237,7 @@ public:
         RECT int_search{};
         RECT int_filter[3]{};
         RECT int_btn_restore{};
+        RECT int_btn_default_windows{};
         RECT int_list_card{};
         RECT int_list_head{};
         RECT int_list_body{};
@@ -252,6 +254,7 @@ public:
         // exclusions
         RECT excl_input{};
         RECT excl_add{};
+        RECT excl_desc{};
         RECT excl_list_card{};
         RECT excl_list{};
         RECT excl_scroll{};
@@ -507,7 +510,8 @@ public:
     void integrations_show_section(int section);
     void integrations_toggle_entry(const std::wstring& id);
     void integrations_toggle_program(size_t group_index);
-    void integrations_restore_all();
+    void integrations_reset_shell_defaults();
+    void integrations_restore_shell_backup();
     void integrations_open_app_menu(AppCategory category, RECT anchor);
     void integrations_request_apply(AppCategory category, const DefaultAppCandidate& app);
     void integrations_start_apply(AppCategory category, const DefaultAppCandidate& app);
@@ -601,6 +605,7 @@ public:
     int nav_hover_ = -1;
     int focus_ = FocusNone;
     bool caret_on_ = true;
+    UINT caret_blink_ms_ = 530;
     std::unordered_set<std::wstring> enabled_set_;
 
     // clean page state
@@ -756,6 +761,7 @@ public:
     int int_shell_scroll_ = 0;
     bool int_shell_loading_ = false;
     bool int_shell_loaded_ = false;
+    bool int_shell_has_backup_ = false;
     std::wstring int_shell_status_;
     std::vector<ShellEntry> int_shell_entries_;
     std::vector<ShellProgramGroup> int_groups_;

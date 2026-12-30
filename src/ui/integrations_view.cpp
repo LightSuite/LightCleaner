@@ -47,9 +47,11 @@ void MainWindow::integrations_start_shell_load()
     HWND hwnd = hwnd_;
     std::thread([shared, hwnd]() {
         std::vector<ShellEntry> entries = enumerate_shell_entries();
+        const bool has_backup = shell_backup_exists();
         {
             std::lock_guard<std::mutex> lk(shared->m);
             shared->entries = std::move(entries);
+            shared->has_backup = has_backup;
             shared->done = true;
         }
         if (hwnd)
@@ -96,15 +98,19 @@ void MainWindow::integrations_poll()
     bool changed = false;
     if (int_shell_shared_) {
         bool done = false;
+        bool has_backup = false;
         std::vector<ShellEntry> entries;
         {
             std::lock_guard<std::mutex> lk(int_shell_shared_->m);
             done = int_shell_shared_->done;
-            if (done)
+            if (done) {
                 entries = int_shell_shared_->entries;
+                has_backup = int_shell_shared_->has_backup;
+            }
         }
         if (done && int_shell_loading_) {
             int_shell_entries_ = std::move(entries);
+            int_shell_has_backup_ = has_backup;
             int_shell_loading_ = false;
             int_shell_loaded_ = true;
             int_shell_shared_.reset();
@@ -235,6 +241,8 @@ void MainWindow::integrations_toggle_entry(const std::wstring& id)
         return;
     }
     const bool target = !entry->enabled;
+    shell_backup_save_if_missing(int_shell_entries_);
+    int_shell_has_backup_ = shell_backup_exists();
     std::vector<ShellEntry> batch{ *entry };
     std::wstring err;
     if (shell_entries_set_enabled(batch, target, err)) {
@@ -277,6 +285,8 @@ void MainWindow::integrations_toggle_program(size_t group_index)
         if (std::find(ids.begin(), ids.end(), e.id) != ids.end())
             batch.push_back(e);
     }
+    shell_backup_save_if_missing(int_shell_entries_);
+    int_shell_has_backup_ = shell_backup_exists();
     std::wstring err;
     if (shell_entries_set_enabled(batch, enable, err)) {
         for (ShellEntry& e : int_shell_entries_) {
@@ -297,7 +307,7 @@ void MainWindow::integrations_toggle_program(size_t group_index)
         InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void MainWindow::integrations_restore_all()
+void MainWindow::integrations_reset_shell_defaults()
 {
     if (lc_dev_mode()) {
         int_shell_status_ = L"Disabled in DEV mode.";
@@ -306,18 +316,19 @@ void MainWindow::integrations_restore_all()
     }
     const std::vector<std::wstring> ids = shell_restore_all_ids(int_shell_entries_);
     if (ids.empty()) {
-        int_shell_status_ = L"Nothing to restore.";
+        int_shell_status_ = L"All shell menu entries are already enabled.";
         set_status(int_shell_status_, false);
         return;
     }
     const std::wstring msg =
-        L"Turn on " + std::to_wstring(ids.size()) +
-        L" disabled shell menu entries?\n\nOnly per-user entries shown as disabled by "
-        L"LightCleaner are changed; system-blocked entries stay untouched.";
-    const int r = dialog_message(hwnd_, theme_, dpi_, L"Restore shell menu entries", msg,
-                                 { L"Restore all", L"Cancel" }, -1, 0);
+        L"Set " + std::to_wstring(ids.size()) +
+        L" disabled shell menu entries to the Windows default (enabled)?\n\nOnly per-user "
+        L"entries changed by LightCleaner are affected; system-blocked entries stay untouched.";
+    const int r = dialog_message(hwnd_, theme_, dpi_, L"Default Windows shell menu", msg,
+                                 { L"Default Windows", L"Cancel" }, -1, 0);
     if (r != 0)
         return;
+    shell_backup_save_if_missing(int_shell_entries_);
     std::vector<ShellEntry> batch;
     for (const ShellEntry& e : int_shell_entries_) {
         if (std::find(ids.begin(), ids.end(), e.id) != ids.end())
@@ -331,10 +342,48 @@ void MainWindow::integrations_restore_all()
                 e.system_blocked = false;
             }
         }
-        int_shell_status_ = L"Restored " + std::to_wstring(batch.size()) + L" shell menu entries.";
+        int_shell_status_ =
+            L"Set " + std::to_wstring(batch.size()) + L" shell menu entries to the Windows default.";
     } else {
-        int_shell_status_ = err.empty() ? L"Could not restore all shell menu entries." : err;
+        int_shell_status_ = err.empty() ? L"Could not set the Windows default shell menu." : err;
     }
+    int_shell_has_backup_ = shell_backup_exists();
+    set_status(int_shell_status_, false);
+    integrations_rebuild_view();
+    if (hwnd_)
+        InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::integrations_restore_shell_backup()
+{
+    if (lc_dev_mode()) {
+        int_shell_status_ = L"Disabled in DEV mode.";
+        set_status(int_shell_status_, false);
+        return;
+    }
+    if (!int_shell_has_backup_) {
+        int_shell_status_ = L"No previous shell menu state saved.";
+        set_status(int_shell_status_, false);
+        return;
+    }
+    const int r = dialog_message(
+        hwnd_, theme_, dpi_, L"Restore shell menu",
+        L"Restore your previous shell menu entries saved by LightCleaner?\n\nOnly per-user "
+        L"entries that changed since the snapshot are touched.",
+        { L"Restore", L"Cancel" }, -1, 0);
+    if (r != 0)
+        return;
+    int restored = 0;
+    std::wstring err;
+    if (shell_entries_restore_backup(int_shell_entries_, restored, err)) {
+        int_shell_entries_ = enumerate_shell_entries();
+        int_shell_status_ = restored > 0
+                                ? L"Restored " + std::to_wstring(restored) + L" shell menu entries."
+                                : L"Shell menu already matches the saved state.";
+    } else {
+        int_shell_status_ = err.empty() ? L"Could not restore the shell menu." : err;
+    }
+    int_shell_has_backup_ = shell_backup_exists();
     set_status(int_shell_status_, false);
     integrations_rebuild_view();
     if (hwnd_)
@@ -586,16 +635,20 @@ void MainWindow::paint_integrations_shell(Canvas& c, RECT area)
     // Toolbar: search, filter segmented, count summary, Restore all.
     const bool search_focused = focus_ == FocusIntegrationsSearch;
     draw_text_edit(c, fonts_.body, int_search_edit_, lt_.int_search, theme_.text, theme_.text2,
-                   L"Search programs, entries, scopes...", search_focused, theme_.bg, theme_.border,
-                   theme_.accent);
+                   L"Search programs, entries, scopes...", search_focused, theme_.control, theme_.border,
+                   theme_.accent, caret_on_);
     std::vector<RECT> filter_pills = { lt_.int_filter[0], lt_.int_filter[1], lt_.int_filter[2] };
     std::vector<std::wstring> filter_labels = { L"All", L"Enabled", L"Disabled" };
     paint_segmented(c, filter_pills, filter_labels, int_filter_, mouse_);
 
     const std::vector<std::wstring> restore_ids = shell_restore_all_ids(int_shell_entries_);
-    const bool restore_disabled = restore_ids.empty() || int_shell_loading_;
-    paint_btn(c, lt_.int_btn_restore, L"Restore all", ButtonKind::Neutral,
-              rect_contains(lt_.int_btn_restore, mouse_) && !restore_disabled, restore_disabled);
+    const bool defaults_disabled = restore_ids.empty() || int_shell_loading_;
+    paint_btn(c, lt_.int_btn_default_windows, L"Default Windows", ButtonKind::Neutral,
+              rect_contains(lt_.int_btn_default_windows, mouse_) && !defaults_disabled,
+              defaults_disabled);
+    const bool backup_disabled = !int_shell_has_backup_ || int_shell_loading_;
+    paint_btn(c, lt_.int_btn_restore, L"Restore", ButtonKind::Neutral,
+              rect_contains(lt_.int_btn_restore, mouse_) && !backup_disabled, backup_disabled);
 
     const std::wstring summary = std::to_wstring(int_filtered_.total) + L" entries \u00B7 " +
                                  std::to_wstring(int_filtered_.enabled) + L" on \u00B7 " +
@@ -840,7 +893,11 @@ bool MainWindow::mouse_integrations_down(POINT pt)
             }
         }
         if (rect_contains(lt_.int_btn_restore, pt)) {
-            integrations_restore_all();
+            integrations_restore_shell_backup();
+            return true;
+        }
+        if (rect_contains(lt_.int_btn_default_windows, pt)) {
+            integrations_reset_shell_defaults();
             return true;
         }
         const RECT body = lt_.int_list_body;

@@ -18,3 +18,15 @@ std::vector<ShellEntry> enumerate_shell_entries();
 // system-blocked. Blocked entirely in DEV mode.
 bool shell_entries_set_enabled(const std::vector<ShellEntry>& entries, bool enabled,
                                std::wstring& error);
+
+// Saves the current enabled state of every togglable entry once (so Restore can
+// return to the user's original shell menu). Later calls keep the first
+// snapshot. Blocked in DEV mode; returns false on write failure.
+bool shell_backup_save_if_missing(const std::vector<ShellEntry>& entries);
+bool shell_backup_exists();
+
+// Restores the states saved by shell_backup_save_if_missing for entries that
+// still exist and are togglable, in one batch/notify; deletes the snapshot when
+// fully restored. Blocked in DEV mode.
+bool shell_entries_restore_backup(const std::vector<ShellEntry>& entries, int& restored,
+                                  std::wstring& error);

@@ -230,7 +230,7 @@ int draw_wrapped(Canvas& c, const UiFont& font, const std::wstring& text, RECT r
 
 void draw_text_edit(Canvas& c, const UiFont& font, const TextEdit& edit, RECT rect, COLORREF text_color,
                     COLORREF hint_color, const std::wstring& placeholder, bool focused, COLORREF bg,
-                    COLORREF border, COLORREF accent)
+                    COLORREF border, COLORREF accent, bool caret_visible)
 {
     c.boxed(rect.left, rect.top, rect.right, rect.bottom, c.s(6), bg, focused ? accent : border);
     RECT inner = inset_rect(rect, c.s(10), c.s(2));
@@ -238,6 +238,8 @@ void draw_text_edit(Canvas& c, const UiFont& font, const TextEdit& edit, RECT re
     COLORREF color = edit.text.empty() ? hint_color : text_color;
     if (edit.text.empty()) {
         c.text(font, shown, inner, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, color);
+        if (focused && caret_visible)
+            c.fill_rect(inner.left, rect.top + c.s(7), inner.left + c.s(1), rect.bottom - c.s(7), accent);
     } else {
         // Horizontal scroll so the caret stays visible. Only the visible
         // slice is drawn (like a real EDIT): text_draw does not clip to the
@@ -305,7 +307,7 @@ void draw_text_edit(Canvas& c, const UiFont& font, const TextEdit& edit, RECT re
         }
         c.text(font, edit.text.substr(first, last - first), draw_rect,
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, text_color);
-        if (focused && edit.caret >= first && edit.caret <= last) {
+        if (focused && caret_visible && edit.caret >= first && edit.caret <= last) {
             SIZE before = c.text_size(font, edit.text.substr(0, edit.caret));
             int caret_x = inner.left + before.cx - scroll;
             if (caret_x >= clip_l - 1 && caret_x <= clip_r)

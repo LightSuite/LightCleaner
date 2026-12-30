@@ -13,6 +13,7 @@
 #include <mutex>
 
 #include "util.h"
+#include "storage.h"
 
 namespace {
 
@@ -415,6 +416,81 @@ std::vector<ShellEntry> enumerate_shell_entries()
     return out;
 }
 
+namespace {
+
+void append_error(std::wstring& error, const std::wstring& why)
+{
+    if (!error.empty())
+        error += L" ";
+    error += why;
+}
+
+// Applies one entry state change to HKCU. Returns false and appends a
+// user-facing error when the entry is system-blocked or the write failed.
+bool apply_shell_entry_change(const ShellEntry& entry, bool target, bool& any_changed,
+                              std::wstring& error)
+{
+    if (!entry.can_toggle) {
+        append_error(error, L"\"" + entry.entry_name +
+                                L"\" is disabled system-wide and cannot be changed here.");
+        return false;
+    }
+    if (entry.kind == ShellEntryKind::ContextMenu) {
+        if (entry.clsid.empty()) {
+            append_error(error, L"Missing CLSID for \"" + entry.entry_name + L"\".");
+            return false;
+        }
+        if (target) {
+            if (reg_value_exists(HKEY_CURRENT_USER, kBlockedKey, entry.clsid.c_str())) {
+                if (!reg_delete_value(HKEY_CURRENT_USER, kBlockedKey, entry.clsid.c_str())) {
+                    append_error(error,
+                                 L"Could not remove \"" + entry.entry_name +
+                                     L"\" from the blocked list.");
+                    return false;
+                }
+                any_changed = true;
+            }
+        } else {
+            const std::wstring data =
+                entry.display_name.empty() ? entry.entry_name : entry.display_name;
+            if (!reg_write_sz(HKEY_CURRENT_USER, kBlockedKey, entry.clsid.c_str(), data)) {
+                append_error(error, L"Could not block \"" + entry.entry_name + L"\".");
+                return false;
+            }
+            any_changed = true;
+        }
+        return true;
+    }
+    if (entry.verb.empty()) {
+        append_error(error, L"Missing verb for \"" + entry.entry_name + L"\".");
+        return false;
+    }
+    const std::wstring shadow_key =
+        L"Software\\Classes\\" + entry.class_key + L"\\shell\\" + entry.verb;
+    if (target) {
+        if (reg_value_exists(HKEY_CURRENT_USER, shadow_key, L"LegacyDisable")) {
+            if (!reg_delete_value(HKEY_CURRENT_USER, shadow_key, L"LegacyDisable")) {
+                append_error(error, L"Could not re-enable \"" + entry.entry_name + L"\".");
+                return false;
+            }
+            any_changed = true;
+            // Remove only empty shadow keys we may have created.
+            reg_delete_key_if_empty(HKEY_CURRENT_USER, shadow_key);
+            reg_delete_key_if_empty(HKEY_CURRENT_USER,
+                                    L"Software\\Classes\\" + entry.class_key + L"\\shell");
+        }
+    } else {
+        if (!reg_write_sz(HKEY_CURRENT_USER, shadow_key, L"LegacyDisable", L"")) {
+            append_error(error, L"Could not disable \"" + entry.entry_name + L"\".");
+            return false;
+        }
+        any_changed = true;
+    }
+    return true;
+}
+
+} // namespace
+
 bool shell_entries_set_enabled(const std::vector<ShellEntry>& entries, bool enabled,
                                std::wstring& error)
 {
@@ -427,66 +503,123 @@ bool shell_entries_set_enabled(const std::vector<ShellEntry>& entries, bool enab
         return true;
     bool any_changed = false;
     bool failed = false;
-    auto fail = [&](const std::wstring& why) {
-        failed = true;
-        if (!error.empty())
-            error += L" ";
-        error += why;
-    };
-    for (const ShellEntry& entry : entries) {
-        if (!entry.can_toggle) {
-            fail(L"\"" + entry.entry_name + L"\" is disabled system-wide and cannot be changed here.");
-            continue;
-        }
-        if (entry.kind == ShellEntryKind::ContextMenu) {
-            if (entry.clsid.empty()) {
-                fail(L"Missing CLSID for \"" + entry.entry_name + L"\".");
-                continue;
-            }
-            if (enabled) {
-                if (reg_value_exists(HKEY_CURRENT_USER, kBlockedKey, entry.clsid.c_str())) {
-                    if (!reg_delete_value(HKEY_CURRENT_USER, kBlockedKey, entry.clsid.c_str()))
-                        fail(L"Could not remove \"" + entry.entry_name + L"\" from the blocked list.");
-                    else
-                        any_changed = true;
-                }
-            } else {
-                const std::wstring data =
-                    entry.display_name.empty() ? entry.entry_name : entry.display_name;
-                if (!reg_write_sz(HKEY_CURRENT_USER, kBlockedKey, entry.clsid.c_str(), data))
-                    fail(L"Could not block \"" + entry.entry_name + L"\".");
-                else
-                    any_changed = true;
-            }
-        } else {
-            if (entry.verb.empty()) {
-                fail(L"Missing verb for \"" + entry.entry_name + L"\".");
-                continue;
-            }
-            const std::wstring shadow_key =
-                L"Software\\Classes\\" + entry.class_key + L"\\shell\\" + entry.verb;
-            if (enabled) {
-                if (reg_value_exists(HKEY_CURRENT_USER, shadow_key, L"LegacyDisable")) {
-                    if (!reg_delete_value(HKEY_CURRENT_USER, shadow_key, L"LegacyDisable"))
-                        fail(L"Could not re-enable \"" + entry.entry_name + L"\".");
-                    else {
-                        any_changed = true;
-                        // Remove only empty shadow keys we may have created.
-                        reg_delete_key_if_empty(HKEY_CURRENT_USER, shadow_key);
-                        reg_delete_key_if_empty(HKEY_CURRENT_USER,
-                                                L"Software\\Classes\\" + entry.class_key +
-                                                    L"\\shell");
-                    }
-                }
-            } else {
-                if (!reg_write_sz(HKEY_CURRENT_USER, shadow_key, L"LegacyDisable", L""))
-                    fail(L"Could not disable \"" + entry.entry_name + L"\".");
-                else
-                    any_changed = true;
-            }
-        }
-    }
+    for (const ShellEntry& entry : entries)
+        if (!apply_shell_entry_change(entry, enabled, any_changed, error))
+            failed = true;
     if (any_changed)
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, nullptr, nullptr);
     return !failed;
+}
+
+namespace {
+
+std::wstring shell_backup_path()
+{
+    return storage_root() + L"\\shell-backup.ini";
+}
+
+std::map<std::wstring, bool> read_shell_backup()
+{
+    std::map<std::wstring, bool> out;
+    std::wstring text;
+    if (!read_text_file(shell_backup_path(), text))
+        return out;
+    bool in_shell = false;
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t end = text.find(L'\n', pos);
+        if (end == std::wstring::npos)
+            end = text.size();
+        std::wstring line = text.substr(pos, end - pos);
+        if (!line.empty() && line.back() == L'\r')
+            line.pop_back();
+        pos = end + 1;
+        if (line.empty())
+            continue;
+        if (line.front() == L'[') {
+            const size_t close = line.find(L']');
+            const std::wstring name =
+                close == std::wstring::npos ? line.substr(1) : line.substr(1, close - 1);
+            in_shell = _wcsicmp(name.c_str(), L"Shell") == 0;
+            continue;
+        }
+        if (!in_shell)
+            continue;
+        const size_t eq = line.find(L'=');
+        if (eq == std::wstring::npos)
+            continue;
+        out[line.substr(0, eq)] = line.substr(eq + 1) == L"1";
+        if (end == text.size())
+            break;
+    }
+    return out;
+}
+
+} // namespace
+
+bool shell_backup_exists()
+{
+    if (lc_dev_mode())
+        return false;
+    const DWORD attr = GetFileAttributesW(shell_backup_path().c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+bool shell_backup_save_if_missing(const std::vector<ShellEntry>& entries)
+{
+    if (lc_dev_mode())
+        return false;
+    if (shell_backup_exists())
+        return true;
+    std::wstring text = L"[Shell]\n";
+    for (const ShellEntry& e : entries) {
+        if (!e.can_toggle || e.id.empty())
+            continue;
+        text += e.id;
+        text += e.enabled ? L"=1\n" : L"=0\n";
+    }
+    return write_text_file_atomic(shell_backup_path(), text);
+}
+
+bool shell_entries_restore_backup(const std::vector<ShellEntry>& entries, int& restored,
+                                  std::wstring& error)
+{
+    restored = 0;
+    error.clear();
+    if (lc_dev_mode()) {
+        error = L"Disabled in DEV mode.";
+        return false;
+    }
+    const std::map<std::wstring, bool> saved = read_shell_backup();
+    if (saved.empty()) {
+        error = L"No previous shell menu state saved.";
+        return false;
+    }
+    std::vector<ShellEntry> batch;
+    std::vector<bool> targets;
+    for (const ShellEntry& e : entries) {
+        if (!e.can_toggle)
+            continue;
+        auto it = saved.find(e.id);
+        if (it == saved.end() || it->second == e.enabled)
+            continue;
+        batch.push_back(e);
+        targets.push_back(it->second);
+    }
+    if (batch.empty()) {
+        delete_path_any(shell_backup_path());
+        return true;
+    }
+    bool any_changed = false;
+    bool failed = false;
+    for (size_t i = 0; i < batch.size(); ++i)
+        if (!apply_shell_entry_change(batch[i], targets[i], any_changed, error))
+            failed = true;
+    if (any_changed)
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, nullptr, nullptr);
+    if (failed)
+        return false;
+    restored = static_cast<int>(batch.size());
+    delete_path_any(shell_backup_path());
+    return true;
 }

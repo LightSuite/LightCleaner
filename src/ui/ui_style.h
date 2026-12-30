@@ -160,6 +160,13 @@ inline COLORREF style_disabled(const Theme& t)
 {
     return blend_color(t.bg, t.text2, 0.45);
 }
+// Button outline: one step stronger than the hairline card border for a
+// soft, Windows 11-style edge that still reads as a control on both the page
+// and card surfaces.
+inline COLORREF style_button_border(const Theme& t)
+{
+    return blend_color(t.border, t.text2, t.dark ? 0.18 : 0.14);
+}
 
 // Shared scrollbar gutter metrics (logical px, scale with s()): track hit zone
 // is 10px wide and inset 8px from the container's right edge; content keeps a

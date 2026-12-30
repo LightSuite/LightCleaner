@@ -358,7 +358,7 @@ void MainWindow::paint_uninstall(Canvas& c)
     c.boxed(card.left, card.top, card.right, card.bottom, s(8), theme_.card, theme_.border);
     RECT search{ card.left + s(12), card.top + s(8), card.left + s(12) + std::min(s(260), static_cast<int>(card.right - card.left) - s(24)), card.top + s(38) };
     draw_text_edit(c, fonts_.body, uninst_search_edit_, search, theme_.text, theme_.text2, L"Search programs...",
-                   focus_ == FocusUninstSearch, theme_.bg, theme_.border, theme_.accent);
+                   focus_ == FocusUninstSearch, theme_.control, theme_.border, theme_.accent, caret_on_);
 
     const int body_l = card.left + s(12);
     const int body_r = lt_.uninst_body.right - s(kScrollContentInset);

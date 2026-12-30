@@ -132,6 +132,9 @@ void clipboard_set_text(const std::wstring& text);
 #define debloat_revert fake_debloat_revert
 #define enumerate_shell_entries fake_enumerate_shell_entries
 #define shell_entries_set_enabled fake_shell_entries_set_enabled
+#define shell_backup_exists fake_shell_backup_exists
+#define shell_backup_save_if_missing fake_shell_backup_save_if_missing
+#define shell_entries_restore_backup fake_shell_entries_restore_backup
 #define enumerate_default_apps fake_enumerate_default_apps
 #define apply_default_app_category fake_apply_default_app_category
 #define restore_previous_defaults fake_restore_previous_defaults
@@ -205,6 +208,9 @@ void clipboard_set_text(const std::wstring& text);
 #undef debloat_revert
 #undef enumerate_shell_entries
 #undef shell_entries_set_enabled
+#undef shell_backup_exists
+#undef shell_backup_save_if_missing
+#undef shell_entries_restore_backup
 #undef enumerate_default_apps
 #undef apply_default_app_category
 #undef restore_previous_defaults
@@ -333,6 +339,8 @@ struct UxFakes {
     std::vector<std::wstring> shell_toggled_ids;
     bool int_shell_fail = false;
     std::wstring int_shell_error;
+    bool shell_backup = false;
+    std::map<std::wstring, bool> shell_backup_states;
     std::vector<CategoryState> default_categories;
     bool default_has_backup = false;
     int default_enum_calls = 0;
@@ -908,6 +916,38 @@ bool fake_shell_entries_set_enabled(const std::vector<ShellEntry>& entries, bool
         }
     }
     ++g_fx.shell_notify_calls; // one SHChangeNotify per batch
+    return true;
+}
+bool fake_shell_backup_exists() { return g_fx.shell_backup; }
+bool fake_shell_backup_save_if_missing(const std::vector<ShellEntry>& entries)
+{
+    if (!g_fx.shell_backup) {
+        g_fx.shell_backup = true;
+        for (const ShellEntry& e : entries)
+            if (e.can_toggle)
+                g_fx.shell_backup_states[e.id] = e.enabled;
+    }
+    return true;
+}
+bool fake_shell_entries_restore_backup(const std::vector<ShellEntry>& entries, int& restored,
+                                       std::wstring& error)
+{
+    if (!g_fx.shell_backup) {
+        error = L"No previous shell menu state saved.";
+        return false;
+    }
+    restored = 0;
+    for (const ShellEntry& e : entries) {
+        auto it = g_fx.shell_backup_states.find(e.id);
+        if (!e.can_toggle || it == g_fx.shell_backup_states.end() || it->second == e.enabled)
+            continue;
+        for (ShellEntry& x : g_fx.shell_entries)
+            if (x.id == e.id)
+                x.enabled = it->second;
+        ++restored;
+    }
+    g_fx.shell_backup = false;
+    g_fx.shell_backup_states.clear();
     return true;
 }
 DefaultAppsSnapshot fake_enumerate_default_apps()
@@ -2354,6 +2394,8 @@ static void ux_reset_fakes()
     g_fx.shell_toggled_ids.clear();
     g_fx.int_shell_fail = false;
     g_fx.int_shell_error.clear();
+    g_fx.shell_backup = false;
+    g_fx.shell_backup_states.clear();
     g_fx.default_categories.clear();
     g_fx.default_has_backup = false;
     g_fx.default_enum_calls = 0;
@@ -4034,6 +4076,31 @@ static bool ux_flow_integrations(UxCtx& ux)
              std::string("calls=") + std::to_string(g_fx.shell_toggle_calls) +
                  " notifies=" + std::to_string(g_fx.shell_notify_calls) +
                  " ids=" + std::to_string(g_fx.shell_toggled_ids.size()));
+
+    // 2b. Default Windows re-enables changed entries; Restore returns to the
+    // snapshot saved before the first LightCleaner change.
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.int_btn_default_windows);
+    w.relayout();
+    bool default_win_ok = w.int_shell_has_backup_;
+    for (const ShellEntry& e : w.int_shell_entries_)
+        if (e.program_name == L"Dropbox" && !e.enabled)
+            default_win_ok = false;
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.int_btn_restore);
+    w.relayout();
+    bool restore_shell_ok = !w.int_shell_has_backup_;
+    for (const ShellEntry& e : w.int_shell_entries_) {
+        if (e.program_name != L"Dropbox")
+            continue;
+        if (e.scope == L"Folder" && e.enabled)
+            restore_shell_ok = false;
+        if (e.scope == L"Files (*)" && !e.enabled)
+            restore_shell_ok = false;
+    }
+    ux_check(ux, flow, n, "default-windows-and-restore", default_win_ok && restore_shell_ok,
+             std::string("default=") + (default_win_ok ? "1" : "0") +
+                 " restore=" + (restore_shell_ok ? "1" : "0"));
 
     // 3. Default apps: pick Chrome from the Browser card menu, confirm, apply
     // through one batch with 4 association requests and one notify.

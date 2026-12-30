@@ -239,7 +239,7 @@ void MainWindow::paint_schedule(Canvas& c)
     c.text(fonts_.section, L"PROFILE", RECT{ lt_.sched_name.left, ec.top + s(4), ec.right - s(20), ec.top + s(16) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
     draw_text_edit(c, fonts_.body, sched_name_edit_, lt_.sched_name, theme_.text, theme_.text2, L"Profile name",
-                   focus_ == FocusScheduleName, theme_.bg, theme_.border, theme_.accent);
+                   focus_ == FocusScheduleName, theme_.control, theme_.border, theme_.accent, caret_on_);
     {
         bool hover = rect_contains(lt_.sched_enabled, mouse_);
         paint_check(c, lt_.sched_enabled, p.enabled, false, false, hover);
@@ -288,9 +288,9 @@ void MainWindow::paint_schedule(Canvas& c)
             RECT r = lt_.sched_wd[i];
             bool active = (p.weekday_mask & (1 << i)) != 0;
             bool hover = rect_contains(r, mouse_);
-            COLORREF fill = active ? theme_.accent : (hover ? theme_.hover : theme_.bg);
-            COLORREF edge = active ? theme_.accent : theme_.border;
-            COLORREF fg = active ? theme_.on_accent : (hover ? theme_.text : theme_.text2);
+            COLORREF fill = active ? theme_.accent : (hover ? theme_.hover : theme_.control);
+            COLORREF edge = active ? theme_.accent : style_button_border(theme_);
+            COLORREF fg = active ? theme_.on_accent : theme_.text;
             c.boxed(r.left, r.top, r.right, r.bottom, s(6), fill, edge);
             c.text(active ? fonts_.small_strong : fonts_.small, kDays[i], r,
                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, fg);

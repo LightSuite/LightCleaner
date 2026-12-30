@@ -39,7 +39,8 @@ int measure_wrapped(Canvas& c, const UiFont& font, const std::wstring& text, int
 // Draws a single-line text field with placeholder, selection and caret.
 void draw_text_edit(Canvas& c, const UiFont& font, const TextEdit& edit, RECT rect,
                     COLORREF text_color, COLORREF hint_color, const std::wstring& placeholder,
-                    bool focused, COLORREF bg, COLORREF border, COLORREF accent);
+                    bool focused, COLORREF bg, COLORREF border, COLORREF accent,
+                    bool caret_visible = true);
 
 // Vertical scrollbar. offset is the first visible row, total/visible are row
 // counts. The gutter is part of track (already inset by the caller).

@@ -1191,7 +1191,7 @@ void MainWindow::paint_clean(Canvas& c)
 
     if (expert) {
         draw_text_edit(c, fonts_.body, search_edit_, lt_.search, theme_.text, theme_.text2, L"Search rules...",
-                       focus_ == FocusCleanSearch, theme_.bg, theme_.border, theme_.accent);
+                       focus_ == FocusCleanSearch, theme_.control, theme_.border, theme_.accent, caret_on_);
     }
     // One primary action per view: Clean when there is selected work, otherwise Analyze.
     bool busy = scanning_ || cleaning_;
@@ -1244,9 +1244,9 @@ void MainWindow::paint_global_level_bar(Canvas& c, bool expert)
         bool hov = rect_contains(pr, mouse_);
         bool pressed = hov && mouse_pressed_;
         COLORREF fill = is_active ? (pressed ? style_accent_pressed(theme_) : theme_.accent)
-                                  : (pressed ? style_press_fill(theme_) : (hov ? theme_.hover : theme_.bg));
-        COLORREF edge = is_active ? theme_.accent : theme_.border;
-        COLORREF fg = is_active ? theme_.on_accent : (hov ? theme_.text : theme_.text2);
+                                  : (pressed ? style_press_fill(theme_) : (hov ? theme_.hover : theme_.control));
+        COLORREF edge = is_active ? theme_.accent : style_button_border(theme_);
+        COLORREF fg = is_active ? theme_.on_accent : (hov ? theme_.text : theme_.text);
         c.boxed(pr.left, pr.top, pr.right, pr.bottom, s(6), fill, edge);
         c.text(is_active ? fonts_.small_strong : fonts_.small, labels[static_cast<size_t>(k)],
                inset_rect(pr, s(3), 0), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
@@ -1398,9 +1398,9 @@ void MainWindow::paint_clean_standard(Canvas& c)
             bool hov = rect_contains(pr, mouse_);
             bool pressed = hov && mouse_pressed_;
             COLORREF fill = is_active ? (pressed ? style_accent_pressed(theme_) : theme_.accent)
-                                      : (pressed ? style_press_fill(theme_) : (hov ? theme_.hover : theme_.bg));
-            COLORREF edge = is_active ? theme_.accent : theme_.border;
-            COLORREF fg = is_active ? theme_.on_accent : (hov ? theme_.text : theme_.text2);
+                                      : (pressed ? style_press_fill(theme_) : (hov ? theme_.hover : theme_.control));
+            COLORREF edge = is_active ? theme_.accent : style_button_border(theme_);
+            COLORREF fg = is_active ? theme_.on_accent : theme_.text;
             if (k == 3 && has_session && !is_active)
                 edge = blend_color(theme_.border, theme_.bad, 0.45);
             c.boxed(pr.left, pr.top, pr.right, pr.bottom, s(6), fill, edge);

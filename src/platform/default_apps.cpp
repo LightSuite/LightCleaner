@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 
 #include <algorithm>
 #include <cwchar>
@@ -43,6 +44,34 @@ std::wstring strip_quotes(std::wstring s)
     while (!s.empty() && (s.back() == L' ' || s.back() == L'"'))
         s.pop_back();
     return s;
+}
+
+// Resolves Windows indirect display strings ("@C:\...\x.exe,-4",
+// "@{Package?ms-resource://...}") to the user-facing text. Plain strings are
+// returned trimmed; unresolved indirect strings return empty so callers fall
+// back to a real file name instead of showing the raw resource token.
+std::wstring resolve_display_string(const std::wstring& raw)
+{
+    std::wstring s = raw;
+    while (!s.empty() && (s.front() == L' ' || s.front() == L'\t'))
+        s.erase(s.begin());
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'\t'))
+        s.pop_back();
+    if (s.empty())
+        return {};
+    if (s.front() != L'@')
+        return s;
+    wchar_t buf[1024] = L"";
+    if (SUCCEEDED(SHLoadIndirectString(s.c_str(), buf, static_cast<UINT>(std::size(buf)), nullptr))) {
+        std::wstring out = buf;
+        while (!out.empty() && (out.front() == L' ' || out.front() == L'\t'))
+            out.erase(out.begin());
+        while (!out.empty() && (out.back() == L' ' || out.back() == L'\t'))
+            out.pop_back();
+        if (!out.empty() && out.front() != L'@')
+            return out;
+    }
+    return {};
 }
 
 std::wstring expand_env(const std::wstring& value)
@@ -261,8 +290,8 @@ const ExeInfo& exe_info_for(const std::wstring& raw_path)
                         return {};
                     return strip_quotes(std::wstring(value));
                 };
-                info.description = read(L"FileDescription");
-                info.product = read(L"ProductName");
+                info.description = resolve_display_string(read(L"FileDescription"));
+                info.product = resolve_display_string(read(L"ProductName"));
             }
         }
     }
@@ -286,8 +315,7 @@ ProgIdInfo load_progid_info(const std::wstring& progid)
         return info;
     info.exists = true;
     reg_get_sz(HKEY_CLASSES_ROOT, key, nullptr, info.name);
-    if (info.name.rfind(L'@', 0) == 0)
-        info.name.clear();
+    info.name = resolve_display_string(info.name);
     reg_get_sz(HKEY_CLASSES_ROOT, key + L"\\shell\\open\\command", nullptr, info.command, true);
     info.exe = command_exe(info.command);
     if (info.name.empty() && !info.exe.empty()) {
@@ -381,6 +409,9 @@ void scan_registered_applications(Discovery& d)
                     continue;
                 std::wstring app_name;
                 if (!reg_get_sz(r, kv.second, L"ApplicationName", app_name))
+                    app_name.clear();
+                app_name = resolve_display_string(app_name);
+                if (app_name.empty())
                     app_name = kv.first;
                 d.scan_capabilities(r, kv.second, app_name, L"");
                 break;
@@ -400,6 +431,9 @@ void scan_start_menu_internet(Discovery& d)
             const std::wstring base = L"SOFTWARE\\Clients\\StartMenuInternet\\" + client;
             std::wstring app_name;
             if (!reg_get_sz(root, base + L"\\Capabilities", L"ApplicationName", app_name))
+                app_name.clear();
+            app_name = resolve_display_string(app_name);
+            if (app_name.empty())
                 app_name = client;
             std::wstring command;
             reg_get_sz(root, base + L"\\shell\\open\\command", nullptr, command, true);
@@ -444,8 +478,15 @@ void scan_open_with_progids(Discovery& d)
         if (!reg_enum_value_names(HKEY_CLASSES_ROOT, std::wstring(a.assoc) + L"\\OpenWithProgids",
                                   names))
             continue;
-        for (const std::wstring& progid : names)
+        for (const std::wstring& progid : names) {
+            // OpenWithProgids also lists file-type handlers (e.g. jpegfile) and
+            // packaged-app stubs without a command: only real apps with a
+            // launchable executable belong in the default-app picker.
+            const ProgIdInfo& pi = d.info(progid);
+            if (pi.exe.empty())
+                continue;
             d.add_mapping(L"", L"", a.assoc, progid, false);
+        }
     }
 }
 
