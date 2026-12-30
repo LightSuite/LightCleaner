@@ -33,6 +33,7 @@ int main()
     test_dev();
     test_tune();
     test_debloat();
+    test_integrations();
     // Resolution-adaptive UI DPI (1180x760 logical main window).
     CHECK(resolve_ui_dpi(96, 1920, 1040, 1180, 760) == 96);
     CHECK(resolve_ui_dpi(96, 3840, 2120, 1180, 760) == 196);

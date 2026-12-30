@@ -44,10 +44,10 @@ RECT work_area_for_window(HWND hwnd)
     return work;
 }
 
-constexpr int kNavCount = 9;
-const wchar_t* kNavLabels[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
-const wchar_t* kNavGlyphs[] = { L"\uE74D", L"\uE945", L"\uE90F", L"\uE7C3", L"\uE823", L"\uE7E8", L"\uE71D", L"\uE711", L"\uE713" };
-const wchar_t* kPageTitles[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Exclusions", L"Settings" };
+constexpr int kNavCount = 10;
+const wchar_t* kNavLabels[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Integrations", L"Exclusions", L"Settings" };
+const wchar_t* kNavGlyphs[] = { L"\uE74D", L"\uE945", L"\uE90F", L"\uE7C3", L"\uE823", L"\uE7E8", L"\uE71D", L"\uE774", L"\uE711", L"\uE713" };
+const wchar_t* kPageTitles[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Integrations", L"Exclusions", L"Settings" };
 const wchar_t* kPageSubtitlesStandard[] = {
     L"Pick a cleaning level per app. Nothing that signs you out is included below level 3.",
 };
@@ -62,6 +62,7 @@ const wchar_t* kOtherSubtitles[] = {
     L"Automatic cleaning through Windows Task Scheduler. Runs even when the app is closed.",
     L"Programs that start with Windows. Disable first; delete only when you are sure.",
     L"Uninstall programs and remove leftover files, folders, shortcuts and registry keys.",
+    L"Turn Explorer context-menu entries on or off and choose your default apps in one click.",
     L"Paths and registry keys that cleaning must never touch.",
     L"Safety, bundled database and application preferences.",
 };
@@ -769,6 +770,11 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
             settings_on_update_message(std::move(msg));
         return 0;
     }
+    case WM_APP_INT_SHELL:
+    case WM_APP_INT_DEFAULTS:
+    case WM_APP_INT_APPLY:
+        integrations_poll();
+        return 0;
     case WM_APP_SCAN: {
         long long idx = static_cast<long long>(static_cast<LONG_PTR>(lparam));
         on_scan_update(static_cast<size_t>(wparam), idx);
@@ -819,6 +825,12 @@ bool MainWindow::on_create(HINSTANCE instance)
             model_.settings.last_page += 1;
         model_.settings.nav_version = 4;
     }
+    if (model_.settings.nav_version < 5) {
+        // Integrations was inserted after Uninstaller, before Exclusions.
+        if (model_.settings.last_page >= 7)
+            model_.settings.last_page += 1;
+        model_.settings.nav_version = 5;
+    }
     page_ = model_.settings.last_page;
     if (page_ < 0 || page_ >= kNavCount)
         page_ = PageClean;
@@ -857,6 +869,9 @@ bool MainWindow::on_create(HINSTANCE instance)
     }
     if (page_ == PageDebloat) {
         debloat_load_state();
+    }
+    if (page_ == PageIntegrations) {
+        integrations_ensure_loaded();
     }
     apply_window_theme(hwnd_, theme_);
     RECT rc{};
@@ -1354,6 +1369,102 @@ void MainWindow::relayout()
                                     lt_.uninst_detail.left + s(12) + s(88), lt_.uninst_btn_leftovers.bottom };
         lt_.uninst_detail_scroll = RECT{ lt_.uninst_detail.left + s(1), lt_.uninst_detail.top + s(1),
                                          lt_.uninst_detail.right - s(1), lt_.uninst_btn_leftovers.top - s(8) };
+    } else if (page_ == PageIntegrations) {
+        // Section switch at the top, then per-section content down to the
+        // bottom margin (bottom margin == side margin).
+        const int seg_w = s(132), seg_h = s(32);
+        lt_.int_seg_shell = RECT{ cx0, top, cx0 + seg_w, top + seg_h };
+        lt_.int_seg_defaults = RECT{ cx0 + seg_w, top, cx0 + seg_w * 2, top + seg_h };
+        const int section_top = top + seg_h + s(12);
+        if (int_section_ == 0) {
+            const int toolbar_h = s(32);
+            const int search_w = s(260);
+            lt_.int_search = RECT{ cx0, section_top, cx0 + search_w, section_top + toolbar_h };
+            const int fw = s(76);
+            const int fx = lt_.int_search.right + s(8);
+            for (int i = 0; i < 3; ++i)
+                lt_.int_filter[i] = RECT{ fx + i * fw, section_top, fx + (i + 1) * fw, section_top + toolbar_h };
+            const int restore_w = s(112);
+            lt_.int_btn_restore = RECT{ cx1 - restore_w, section_top, cx1, section_top + toolbar_h };
+            const int card_top = section_top + toolbar_h + s(12);
+            lt_.int_list_card = RECT{ cx0, card_top, cx1, bottom };
+            const int head_h = s(34);
+            lt_.int_list_head = RECT{ lt_.int_list_card.left, card_top, lt_.int_list_card.right, card_top + head_h };
+            lt_.int_list_body = RECT{ lt_.int_list_card.left + s(1), card_top + head_h,
+                                      lt_.int_list_card.right - s(1), lt_.int_list_card.bottom - s(1) };
+            lt_.int_list_scroll = RECT{ lt_.int_list_body.right - s(kScrollTrackInset + kScrollTrackWidth),
+                                        lt_.int_list_body.top + s(2),
+                                        lt_.int_list_body.right - s(kScrollTrackInset),
+                                        lt_.int_list_body.bottom - s(4) };
+            // Rows: 32px program header + 32px per entry. Rects are computed
+            // from the filtered groups and the current scroll offset so paint
+            // and hit-testing read the exact same switch boxes.
+            const int row_h = s(32);
+            int content_h = s(6);
+            for (const ShellProgramGroup& g : int_groups_)
+                content_h += row_h * (1 + static_cast<int>(g.entries.size()));
+            content_h += s(6);
+            lt_.int_shell_content_h = content_h;
+            const int view_h = std::max(1, static_cast<int>(lt_.int_list_body.bottom - lt_.int_list_body.top));
+            const int max_scroll = std::max(0, content_h - view_h);
+            if (int_shell_scroll_ > max_scroll)
+                int_shell_scroll_ = max_scroll;
+            if (int_shell_scroll_ < 0)
+                int_shell_scroll_ = 0;
+            const int body_r = lt_.int_list_body.right - s(kScrollContentInset);
+            const int on_right = body_r;
+            lt_.int_prog_switch.assign(int_groups_.size(), RECT{});
+            lt_.int_entry_switch.clear();
+            int y = lt_.int_list_body.top + s(4) - int_shell_scroll_;
+            for (size_t gi = 0; gi < int_groups_.size(); ++gi) {
+                const ShellProgramGroup& g = int_groups_[gi];
+                const int mid = y + row_h / 2;
+                lt_.int_prog_switch[gi] = RECT{ on_right - s(40), mid - s(10), on_right, mid + s(10) };
+                y += row_h;
+                for (size_t ei = 0; ei < g.entries.size(); ++ei) {
+                    const int emid = y + row_h / 2;
+                    lt_.int_entry_switch.push_back(
+                        RECT{ on_right - s(40), emid - s(10), on_right, emid + s(10) });
+                    y += row_h;
+                }
+            }
+        } else {
+            const int row_h = s(32);
+            const int bottom_row_h = row_h;
+            const int cards_bottom = bottom - bottom_row_h - s(12);
+            lt_.int_btn_restore_defaults = RECT{ cx0, bottom - row_h, cx0 + s(156), bottom };
+            lt_.int_btn_open_settings = RECT{ lt_.int_btn_restore_defaults.right + s(8),
+                                              bottom - row_h,
+                                              lt_.int_btn_restore_defaults.right + s(8) + s(196), bottom };
+            lt_.int_defaults_scroll = RECT{ cx1 - s(kScrollTrackInset + kScrollTrackWidth),
+                                            section_top + s(2), cx1 - s(kScrollTrackInset),
+                                            cards_bottom - s(2) };
+            const int card_r = cx1 - s(kScrollContentInset);
+            const int card_h = s(96);
+            const int gap = s(12);
+            const int content_h = s(4) + kAppCategoryCount * card_h +
+                                  (kAppCategoryCount - 1) * gap + s(4);
+            lt_.int_defaults_content_h = content_h;
+            const int view_h = std::max(1, cards_bottom - section_top);
+            const int max_scroll = std::max(0, content_h - view_h);
+            if (int_defaults_scroll_ > max_scroll)
+                int_defaults_scroll_ = max_scroll;
+            if (int_defaults_scroll_ < 0)
+                int_defaults_scroll_ = 0;
+            lt_.int_cat_card.assign(kAppCategoryCount, RECT{});
+            lt_.int_cat_change.assign(kAppCategoryCount, RECT{});
+            int y = section_top + s(4) - int_defaults_scroll_;
+            for (int c = 0; c < kAppCategoryCount; ++c) {
+                const RECT card{ cx0, y, card_r, y + card_h };
+                lt_.int_cat_card[static_cast<size_t>(c)] = card;
+                const int bw = s(96), bh = s(32);
+                lt_.int_cat_change[static_cast<size_t>(c)] = RECT{ card.right - s(16) - bw,
+                                                                   card.top + s(16),
+                                                                   card.right - s(16),
+                                                                   card.top + s(16) + bh };
+                y += card_h + gap;
+            }
+        }
     } else if (page_ == PageExclusions) {
         lt_.excl_input = RECT{ cx0, top, cx1 - s(120), top + s(32) };
         lt_.excl_add = RECT{ lt_.excl_input.right + s(8), top, cx1, top + s(32) };
@@ -1488,6 +1599,8 @@ void MainWindow::switch_page(int page)
         startup_refresh();
     } else if (page == PageUninstaller) {
         uninstall_refresh();
+    } else if (page == PageIntegrations) {
+        integrations_ensure_loaded();
     } else if (page == PageSettings) {
         settings_scroll_ = 0;
     }
@@ -1657,6 +1770,8 @@ void MainWindow::on_mouse_move(POINT pt)
         handled = mouse_startup_move(pt);
     else if (page_ == PageUninstaller)
         handled = mouse_uninstall_move(pt);
+    else if (page_ == PageIntegrations)
+        handled = mouse_integrations_move(pt);
     else if (page_ == PageExclusions)
         handled = mouse_exclusions_move(pt);
     else if (page_ == PageSettings)
@@ -1710,6 +1825,8 @@ void MainWindow::on_lbutton_down(POINT pt)
         handled = mouse_startup_down(pt);
     else if (page_ == PageUninstaller)
         handled = mouse_uninstall_down(pt);
+    else if (page_ == PageIntegrations)
+        handled = mouse_integrations_down(pt);
     else if (page_ == PageExclusions)
         handled = mouse_exclusions_down(pt);
     else if (page_ == PageSettings)
@@ -1749,6 +1866,8 @@ void MainWindow::on_mouse_wheel(int delta, POINT pt)
         handled = wheel_startup(delta, pt);
     else if (page_ == PageUninstaller)
         handled = wheel_uninstall(delta, pt);
+    else if (page_ == PageIntegrations)
+        handled = wheel_integrations(delta, pt);
     else if (page_ == PageExclusions)
         handled = wheel_exclusions(delta, pt);
     else if (page_ == PageSettings)
@@ -1795,8 +1914,11 @@ void MainWindow::on_key_down(UINT vk)
         edit = &uninst_search_edit_;
     else if (focus_ == FocusExclInput)
         edit = &excl_edit_;
+    else if (focus_ == FocusIntegrationsSearch)
+        edit = &int_search_edit_;
     if (edit) {
-        bool is_search = (focus_ == FocusCleanSearch || focus_ == FocusUninstSearch);
+        bool is_search = (focus_ == FocusCleanSearch || focus_ == FocusUninstSearch ||
+                          focus_ == FocusIntegrationsSearch);
         if (vk == VK_RETURN) {
             if (focus_ == FocusExclInput)
                 exclusions_add_from_input();
@@ -1820,6 +1942,8 @@ void MainWindow::on_key_down(UINT vk)
                 rebuild_clean_lists();
             else if (focus_ == FocusUninstSearch)
                 uninstall_filter();
+            else if (focus_ == FocusIntegrationsSearch)
+                integrations_rebuild_view();
             InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
@@ -1831,10 +1955,14 @@ void MainWindow::on_key_down(UINT vk)
             return;
         }
         if (edit->handle_key(vk, ctrl, shift)) {
-            if (!is_search || focus_ == FocusCleanSearch)
+            if (focus_ == FocusCleanSearch)
                 rebuild_clean_lists();
             else if (focus_ == FocusUninstSearch)
                 uninstall_filter();
+            else if (focus_ == FocusIntegrationsSearch)
+                integrations_rebuild_view();
+            else if (!is_search)
+                rebuild_clean_lists();
             InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
@@ -1866,6 +1994,8 @@ void MainWindow::on_char(wchar_t ch)
         edit = &uninst_search_edit_;
     else if (focus_ == FocusExclInput)
         edit = &excl_edit_;
+    else if (focus_ == FocusIntegrationsSearch)
+        edit = &int_search_edit_;
     if (!edit)
         return;
     edit->handle_char(ch, 256);
@@ -1873,6 +2003,8 @@ void MainWindow::on_char(wchar_t ch)
         rebuild_clean_lists();
     else if (focus_ == FocusUninstSearch)
         uninstall_filter();
+    else if (focus_ == FocusIntegrationsSearch)
+        integrations_rebuild_view();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -1885,6 +2017,8 @@ void MainWindow::on_timer(UINT_PTR id)
             refresh_process_snapshot();
         poll_link_commands();
         publish_link_state();
+        if (page_ == PageIntegrations)
+            integrations_poll();
         caret_on_ = !caret_on_;
         // Keep the footer (analysis/clean progress) refreshing while busy.
         if ((focus_ != FocusNone || scanning_ || cleaning_ || page_ == PageBoost) &&
@@ -2193,6 +2327,8 @@ void MainWindow::on_paint(HDC dc, const RECT* dirty)
         paint_startup(c);
     else if (page_ == PageUninstaller)
         paint_uninstall(c);
+    else if (page_ == PageIntegrations)
+        paint_integrations(c);
     else if (page_ == PageExclusions)
         paint_exclusions(c);
     else if (page_ == PageSettings)

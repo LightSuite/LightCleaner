@@ -18,16 +18,16 @@ Known visual gaps (seen in screenshots; some captures were mid-edit: confirm in 
   user action.
 - `src/core/`: pure tested logic (`rule`, `rule_classifier`, `rules_loader`, `clean_plan`,
   `exclusions`, `levels`, `session_guard`, `settings`, `schedule`, `startup_logic`,
-  `uninstall_logic`, `report`, `format`, `ini_parser`, `env_expand`, `tune`, `debloat`).
-  Keep Win32-free.
+  `uninstall_logic`, `report`, `format`, `ini_parser`, `env_expand`, `tune`, `debloat`,
+  `shell_entries`, `default_apps`). Keep Win32-free.
 - `src/platform/`: `util` (identity/DEV), `storage`, `scan`/`fs_clean` (scan/clean, recycle,
   backup), `registry`/`reg_backup`, `process_state`, `task_scheduler`, `system_tasks`,
   `startup`, `uninstall`, `notify`, `shell_integration`, `lightlink`, `tune`, `debloat`,
-  `shell_health`.
+  `shell_health`, `shell_entries`, `assoc_hash`, `default_apps`.
 - `src/ui/`: `theme`, `text`, `gfx`, `ui_style.h`, `app_icon`, `tray`, `themed_menu`,
   `widgets`, `dialogs`, `main_window`, and page views (`clean_view`, `optimize_view`,
-  `debloat_view`, `schedule_view`, `startup_view`, `uninstall_view`, `exclusions_view`,
-  `settings_view`, `app_options`).
+  `debloat_view`, `schedule_view`, `startup_view`, `uninstall_view`, `integrations_view`,
+  `exclusions_view`, `settings_view`, `app_options`).
 - `src/setup/`: self-elevating installer/uninstaller (`--auto`, UAC, HKLM uninstall entry).
 - `src/tests/`: `test_main.cpp` (rules/data/platform/system/levels/dev tests) and render
   harness `src/tests/render/render_cleaner.cpp`.

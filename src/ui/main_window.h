@@ -17,11 +17,14 @@
 
 #include "../app_model.h"
 #include "../core/debloat.h"
+#include "../core/default_apps.h"
 #include "../core/levels.h"
 #include "../core/scan_types.h"
+#include "../core/shell_entries.h"
 #include "../core/startup_logic.h"
 #include "../core/tune.h"
 #include "../core/uninstall_logic.h"
+#include "../platform/default_apps.h"
 #include "../platform/task_scheduler.h"
 #include "../platform/uninstall.h"
 #include "../platform/update.h"
@@ -57,6 +60,30 @@ struct UninstallShared {
     CleanReport report;
 };
 
+struct IntegrationsShellShared {
+    std::mutex m;
+    std::vector<ShellEntry> entries;
+    bool done = false;
+};
+
+struct IntegrationsDefaultsShared {
+    std::mutex m;
+    DefaultAppsSnapshot snapshot;
+    bool done = false;
+};
+
+struct IntegrationsApplyShared {
+    std::mutex m;
+    CategoryApplyResult result;
+    DefaultAppsSnapshot snapshot;
+    bool done = false;
+    std::wstring summary; // restore summary
+    int restored = 0;
+    int failed = 0;
+    bool restore = false;
+    bool restore_ok = false;
+};
+
 enum class ButtonKind { Neutral, Accent, Link, Danger, Ghost };
 
 class MainWindow {
@@ -70,6 +97,9 @@ public:
     static constexpr UINT WM_APP_CLEAN = WM_APP + 41;
     static constexpr UINT WM_APP_TASK = WM_APP + 42;
     static constexpr UINT WM_APP_UPDATE = WM_APP + 43;
+    static constexpr UINT WM_APP_INT_SHELL = WM_APP + 44;
+    static constexpr UINT WM_APP_INT_DEFAULTS = WM_APP + 45;
+    static constexpr UINT WM_APP_INT_APPLY = WM_APP + 46;
 
     enum Page {
         PageClean = 0,
@@ -79,11 +109,12 @@ public:
         PageSchedule,
         PageStartup,
         PageUninstaller,
+        PageIntegrations,
         PageExclusions,
         PageSettings,
         PageCount
     };
-    enum FocusField { FocusNone = 0, FocusCleanSearch, FocusScheduleName, FocusUninstSearch, FocusExclInput };
+    enum FocusField { FocusNone = 0, FocusCleanSearch, FocusScheduleName, FocusUninstSearch, FocusExclInput, FocusIntegrationsSearch };
 
     bool create(HINSTANCE instance, bool start_minimized, bool start_silent, std::wstring* error);
     void destroy();
@@ -197,6 +228,25 @@ public:
         RECT uninst_btn_leftovers{};
         RECT uninst_btn_remove{};
         RECT uninst_btn_back{};
+        // integrations
+        RECT int_seg_shell{};
+        RECT int_seg_defaults{};
+        RECT int_search{};
+        RECT int_filter[3]{};
+        RECT int_btn_restore{};
+        RECT int_list_card{};
+        RECT int_list_head{};
+        RECT int_list_body{};
+        RECT int_list_scroll{};
+        std::vector<RECT> int_prog_switch{};  // indexed like int_groups_
+        std::vector<RECT> int_entry_switch{}; // flattened visible entry rows
+        int int_shell_content_h = 0;
+        RECT int_defaults_scroll{};
+        RECT int_btn_restore_defaults{};
+        RECT int_btn_open_settings{};
+        std::vector<RECT> int_cat_card{};   // indexed by category
+        std::vector<RECT> int_cat_change{}; // indexed by category
+        int int_defaults_content_h = 0;
         // exclusions
         RECT excl_input{};
         RECT excl_add{};
@@ -441,6 +491,33 @@ public:
     void uninstall_back_to_details();
     void on_uninstall_task(int task_id);
 
+    // ---- integrations page (integrations_view.cpp)
+    void integrations_ensure_loaded(bool force_shell = false, bool force_defaults = false);
+    void integrations_start_shell_load();
+    void integrations_start_defaults_load();
+    void integrations_poll();
+    void integrations_rebuild_view();
+    void integrations_set_filter(int filter);
+    void integrations_refresh_snapshot();
+    void integrations_show_section(int section);
+    void integrations_toggle_entry(const std::wstring& id);
+    void integrations_toggle_program(size_t group_index);
+    void integrations_restore_all();
+    void integrations_open_app_menu(AppCategory category, RECT anchor);
+    void integrations_request_apply(AppCategory category, const DefaultAppCandidate& app);
+    void integrations_start_apply(AppCategory category, const DefaultAppCandidate& app);
+    void integrations_restore_defaults();
+    void integrations_open_settings();
+    void integrations_apply_snapshot(const DefaultAppsSnapshot& snap);
+    void paint_toggle(Canvas& c, RECT r, int state, bool hovered, bool pressed, bool disabled);
+    void paint_integrations(Canvas& c);
+    void paint_integrations_shell(Canvas& c, RECT area);
+    void paint_integrations_defaults(Canvas& c, RECT area);
+    bool mouse_integrations_down(POINT pt);
+    bool mouse_integrations_move(POINT pt);
+    bool wheel_integrations(int delta, POINT pt);
+    void integrations_wait_for_tests();
+
     // ---- exclusions page (exclusions_view.cpp)
     void paint_exclusions(Canvas& c);
     bool mouse_exclusions_down(POINT pt);
@@ -665,6 +742,36 @@ public:
     std::wstring uninst_status_;
     std::shared_ptr<UninstallShared> uninst_shared_;
     int uninst_progress_program_ = -1;
+
+    // integrations page state
+    int int_section_ = 0; // 0 = shell menu, 1 = default apps
+    TextEdit int_search_edit_;
+    int int_filter_ = 0; // 0 all, 1 enabled, 2 disabled
+    int int_shell_scroll_ = 0;
+    bool int_shell_loading_ = false;
+    bool int_shell_loaded_ = false;
+    std::wstring int_shell_status_;
+    std::vector<ShellEntry> int_shell_entries_;
+    std::vector<ShellProgramGroup> int_groups_;
+    ShellFilterResult int_filtered_;
+    std::shared_ptr<IntegrationsShellShared> int_shell_shared_;
+    unsigned int int_shell_seq_ = 0;
+    int int_defaults_scroll_ = 0;
+    bool int_defaults_loading_ = false;
+    bool int_defaults_loaded_ = false;
+    bool int_defaults_busy_ = false;
+    bool int_restoring_ = false;
+    int int_busy_category_ = -1;
+    bool int_has_prev_defaults_ = false;
+    std::wstring int_defaults_status_;
+    int int_defaults_status_kind_ = 0;
+    std::wstring int_cat_note_[kAppCategoryCount];
+    int int_cat_note_kind_[kAppCategoryCount] = {};
+    std::vector<CategoryState> int_categories_;
+    std::shared_ptr<IntegrationsDefaultsShared> int_defaults_shared_;
+    unsigned int int_defaults_seq_ = 0;
+    std::shared_ptr<IntegrationsApplyShared> int_apply_shared_;
+    unsigned int int_apply_seq_ = 0;
 
     // exclusions page state
     TextEdit excl_edit_;

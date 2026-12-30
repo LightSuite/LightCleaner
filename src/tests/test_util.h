@@ -17,3 +17,4 @@ void test_levels();
 void test_dev();
 void test_tune();
 void test_debloat();
+void test_integrations();

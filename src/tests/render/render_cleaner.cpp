@@ -124,6 +124,14 @@ void clipboard_set_text(const std::wstring& text);
 #define debloat_refresh_states fake_debloat_refresh_states
 #define debloat_apply fake_debloat_apply
 #define debloat_revert fake_debloat_revert
+#define enumerate_shell_entries fake_enumerate_shell_entries
+#define shell_entries_set_enabled fake_shell_entries_set_enabled
+#define enumerate_default_apps fake_enumerate_default_apps
+#define apply_default_app_category fake_apply_default_app_category
+#define restore_previous_defaults fake_restore_previous_defaults
+#define has_previous_defaults fake_has_previous_defaults
+#define open_default_apps_settings fake_open_default_apps_settings
+#define show_themed_menu fake_show_themed_menu
 
 #include "../../ui/app_options.cpp"
 #include "../../ui/main_window.cpp"
@@ -135,6 +143,7 @@ void clipboard_set_text(const std::wstring& text);
 #include "../../ui/settings_view.cpp"
 #include "../../ui/optimize_view.cpp"
 #include "../../ui/debloat_view.cpp"
+#include "../../ui/integrations_view.cpp"
 
 #undef memory_usage_percent
 #undef is_user_elevated
@@ -182,7 +191,16 @@ void clipboard_set_text(const std::wstring& text);
 #undef debloat_refresh_states
 #undef debloat_apply
 #undef debloat_revert
+#undef enumerate_shell_entries
+#undef shell_entries_set_enabled
+#undef enumerate_default_apps
+#undef apply_default_app_category
+#undef restore_previous_defaults
+#undef has_previous_defaults
+#undef open_default_apps_settings
+#undef show_themed_menu
 
+#include "../../platform/assoc_hash.h"
 #include <algorithm>
 #include <condition_variable>
 #include <cstdint>
@@ -292,6 +310,28 @@ struct UxFakes {
     int deb_revert_calls = 0;
     bool deb_fail = false;
     std::wstring deb_error;
+    // integrations page
+    std::vector<ShellEntry> shell_entries;
+    int shell_enum_calls = 0;
+    int shell_toggle_calls = 0;
+    int shell_notify_calls = 0;
+    std::vector<std::wstring> shell_toggled_ids;
+    bool int_shell_fail = false;
+    std::wstring int_shell_error;
+    std::vector<CategoryState> default_categories;
+    bool default_has_backup = false;
+    int default_enum_calls = 0;
+    int apply_batch_calls = 0;
+    int apply_batch_notifies = 0;
+    std::vector<assoc_hash::DefaultRequest> apply_batch_requests;
+    bool apply_fail = false;
+    std::wstring apply_error;
+    int restore_calls = 0;
+    std::wstring restore_summary;
+    int open_settings_calls = 0;
+    int menu_answer = 0;
+    int menu_calls = 0;
+    std::vector<ThemedMenuSpec> last_menu;
 };
 UxFakes g_fx;
 
@@ -783,6 +823,119 @@ bool fake_debloat_revert(const DebloatTweak& tweak, std::vector<DebloatSavedTwea
     return true;
 }
 
+// Fake integrations platform boundary: in-memory shell entries, category
+// snapshots, batch apply recorder (one call = one notify) and menu answer.
+// No real registry/disk writes and never launches ms-settings.
+std::vector<ShellEntry> fake_enumerate_shell_entries()
+{
+    ++g_fx.shell_enum_calls;
+    return g_fx.shell_entries;
+}
+bool fake_shell_entries_set_enabled(const std::vector<ShellEntry>& entries, bool enabled,
+                                    std::wstring& error)
+{
+    ++g_fx.shell_toggle_calls;
+    if (g_fx.int_shell_fail) {
+        error = g_fx.int_shell_error.empty() ? L"fake shell error" : g_fx.int_shell_error;
+        return false;
+    }
+    for (const ShellEntry& e : entries) {
+        g_fx.shell_toggled_ids.push_back(e.id);
+        for (ShellEntry& x : g_fx.shell_entries) {
+            if (x.id == e.id) {
+                x.enabled = enabled;
+                if (enabled)
+                    x.system_blocked = false;
+            }
+        }
+    }
+    ++g_fx.shell_notify_calls; // one SHChangeNotify per batch
+    return true;
+}
+DefaultAppsSnapshot fake_enumerate_default_apps()
+{
+    ++g_fx.default_enum_calls;
+    DefaultAppsSnapshot s;
+    s.categories = g_fx.default_categories;
+    s.has_backup = g_fx.default_has_backup;
+    return s;
+}
+CategoryApplyResult fake_apply_default_app_category(AppCategory cat,
+                                                    const DefaultAppCandidate& app)
+{
+    CategoryApplyResult res;
+    const AssocApplyPlan plan = plan_category_apply(app, cat);
+    ++g_fx.apply_batch_calls;
+    ++g_fx.apply_batch_notifies; // the fake batch emits one notify
+    for (size_t i = 0; i < plan.assocs.size(); ++i) {
+        assoc_hash::DefaultRequest r;
+        r.ext = plan.assocs[i];
+        r.progid = plan.progids[i];
+        r.enable = true;
+        r.is_url = plan.is_url[i];
+        g_fx.apply_batch_requests.push_back(r);
+    }
+    res.requested = static_cast<int>(plan.assocs.size());
+    if (g_fx.apply_fail) {
+        res.failed = res.requested;
+        res.failed_assocs = plan.assocs;
+        res.error = g_fx.apply_error.empty()
+                        ? L"Applied 0 of " + std::to_wstring(res.requested) +
+                              L". Windows kept the previous defaults; pick them in Settings > "
+                              L"Default apps."
+                        : g_fx.apply_error;
+        return res;
+    }
+    res.applied = res.requested;
+    res.ok = res.requested > 0;
+    for (CategoryState& st : g_fx.default_categories) {
+        if (st.category == cat) {
+            st.current_progid = app.progid;
+            st.current_app = app.name;
+            st.mixed = false;
+            st.mixed_count = 1;
+        }
+    }
+    g_fx.default_has_backup = true;
+    return res;
+}
+bool fake_restore_previous_defaults(std::wstring& summary, int& restored, int& failed)
+{
+    ++g_fx.restore_calls;
+    restored = 4;
+    failed = 0;
+    summary = g_fx.restore_summary.empty() ? L"Restored 4 previous default(s)." : g_fx.restore_summary;
+    g_fx.default_has_backup = false;
+    for (CategoryState& st : g_fx.default_categories) {
+        if (st.category == AppCategory::Browser) {
+            st.current_progid = L"MSEdgeHTM";
+            st.current_app = L"Microsoft Edge";
+            st.mixed = false;
+            st.mixed_count = 1;
+        }
+    }
+    return true;
+}
+bool fake_has_previous_defaults() { return g_fx.default_has_backup; }
+bool fake_open_default_apps_settings(std::wstring& error)
+{
+    ++g_fx.open_settings_calls;
+    (void)error;
+    return true;
+}
+int fake_show_themed_menu(HWND owner, const Theme& theme, const UiFonts& fonts, int dpi,
+                          POINT screen_pt, const std::vector<ThemedMenuSpec>& specs)
+{
+    (void)owner;
+    (void)theme;
+    (void)fonts;
+    (void)dpi;
+    (void)screen_pt;
+    ++g_fx.menu_calls;
+    g_fx.last_menu = specs;
+    return g_fx.menu_answer;
+}
+
 // Fake ScanPool (scan_pool.cpp is excluded from the render link): records the
 // requested rules so the UX harness can deliver fake results on demand.
 struct FakePoolState {
@@ -1094,7 +1247,8 @@ bool is_main_screen(const wchar_t* screen)
 {
     static const wchar_t* kMain[] = { L"clean-std", L"clean-expert", L"boost", L"optimize",
                                       L"debloat",   L"schedule",   L"startup", L"uninstall",
-                                      L"exclusions", L"settings" };
+                                      L"exclusions", L"settings", L"integrations-shell",
+                                      L"integrations-defaults" };
     for (const wchar_t* s : kMain)
         if (wcscmp(screen, s) == 0)
             return true;
@@ -1134,6 +1288,223 @@ void init_window(RenderWindow& ctx, bool dark, int dpi, bool expert, bool empty_
     fill_fake_scan(w, scanned && !empty_rules);
     seed_boost_cache(w);
     w.mouse_ = POINT{ -100000, -100000 };
+}
+
+ShellEntry make_shell_entry(const wchar_t* id, const wchar_t* prog, const wchar_t* exe,
+                            const wchar_t* name, const wchar_t* scope, ShellEntryKind kind,
+                            bool enabled, bool windows = false, bool system_blocked = false)
+{
+    ShellEntry e;
+    e.id = id;
+    e.program_name = prog;
+    e.program_exe = exe;
+    e.entry_name = name;
+    e.scope = scope;
+    e.kind = kind;
+    e.enabled = enabled;
+    e.windows_builtin = windows;
+    e.system_blocked = system_blocked;
+    e.can_toggle = !system_blocked;
+    if (kind == ShellEntryKind::ContextMenu) {
+        e.clsid = L"{11111111-2222-3333-4444-555555555555}";
+        e.display_name = name;
+        e.command = exe;
+    } else {
+        e.verb = name;
+        e.command = std::wstring(L"\"") + exe + L"\" \"%1\"";
+    }
+    return e;
+}
+
+DefaultAppCandidate make_default_app(
+    const wchar_t* name, const wchar_t* exe, const wchar_t* progid,
+    std::initializer_list<std::pair<const wchar_t*, const wchar_t*>> mappings)
+{
+    DefaultAppCandidate c;
+    c.name = name;
+    c.exe_path = exe;
+    c.app_id = shell_normalize_path(exe);
+    c.progid = progid;
+    for (const auto& m : mappings)
+        c.assoc_progids[shell_ascii_lower(m.first)] = m.second;
+    c.coverage = static_cast<int>(mappings.size());
+    return c;
+}
+
+CategoryState make_category_state(AppCategory cat, const wchar_t* cur_progid, const wchar_t* cur_app,
+                                  bool mixed, int mixed_count, std::vector<DefaultAppCandidate> cands)
+{
+    CategoryState st;
+    st.category = cat;
+    st.current_progid = cur_progid;
+    st.current_app = cur_app;
+    st.mixed = mixed;
+    st.mixed_count = mixed_count;
+    st.candidates = std::move(cands);
+    return st;
+}
+
+void seed_integrations_fakes()
+{
+    g_fx.shell_entries = {
+        make_shell_entry(L"com|*|{AIMP}", L"AIMP", L"c:\\program files\\aimp\\aimp.exe",
+                         L"AIMP Shell Extension", L"Files (*)", ShellEntryKind::ContextMenu, true),
+        make_shell_entry(L"verb|*|aimp-play", L"AIMP", L"c:\\program files\\aimp\\aimp.exe",
+                         L"Add to AIMP playlist", L"Files (*)", ShellEntryKind::Verb, true),
+        make_shell_entry(L"com|*|{DROPBOX}", L"Dropbox", L"c:\\program files\\dropbox\\dropboxext.dll",
+                         L"DropboxExt", L"Files (*)", ShellEntryKind::ContextMenu, true),
+        make_shell_entry(L"com|Directory|{DROPBOX}", L"Dropbox",
+                         L"c:\\program files\\dropbox\\dropboxext.dll", L"DropboxExt", L"Folder",
+                         ShellEntryKind::ContextMenu, false),
+        make_shell_entry(L"com|Directory\\Background|{NVIDIA}", L"NVIDIA",
+                         L"c:\\program files\\nvidia corporation\\nvidia shell extension\\nvshell.dll",
+                         L"NVIDIA Shell Extension", L"Folder background",
+                         ShellEntryKind::ContextMenu, true),
+        make_shell_entry(L"com|*|{NVIDIA-DESK}", L"NVIDIA",
+                         L"c:\\program files\\nvidia corporation\\nvidia shell extension\\nvshell.dll",
+                         L"NVIDIA Desktop Context Menu", L"Files (*)", ShellEntryKind::ContextMenu,
+                         false, false, true),
+        make_shell_entry(L"com|*|{7ZIP}", L"7-Zip", L"c:\\program files\\7-zip\\7z.dll",
+                         L"7-Zip", L"Files (*)", ShellEntryKind::ContextMenu, true),
+        make_shell_entry(L"verb|*|7zip-extract", L"7-Zip", L"c:\\program files\\7-zip\\7zfm.exe",
+                         L"Extract with 7-Zip", L"Files (*)", ShellEntryKind::Verb, true),
+        make_shell_entry(L"verb|Directory|7zip-extract-here", L"7-Zip",
+                         L"c:\\program files\\7-zip\\7zfm.exe", L"Extract Here", L"Folder",
+                         ShellEntryKind::Verb, true),
+        make_shell_entry(L"com|*|{WINRAR}", L"WinRAR", L"c:\\program files\\winrar\\rarext.dll",
+                         L"WinRAR", L"Files (*)", ShellEntryKind::ContextMenu, true),
+        make_shell_entry(L"verb|*|winrar-add", L"WinRAR", L"c:\\program files\\winrar\\winrar.exe",
+                         L"Add to archive...", L"Files (*)", ShellEntryKind::Verb, true),
+        make_shell_entry(L"verb|*|winrar-extract", L"WinRAR",
+                         L"c:\\program files\\winrar\\winrar.exe", L"Extract files...",
+                         L"Files (*)", ShellEntryKind::Verb, false),
+        make_shell_entry(L"verb|*|msedge-open", L"Microsoft Edge",
+                         L"c:\\program files (x86)\\microsoft\\edge\\application\\msedge.exe",
+                         L"Open with Edge", L"Files (*)", ShellEntryKind::Verb, true),
+        make_shell_entry(L"verb|*|chrome-open", L"Google Chrome",
+                         L"c:\\program files\\google\\chrome\\application\\chrome.exe",
+                         L"Open with Chrome", L"Files (*)", ShellEntryKind::Verb, true),
+        make_shell_entry(L"verb|Directory|open", L"Windows", L"c:\\windows\\explorer.exe", L"Open",
+                         L"Folder", ShellEntryKind::Verb, true, true),
+        make_shell_entry(L"verb|Directory\\Background|terminal", L"Windows",
+                         L"c:\\windows\\system32\\windowsterminal.exe", L"Open in Terminal",
+                         L"Folder background", ShellEntryKind::Verb, true, true),
+    };
+
+    DefaultAppCandidate edge = make_default_app(
+        L"Microsoft Edge", L"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        L"MSEdgeHTM",
+        { { L"http", L"MSEdgeHTM" }, { L"https", L"MSEdgeHTM" },
+          { L".html", L"MSEdgeHTM" }, { L".htm", L"MSEdgeHTM" } });
+    DefaultAppCandidate chrome = make_default_app(
+        L"Google Chrome", L"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        L"ChromeHTML",
+        { { L"http", L"ChromeHTML" }, { L"https", L"ChromeHTML" },
+          { L".html", L"ChromeHTML" }, { L".htm", L"ChromeHTML" } });
+    DefaultAppCandidate firefox = make_default_app(
+        L"Mozilla Firefox", L"C:\\Program Files\\Mozilla Firefox\\firefox.exe", L"FirefoxHTML",
+        { { L"http", L"FirefoxHTML" }, { L"https", L"FirefoxHTML" },
+          { L".html", L"FirefoxHTML" }, { L".htm", L"FirefoxHTML" } });
+
+    DefaultAppCandidate aimp = make_default_app(
+        L"AIMP", L"C:\\Program Files\\AIMP\\AIMP.exe", L"AIMP.mp3",
+        { { L".mp3", L"AIMP.mp3" }, { L".flac", L"AIMP.flac" }, { L".wav", L"AIMP.wav" },
+          { L".m4a", L"AIMP.m4a" }, { L".aac", L"AIMP.aac" }, { L".ogg", L"AIMP.ogg" },
+          { L".opus", L"AIMP.opus" }, { L".wma", L"AIMP.wma" } });
+    DefaultAppCandidate wmp = make_default_app(
+        L"Windows Media Player", L"C:\\Program Files\\Windows Media Player\\wmplayer.exe",
+        L"WMP11.AssocFile.MP3",
+        { { L".mp3", L"WMP11.AssocFile.MP3" }, { L".wav", L"WMP11.AssocFile.WAV" },
+          { L".m4a", L"WMP11.AssocFile.M4A" }, { L".wma", L"WMP11.AssocFile.WMA" } });
+    DefaultAppCandidate vlc_audio = make_default_app(
+        L"VLC media player", L"C:\\Program Files\\VideoLAN\\VLC\\vlc.exe", L"VLC.mp3",
+        { { L".mp3", L"VLC.mp3" }, { L".flac", L"VLC.flac" }, { L".ogg", L"VLC.ogg" },
+          { L".opus", L"VLC.opus" } });
+
+    DefaultAppCandidate vlc = make_default_app(
+        L"VLC media player", L"C:\\Program Files\\VideoLAN\\VLC\\vlc.exe", L"VLC.mp4",
+        { { L".mp4", L"VLC.mp4" }, { L".mkv", L"VLC.mkv" }, { L".avi", L"VLC.avi" },
+          { L".mov", L"VLC.mov" }, { L".wmv", L"VLC.wmv" }, { L".webm", L"VLC.webm" },
+          { L".m4v", L"VLC.m4v" } });
+    DefaultAppCandidate movies = make_default_app(
+        L"Movies & TV", L"C:\\Program Files\\WindowsApps\\Microsoft.ZuneVideo\\Movies.exe",
+        L"AppXk0g4vb8gvt7b93tg50ybcy892pge6jmt",
+        { { L".mp4", L"AppXk0g4vb8gvt7b93tg50ybcy892pge6jmt" },
+          { L".mkv", L"AppXk0g4vb8gvt7b93tg50ybcy892pge6jmt" },
+          { L".wmv", L"AppXk0g4vb8gvt7b93tg50ybcy892pge6jmt" } });
+    DefaultAppCandidate mpc = make_default_app(
+        L"Media Player Classic", L"C:\\Program Files\\MPC-HC\\mpc-hc64.exe", L"MPC-HC.mp4",
+        { { L".mp4", L"MPC-HC.mp4" }, { L".mkv", L"MPC-HC.mkv" }, { L".avi", L"MPC-HC.avi" } });
+
+    DefaultAppCandidate photos = make_default_app(
+        L"Photos", L"C:\\Program Files\\WindowsApps\\Microsoft.Windows.Photos\\Photos.exe",
+        L"AppX43hnxtbyyps62jhe9sqpdzxn1790zetc",
+        { { L".jpg", L"AppX43hnxtbyyps62jhe9sqpdzxn1790zetc" },
+          { L".jpeg", L"AppX43hnxtbyyps62jhe9sqpdzxn1790zetc" },
+          { L".png", L"AppX43hnxtbyyps62jhe9sqpdzxn1790zetc" },
+          { L".gif", L"AppX43hnxtbyyps62jhe9sqpdzxn1790zetc" },
+          { L".bmp", L"AppX43hnxtbyyps62jhe9sqpdzxn1790zetc" },
+          { L".webp", L"AppX43hnxtbyyps62jhe9sqpdzxn1790zetc" } });
+    DefaultAppCandidate irfan = make_default_app(
+        L"IrfanView", L"C:\\Program Files\\IrfanView\\i_view64.exe", L"IrfanView.jpg",
+        { { L".jpg", L"IrfanView.jpg" }, { L".jpeg", L"IrfanView.jpg" }, { L".png", L"IrfanView.png" },
+          { L".gif", L"IrfanView.gif" }, { L".bmp", L"IrfanView.bmp" },
+          { L".webp", L"IrfanView.webp" } });
+    DefaultAppCandidate paint = make_default_app(
+        L"Paint", L"C:\\Windows\\System32\\mspaint.exe", L"Paint.Picture",
+        { { L".jpg", L"Paint.Picture" }, { L".png", L"Paint.Picture" }, { L".bmp", L"Paint.Picture" } });
+
+    DefaultAppCandidate edge_pdf = make_default_app(
+        L"Microsoft Edge", L"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        L"MSEdgePDF", { { L".pdf", L"MSEdgePDF" } });
+    DefaultAppCandidate acrobat = make_default_app(
+        L"Adobe Acrobat Reader", L"C:\\Program Files\\Adobe\\Acrobat DC\\Acrobat\\Acrobat.exe",
+        L"AcroExch.Document.DC", { { L".pdf", L"AcroExch.Document.DC" } });
+
+    DefaultAppCandidate sevenzip = make_default_app(
+        L"7-Zip", L"C:\\Program Files\\7-Zip\\7zFM.exe", L"7-Zip.zip",
+        { { L".zip", L"7-Zip.zip" }, { L".7z", L"7-Zip.7z" }, { L".rar", L"7-Zip.rar" },
+          { L".tar", L"7-Zip.tar" }, { L".gz", L"7-Zip.gz" } });
+    DefaultAppCandidate winrar = make_default_app(
+        L"WinRAR", L"C:\\Program Files\\WinRAR\\WinRAR.exe", L"WinRAR",
+        { { L".zip", L"WinRAR" }, { L".7z", L"WinRAR" }, { L".rar", L"WinRAR" },
+          { L".tar", L"WinRAR" }, { L".gz", L"WinRAR" } });
+    DefaultAppCandidate peazip = make_default_app(
+        L"PeaZip", L"C:\\Program Files\\PeaZip\\peazip.exe", L"PeaZip.zip",
+        { { L".zip", L"PeaZip.zip" }, { L".7z", L"PeaZip.7z" }, { L".rar", L"PeaZip.rar" },
+          { L".tar", L"PeaZip.tar" }, { L".gz", L"PeaZip.gz" } });
+
+    DefaultAppCandidate notepad = make_default_app(
+        L"Notepad", L"C:\\Windows\\System32\\notepad.exe", L"txtfile",
+        { { L".txt", L"txtfile" }, { L".md", L"txtfile" }, { L".log", L"txtfile" },
+          { L".ini", L"txtfile" }, { L".csv", L"txtfile" } });
+    DefaultAppCandidate npp = make_default_app(
+        L"Notepad++", L"C:\\Program Files\\Notepad++\\notepad++.exe", L"Notepad++.txt",
+        { { L".txt", L"Notepad++.txt" }, { L".md", L"Notepad++.md" },
+          { L".log", L"Notepad++.log" }, { L".ini", L"Notepad++.ini" },
+          { L".csv", L"Notepad++.csv" } });
+    DefaultAppCandidate vscode = make_default_app(
+        L"Visual Studio Code", L"C:\\Program Files\\Microsoft VS Code\\Code.exe", L"VSCode.txt",
+        { { L".txt", L"VSCode.txt" }, { L".md", L"VSCode.md" }, { L".log", L"VSCode.log" },
+          { L".ini", L"VSCode.ini" }, { L".csv", L"VSCode.csv" } });
+
+    g_fx.default_categories = {
+        make_category_state(AppCategory::Browser, L"MSEdgeHTM", L"Microsoft Edge", false, 1,
+                            { edge, chrome, firefox }),
+        make_category_state(AppCategory::Music, L"AIMP.mp3", L"AIMP", false, 1,
+                            { aimp, wmp, vlc_audio }),
+        make_category_state(AppCategory::Video, L"", L"Mixed (2 apps)", true, 2,
+                            { vlc, movies, mpc }),
+        make_category_state(AppCategory::Images, L"AppX43hnxtbyyps62jhe9sqpdzxn1790zetc", L"Photos",
+                            false, 1, { photos, irfan, paint }),
+        make_category_state(AppCategory::Pdf, L"MSEdgePDF", L"Microsoft Edge", false, 1,
+                            { edge_pdf, acrobat }),
+        make_category_state(AppCategory::Archives, L"7-Zip.zip", L"7-Zip", false, 1,
+                            { sevenzip, winrar, peazip }),
+        make_category_state(AppCategory::Text, L"txtfile", L"Notepad", false, 1,
+                            { notepad, npp, vscode }),
+    };
+    g_fx.default_has_backup = true;
 }
 
 void apply_main_case(RenderWindow& ctx, const wchar_t* screen, const wchar_t* name)
@@ -1371,6 +1742,56 @@ void apply_main_case(RenderWindow& ctx, const wchar_t* screen, const wchar_t* na
         st.log_keep_days = 90;
         if (wcscmp(name, L"scrolled") == 0)
             w.settings_scroll_ = scale_px(520, ctx.dpi);
+        return;
+    }
+    if (wcscmp(screen, L"integrations-shell") == 0) {
+        w.page_ = MainWindow::PageIntegrations;
+        seed_integrations_fakes();
+        w.int_section_ = 0;
+        if (wcscmp(name, L"loading") == 0) {
+            w.int_shell_loading_ = true;
+        } else if (wcscmp(name, L"empty") == 0) {
+            w.int_shell_loaded_ = true;
+            w.int_shell_entries_.clear();
+            w.int_groups_.clear();
+            w.int_filtered_ = ShellFilterResult{};
+        } else if (wcscmp(name, L"filtered") == 0) {
+            w.int_shell_loaded_ = true;
+            w.int_shell_entries_ = g_fx.shell_entries;
+            w.int_search_edit_.set(L"dropbox");
+            w.int_filter_ = 2;
+            w.integrations_rebuild_view();
+        } else {
+            w.int_shell_loaded_ = true;
+            w.int_shell_entries_ = g_fx.shell_entries;
+            w.integrations_rebuild_view();
+        }
+        return;
+    }
+    if (wcscmp(screen, L"integrations-defaults") == 0) {
+        w.page_ = MainWindow::PageIntegrations;
+        seed_integrations_fakes();
+        w.int_section_ = 1;
+        w.int_categories_ = g_fx.default_categories;
+        w.int_has_prev_defaults_ = true;
+        if (wcscmp(name, L"empty") == 0) {
+            w.int_categories_.clear();
+            w.int_has_prev_defaults_ = false;
+        } else if (wcscmp(name, L"busy") == 0) {
+            w.int_defaults_busy_ = true;
+            w.int_busy_category_ = 0;
+            w.int_cat_note_[0] = L"Applying...";
+            w.int_cat_note_kind_[0] = 0;
+        } else if (wcscmp(name, L"failed") == 0) {
+            w.int_cat_note_[5] =
+                L"Applied 4 of 5. Windows kept the previous default for 1 type(s); pick them in "
+                L"Settings > Default apps.";
+            w.int_cat_note_kind_[5] = 2;
+            w.int_defaults_status_ = w.int_cat_note_[5];
+            w.int_defaults_status_kind_ = 2;
+        } else if (wcscmp(name, L"scrolled") == 0) {
+            w.int_defaults_scroll_ = 100000;
+        }
         return;
     }
 }
@@ -1686,6 +2107,11 @@ const ScreenCase kCases[] = {
     { L"uninstall", L"normal" }, { L"uninstall", L"empty" }, { L"uninstall", L"leftovers" }, { L"uninstall", L"working" }, { L"uninstall", L"min" },
     { L"exclusions", L"normal" }, { L"exclusions", L"empty" },
     { L"settings", L"top" }, { L"settings", L"scrolled" },
+    { L"integrations-shell", L"normal" }, { L"integrations-shell", L"filtered" },
+    { L"integrations-shell", L"empty" }, { L"integrations-shell", L"loading" },
+    { L"integrations-defaults", L"normal" }, { L"integrations-defaults", L"busy" },
+    { L"integrations-defaults", L"failed" }, { L"integrations-defaults", L"empty" },
+    { L"integrations-defaults", L"scrolled" },
     { L"dialog", L"confirm" }, { L"dialog", L"three" }, { L"dialog", L"prompt" },
     { L"tray", L"normal" }, { L"tray", L"boosting" },
     { L"appopts", L"normal" }, { L"appopts", L"empty" },
@@ -1860,6 +2286,27 @@ static void ux_reset_fakes()
     g_fx.deb_revert_calls = 0;
     g_fx.deb_fail = false;
     g_fx.deb_error.clear();
+    g_fx.shell_entries.clear();
+    g_fx.shell_enum_calls = 0;
+    g_fx.shell_toggle_calls = 0;
+    g_fx.shell_notify_calls = 0;
+    g_fx.shell_toggled_ids.clear();
+    g_fx.int_shell_fail = false;
+    g_fx.int_shell_error.clear();
+    g_fx.default_categories.clear();
+    g_fx.default_has_backup = false;
+    g_fx.default_enum_calls = 0;
+    g_fx.apply_batch_calls = 0;
+    g_fx.apply_batch_notifies = 0;
+    g_fx.apply_batch_requests.clear();
+    g_fx.apply_fail = false;
+    g_fx.apply_error.clear();
+    g_fx.restore_calls = 0;
+    g_fx.restore_summary.clear();
+    g_fx.open_settings_calls = 0;
+    g_fx.menu_answer = 0;
+    g_fx.menu_calls = 0;
+    g_fx.last_menu.clear();
     g_fake_mem_pct = 68;
 }
 
@@ -1935,6 +2382,36 @@ static void ux_reset_window_state(UxCtx& ux)
     w.deb_available_.clear();
     w.deb_at_default_.clear();
     w.deb_saved_.clear();
+    w.int_section_ = 0;
+    w.int_search_edit_.clear();
+    w.int_filter_ = 0;
+    w.int_shell_scroll_ = 0;
+    w.int_shell_loading_ = false;
+    w.int_shell_loaded_ = false;
+    w.int_shell_status_.clear();
+    w.int_shell_entries_.clear();
+    w.int_groups_.clear();
+    w.int_filtered_ = ShellFilterResult{};
+    w.int_shell_shared_.reset();
+    w.int_shell_seq_ = 0;
+    w.int_defaults_scroll_ = 0;
+    w.int_defaults_loading_ = false;
+    w.int_defaults_loaded_ = false;
+    w.int_defaults_busy_ = false;
+    w.int_restoring_ = false;
+    w.int_busy_category_ = -1;
+    w.int_has_prev_defaults_ = false;
+    w.int_defaults_status_.clear();
+    w.int_defaults_status_kind_ = 0;
+    for (int i = 0; i < kAppCategoryCount; ++i) {
+        w.int_cat_note_[i].clear();
+        w.int_cat_note_kind_[i] = 0;
+    }
+    w.int_categories_.clear();
+    w.int_defaults_shared_.reset();
+    w.int_apply_shared_.reset();
+    w.int_defaults_seq_ = 0;
+    w.int_apply_seq_ = 0;
     w.link_ready_ = false;
     w.link_last_clean_.clear();
     w.link_boost_temp_ = 0;
@@ -3340,7 +3817,8 @@ static bool ux_flow_jump_navigation(UxCtx& ux)
     }
     w.switch_page(MainWindow::PageClean);
     const bool no_stuck = !w.std_drag_scroll_ && !w.expert_drag_scroll_ && w.focus_==MainWindow::FocusNone;
-    ux_check(ux, flow, n, "sidebar-hit-all-pages", all_nav_ok, "pages=9");
+    ux_check(ux, flow, n, "sidebar-hit-all-pages", all_nav_ok,
+             "pages=" + std::to_string(static_cast<int>(MainWindow::PageCount)));
     ux_check(ux, flow, n, "no-stuck-state", no_stuck, "drag/focus clear");
     // View caches are released when leaving their pages (reloaded on entry).
     const bool caches_released = w.opt_applied_.empty() && w.deb_status_.empty() &&
@@ -3386,6 +3864,146 @@ static bool rects_disjoint_ordered(const std::vector<RECT>& rects, int w, int h)
         if (i > 0 && r.left < rects[i - 1].right)
             return false;
     }
+    return true;
+}
+
+static bool ux_flow_integrations(UxCtx& ux)
+{
+    const std::string flow = "integrations";
+    int n = 0;
+    ux_reset_fakes();
+    ux_init_window(ux);
+    auto& w = ux.rw.w;
+    seed_integrations_fakes();
+    w.switch_page(MainWindow::PageIntegrations);
+    w.integrations_wait_for_tests();
+    w.relayout();
+
+    // 1. Open page (worker fakes loaded both sections), search + filter.
+    const bool loaded = w.int_shell_loaded_ && !w.int_groups_.empty() &&
+                        w.int_defaults_loaded_ &&
+                        w.int_categories_.size() == static_cast<size_t>(kAppCategoryCount) &&
+                        g_fx.shell_enum_calls >= 1 && g_fx.default_enum_calls >= 1;
+    ux_click(w, w.lt_.int_search);
+    ux_type(w, L"aimp");
+    bool search_ok = w.int_groups_.size() == 1 && w.int_groups_[0].program_name == L"AIMP";
+    w.int_search_edit_.clear();
+    w.integrations_set_filter(2);
+    bool filter_ok = !w.int_groups_.empty();
+    for (const ShellProgramGroup& g : w.int_groups_) {
+        if (g.entries.empty())
+            filter_ok = false;
+        for (const ShellEntry& e : g.entries)
+            if (e.enabled)
+                filter_ok = false;
+    }
+    w.integrations_set_filter(0);
+    w.relayout();
+    ux_check(ux, flow, n, "open-search-filter", loaded && search_ok && filter_ok,
+             std::string("groups=") + std::to_string(w.int_groups_.size()) +
+                 " enum=" + std::to_string(g_fx.shell_enum_calls) + "/" +
+                 std::to_string(g_fx.default_enum_calls));
+
+    // 2. Per-entry toggle through the shared switch rect, then program master
+    // toggle on Dropbox (now all enabled -> turns both entries off in ONE batch
+    // call with one notify).
+    size_t dropbox_gi = w.int_groups_.size();
+    for (size_t gi = 0; gi < w.int_groups_.size(); ++gi)
+        if (w.int_groups_[gi].program_name == L"Dropbox")
+            dropbox_gi = gi;
+    size_t flat = 0;
+    size_t folder_flat = static_cast<size_t>(-1);
+    if (dropbox_gi < w.int_groups_.size()) {
+        for (size_t gi = 0; gi < dropbox_gi; ++gi)
+            flat += w.int_groups_[gi].entries.size();
+        for (size_t ei = 0; ei < w.int_groups_[dropbox_gi].entries.size(); ++ei) {
+            if (w.int_groups_[dropbox_gi].entries[ei].scope == L"Folder")
+                folder_flat = flat + ei;
+        }
+    }
+    const int toggle_before = g_fx.shell_toggle_calls;
+    const int notify_before = g_fx.shell_notify_calls;
+    bool entry_toggled = false;
+    if (folder_flat < w.lt_.int_entry_switch.size()) {
+        ux_click(w, w.lt_.int_entry_switch[folder_flat]);
+        const ShellEntry* e = shell_find_entry(w.int_shell_entries_, L"com|Directory|{DROPBOX}");
+        entry_toggled = e && e->enabled && g_fx.shell_toggle_calls == toggle_before + 1 &&
+                        g_fx.shell_notify_calls == notify_before + 1;
+    }
+    dropbox_gi = w.int_groups_.size();
+    for (size_t gi = 0; gi < w.int_groups_.size(); ++gi)
+        if (w.int_groups_[gi].program_name == L"Dropbox")
+            dropbox_gi = gi;
+    bool master_ok = false;
+    if (dropbox_gi < w.lt_.int_prog_switch.size()) {
+        ux_click(w, w.lt_.int_prog_switch[dropbox_gi]);
+        bool all_off = true;
+        for (const ShellEntry& e : w.int_shell_entries_)
+            if (e.program_name == L"Dropbox" && e.enabled)
+                all_off = false;
+        master_ok = all_off && g_fx.shell_toggle_calls == toggle_before + 2 &&
+                    g_fx.shell_notify_calls == notify_before + 2 &&
+                    g_fx.shell_toggled_ids.size() == 3;
+    }
+    ux_check(ux, flow, n, "toggle-entry-and-program", entry_toggled && master_ok,
+             std::string("calls=") + std::to_string(g_fx.shell_toggle_calls) +
+                 " notifies=" + std::to_string(g_fx.shell_notify_calls) +
+                 " ids=" + std::to_string(g_fx.shell_toggled_ids.size()));
+
+    // 3. Default apps: pick Chrome from the Browser card menu, confirm, apply
+    // through one batch with 4 association requests and one notify.
+    ux_click(w, w.lt_.int_seg_defaults);
+    const bool section_ok = w.int_section_ == 1;
+    g_fx.menu_answer = 101; // second candidate = Google Chrome
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.int_cat_change[0]);
+    w.integrations_wait_for_tests();
+    w.relayout();
+    const bool menu_ok = g_fx.menu_calls == 1 && g_fx.last_menu.size() >= 3 &&
+                         g_fx.last_menu[1].text.find(L"Google Chrome") != std::wstring::npos;
+    const bool confirm_ok =
+        !g_fx.dialogs.empty() && g_fx.dialogs.back().title == L"Change default app" &&
+        g_fx.dialogs.back().message.find(L"Google Chrome") != std::wstring::npos &&
+        g_fx.dialogs.back().message.find(L"Browser") != std::wstring::npos &&
+        g_fx.dialogs.back().message.find(L"4 file types") != std::wstring::npos;
+    bool batch_ok = g_fx.apply_batch_calls == 1 && g_fx.apply_batch_requests.size() == 4 &&
+                    g_fx.apply_batch_notifies == 1;
+    if (batch_ok) {
+        batch_ok = g_fx.apply_batch_requests[0].ext == L"http" &&
+                   g_fx.apply_batch_requests[0].is_url &&
+                   g_fx.apply_batch_requests[2].ext == L".html" &&
+                   !g_fx.apply_batch_requests[2].is_url;
+    }
+    bool note_ok = false;
+    for (const CategoryState& st : w.int_categories_) {
+        if (st.category == AppCategory::Browser)
+            note_ok = st.current_app == L"Google Chrome";
+    }
+    note_ok = note_ok && w.int_cat_note_[0].find(L"Applied 4 of 4") != std::wstring::npos;
+    ux_check(ux, flow, n, "apply-default-app",
+             section_ok && menu_ok && confirm_ok && batch_ok && note_ok,
+             std::string("batch=") + std::to_string(g_fx.apply_batch_calls) +
+                 " reqs=" + std::to_string(g_fx.apply_batch_requests.size()) +
+                 " notifies=" + std::to_string(g_fx.apply_batch_notifies));
+
+    // 4. Restore previous defaults (confirm -> worker -> refresh) and the
+    // explicit Windows Settings fallback button.
+    g_fx.dialog_answers = { 0 };
+    ux_click(w, w.lt_.int_btn_restore_defaults);
+    w.integrations_wait_for_tests();
+    w.relayout();
+    bool restore_ok = g_fx.restore_calls == 1 && !w.int_has_prev_defaults_ &&
+                      w.int_defaults_status_.find(L"Restored") != std::wstring::npos;
+    for (const CategoryState& st : w.int_categories_) {
+        if (st.category == AppCategory::Browser)
+            restore_ok = restore_ok && st.current_app == L"Microsoft Edge";
+    }
+    ux_click(w, w.lt_.int_btn_open_settings);
+    const bool open_ok = g_fx.open_settings_calls == 1;
+    ux_check(ux, flow, n, "restore-previous-and-settings",
+             restore_ok && open_ok,
+             std::string("restore_calls=") + std::to_string(g_fx.restore_calls) +
+                 " open=" + std::to_string(g_fx.open_settings_calls));
     return true;
 }
 
@@ -3810,6 +4428,7 @@ static int run_ux(const std::wstring& out_dir, const std::wstring& only)
     if (want("exclusions")) ux_flow_exclusions(ux);
     if (want("settings")) ux_flow_settings(ux);
     if (want("nav-jump")) ux_flow_jump_navigation(ux);
+    if (want("integrations")) ux_flow_integrations(ux);
     if (want("dialogs")) ux_flow_dialogs(ux);
     if (want("tray")) ux_flow_tray(ux);
     if (want("setup-render")) ux_flow_setup_render(ux);
