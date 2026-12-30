@@ -44,6 +44,8 @@ void MainWindow::integrations_start_shell_load()
     int_shell_loading_ = true;
     int_shell_loaded_ = false;
     ++int_shell_seq_;
+    if (hwnd_)
+        SetTimer(hwnd_, 8, 120, nullptr);
     HWND hwnd = hwnd_;
     std::thread([shared, hwnd]() {
         std::vector<ShellEntry> entries = enumerate_shell_entries();
@@ -66,6 +68,8 @@ void MainWindow::integrations_start_defaults_load()
     int_defaults_loading_ = true;
     int_defaults_loaded_ = false;
     ++int_defaults_seq_;
+    if (hwnd_)
+        SetTimer(hwnd_, 8, 120, nullptr);
     HWND hwnd = hwnd_;
     std::thread([shared, hwnd]() {
         DefaultAppsSnapshot snap = enumerate_default_apps();
@@ -87,15 +91,16 @@ void MainWindow::integrations_ensure_loaded(bool force_shell, bool force_default
         integrations_start_defaults_load();
 }
 
-void MainWindow::integrations_apply_snapshot(const DefaultAppsSnapshot& snap)
+void MainWindow::integrations_apply_snapshot(DefaultAppsSnapshot snap)
 {
-    int_categories_ = snap.categories;
+    int_categories_ = std::move(snap.categories);
     int_has_prev_defaults_ = snap.has_backup;
 }
 
 void MainWindow::integrations_poll()
 {
     bool changed = false;
+    bool live_changed = false;
     if (int_shell_shared_) {
         bool done = false;
         bool has_backup = false;
@@ -104,7 +109,7 @@ void MainWindow::integrations_poll()
             std::lock_guard<std::mutex> lk(int_shell_shared_->m);
             done = int_shell_shared_->done;
             if (done) {
-                entries = int_shell_shared_->entries;
+                entries = std::move(int_shell_shared_->entries);
                 has_backup = int_shell_shared_->has_backup;
             }
         }
@@ -118,6 +123,42 @@ void MainWindow::integrations_poll()
             changed = true;
         }
     }
+    if (int_shell_job_) {
+        bool done = false;
+        bool ok = false;
+        bool has_backup = false;
+        std::wstring status;
+        std::wstring live;
+        std::vector<ShellEntry> entries;
+        {
+            std::lock_guard<std::mutex> lk(int_shell_job_->m);
+            done = int_shell_job_->done;
+            live = int_shell_job_->live;
+            if (done) {
+                ok = int_shell_job_->ok;
+                status = std::move(int_shell_job_->status);
+                entries = std::move(int_shell_job_->entries);
+                has_backup = int_shell_job_->has_backup;
+            }
+        }
+        if (!done) {
+            if (!live.empty() && live != int_shell_live_) {
+                int_shell_live_ = std::move(live);
+                live_changed = true;
+            }
+        } else {
+            int_shell_busy_ = false;
+            int_shell_live_.clear();
+            int_shell_entries_ = std::move(entries);
+            int_shell_has_backup_ = has_backup;
+            int_shell_status_ = status;
+            (void)ok;
+            set_status(int_shell_status_, false);
+            int_shell_job_.reset();
+            integrations_rebuild_view();
+            changed = true;
+        }
+    }
     if (int_defaults_shared_) {
         bool done = false;
         DefaultAppsSnapshot snap;
@@ -125,10 +166,10 @@ void MainWindow::integrations_poll()
             std::lock_guard<std::mutex> lk(int_defaults_shared_->m);
             done = int_defaults_shared_->done;
             if (done)
-                snap = int_defaults_shared_->snapshot;
+                snap = std::move(int_defaults_shared_->snapshot);
         }
         if (done && int_defaults_loading_) {
-            integrations_apply_snapshot(snap);
+            integrations_apply_snapshot(std::move(snap));
             int_defaults_loading_ = false;
             int_defaults_loaded_ = true;
             int_defaults_shared_.reset();
@@ -138,21 +179,37 @@ void MainWindow::integrations_poll()
     if (int_apply_shared_) {
         bool done = false;
         IntegrationsApplyShared result;
+        std::wstring live;
         {
             std::lock_guard<std::mutex> lk(int_apply_shared_->m);
             done = int_apply_shared_->done;
             if (done) {
                 result.result = int_apply_shared_->result;
-                result.snapshot = int_apply_shared_->snapshot;
-                result.summary = int_apply_shared_->summary;
+                result.snapshot = std::move(int_apply_shared_->snapshot);
+                result.summary = std::move(int_apply_shared_->summary);
                 result.restored = int_apply_shared_->restored;
                 result.failed = int_apply_shared_->failed;
                 result.restore = int_apply_shared_->restore;
                 result.restore_ok = int_apply_shared_->restore_ok;
+            } else {
+                live = int_apply_shared_->live;
             }
         }
-        if (done) {
+        if (!done) {
+            if (!live.empty() && live != int_live_shown_) {
+                int_live_shown_ = live;
+                const int busy_ci = int_busy_category_;
+                if (busy_ci >= 0 && busy_ci < kAppCategoryCount) {
+                    int_cat_note_[busy_ci] = live;
+                    int_cat_note_kind_[busy_ci] = 0;
+                }
+                int_defaults_status_ = live;
+                int_defaults_status_kind_ = 0;
+                live_changed = true;
+            }
+        } else {
             const int busy_ci = int_busy_category_;
+            int_live_shown_.clear();
             int_restoring_ = false;
             int_defaults_busy_ = false;
             int_busy_category_ = -1;
@@ -183,13 +240,18 @@ void MainWindow::integrations_poll()
                 int_defaults_status_kind_ = kind;
             }
             int_apply_shared_.reset();
-            integrations_apply_snapshot(result.snapshot);
+            integrations_apply_snapshot(std::move(result.snapshot));
             int_defaults_loaded_ = true;
             changed = true;
         }
     }
-    if (changed) {
-        relayout();
+    if (hwnd_ && !int_shell_shared_ && !int_defaults_shared_ && !int_shell_job_ &&
+        !int_apply_shared_ && !int_shell_loading_ && !int_defaults_loading_ &&
+        !int_shell_busy_ && !int_defaults_busy_ && !int_restoring_)
+        KillTimer(hwnd_, 8);
+    if (changed || live_changed) {
+        if (changed)
+            relayout();
         if (hwnd_)
             InvalidateRect(hwnd_, nullptr, FALSE);
     }
@@ -198,7 +260,6 @@ void MainWindow::integrations_poll()
 void MainWindow::integrations_rebuild_view()
 {
     int_filtered_ = shell_filter_entries(int_shell_entries_, int_search_edit_.text, int_filter_);
-    int_groups_ = int_filtered_.groups;
     relayout();
 }
 
@@ -225,8 +286,58 @@ void MainWindow::integrations_refresh_snapshot()
     integrations_start_defaults_load();
 }
 
+void MainWindow::integrations_start_shell_set(std::vector<ShellEntry> batch, bool enable,
+                                              std::wstring done_status, std::wstring fail_status)
+{
+    if (int_shell_busy_ || batch.empty())
+        return;
+    auto shared = std::make_shared<IntegrationsShellJobShared>();
+    int_shell_job_ = shared;
+    int_shell_busy_ = true;
+    int_shell_live_.clear();
+    int_shell_status_.clear();
+    std::vector<ShellEntry> snapshot = int_shell_entries_;
+    if (hwnd_)
+        SetTimer(hwnd_, 8, 120, nullptr);
+    HWND hwnd = hwnd_;
+    std::thread([shared, hwnd, batch = std::move(batch), snapshot = std::move(snapshot), enable,
+                 done_status = std::move(done_status),
+                 fail_status = std::move(fail_status)]() mutable {
+        auto report = [&](const std::wstring& s) {
+            std::lock_guard<std::mutex> lk(shared->m);
+            shared->live = s;
+        };
+        report(L"Saving shell menu snapshot...");
+        shell_backup_save_if_missing(snapshot);
+        std::wstring err;
+        const bool ok = shell_entries_set_enabled(
+            batch, enable, err, [&](int done, int total, const std::wstring& label) {
+                report(L"Applying " + std::to_wstring(done) + L" of " +
+                       std::to_wstring(total) + L" \u00B7 " + label);
+            });
+        report(L"Refreshing shell menu...");
+        std::vector<ShellEntry> updated = enumerate_shell_entries();
+        const bool has_backup = shell_backup_exists();
+        {
+            std::lock_guard<std::mutex> lk(shared->m);
+            shared->ok = ok;
+            shared->status = ok ? done_status : (err.empty() ? fail_status : err);
+            shared->entries = std::move(updated);
+            shared->has_backup = has_backup;
+            shared->done = true;
+        }
+        if (hwnd)
+            PostMessageW(hwnd, MainWindow::WM_APP_INT_SHELL, 0, 0);
+    }).detach();
+    relayout();
+    if (hwnd_)
+        InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void MainWindow::integrations_toggle_entry(const std::wstring& id)
 {
+    if (int_shell_busy_)
+        return;
     if (lc_dev_mode()) {
         int_shell_status_ = L"Disabled in DEV mode.";
         set_status(int_shell_status_, false);
@@ -241,38 +352,24 @@ void MainWindow::integrations_toggle_entry(const std::wstring& id)
         return;
     }
     const bool target = !entry->enabled;
-    shell_backup_save_if_missing(int_shell_entries_);
-    int_shell_has_backup_ = shell_backup_exists();
-    std::vector<ShellEntry> batch{ *entry };
-    std::wstring err;
-    if (shell_entries_set_enabled(batch, target, err)) {
-        for (ShellEntry& e : int_shell_entries_) {
-            if (e.id == id) {
-                e.enabled = target;
-                if (target)
-                    e.system_blocked = false;
-            }
-        }
-        int_shell_status_ = (target ? L"Enabled \"" : L"Disabled \"") + entry->entry_name + L"\".";
-    } else {
-        int_shell_status_ = err.empty() ? L"Could not change the shell menu entry." : err;
-    }
-    set_status(int_shell_status_, false);
-    integrations_rebuild_view();
-    if (hwnd_)
-        InvalidateRect(hwnd_, nullptr, FALSE);
+    const std::wstring name = entry->entry_name;
+    integrations_start_shell_set({ *entry }, target,
+                                 (target ? L"Enabled \"" : L"Disabled \"") + name + L"\".",
+                                 L"Could not change the shell menu entry.");
 }
 
 void MainWindow::integrations_toggle_program(size_t group_index)
 {
+    if (int_shell_busy_)
+        return;
     if (lc_dev_mode()) {
         int_shell_status_ = L"Disabled in DEV mode.";
         set_status(int_shell_status_, false);
         return;
     }
-    if (group_index >= int_groups_.size())
+    if (group_index >= int_filtered_.groups.size())
         return;
-    const ShellProgramGroup group = int_groups_[group_index];
+    const ShellProgramGroup group = int_filtered_.groups[group_index];
     bool enable = false;
     const std::vector<std::wstring> ids = shell_program_toggle_ids(group, enable);
     if (ids.empty()) {
@@ -285,30 +382,17 @@ void MainWindow::integrations_toggle_program(size_t group_index)
         if (std::find(ids.begin(), ids.end(), e.id) != ids.end())
             batch.push_back(e);
     }
-    shell_backup_save_if_missing(int_shell_entries_);
-    int_shell_has_backup_ = shell_backup_exists();
-    std::wstring err;
-    if (shell_entries_set_enabled(batch, enable, err)) {
-        for (ShellEntry& e : int_shell_entries_) {
-            if (std::find(ids.begin(), ids.end(), e.id) != ids.end()) {
-                e.enabled = enable;
-                if (enable)
-                    e.system_blocked = false;
-            }
-        }
-        int_shell_status_ = (enable ? L"Enabled " : L"Disabled ") + std::to_wstring(ids.size()) +
-                            L" entries for " + group.program_name + L".";
-    } else {
-        int_shell_status_ = err.empty() ? L"Could not change the program entries." : err;
-    }
-    set_status(int_shell_status_, false);
-    integrations_rebuild_view();
-    if (hwnd_)
-        InvalidateRect(hwnd_, nullptr, FALSE);
+    integrations_start_shell_set(
+        std::move(batch), enable,
+        (enable ? L"Enabled " : L"Disabled ") + std::to_wstring(ids.size()) +
+            L" entries for " + group.program_name + L".",
+        L"Could not change the program entries.");
 }
 
 void MainWindow::integrations_reset_shell_defaults()
 {
+    if (int_shell_busy_)
+        return;
     if (lc_dev_mode()) {
         int_shell_status_ = L"Disabled in DEV mode.";
         set_status(int_shell_status_, false);
@@ -328,34 +412,22 @@ void MainWindow::integrations_reset_shell_defaults()
                                  { L"Default Windows", L"Cancel" }, -1, 0);
     if (r != 0)
         return;
-    shell_backup_save_if_missing(int_shell_entries_);
     std::vector<ShellEntry> batch;
     for (const ShellEntry& e : int_shell_entries_) {
         if (std::find(ids.begin(), ids.end(), e.id) != ids.end())
             batch.push_back(e);
     }
-    std::wstring err;
-    if (shell_entries_set_enabled(batch, true, err)) {
-        for (ShellEntry& e : int_shell_entries_) {
-            if (std::find(ids.begin(), ids.end(), e.id) != ids.end()) {
-                e.enabled = true;
-                e.system_blocked = false;
-            }
-        }
-        int_shell_status_ =
-            L"Set " + std::to_wstring(batch.size()) + L" shell menu entries to the Windows default.";
-    } else {
-        int_shell_status_ = err.empty() ? L"Could not set the Windows default shell menu." : err;
-    }
-    int_shell_has_backup_ = shell_backup_exists();
-    set_status(int_shell_status_, false);
-    integrations_rebuild_view();
-    if (hwnd_)
-        InvalidateRect(hwnd_, nullptr, FALSE);
+    const size_t count = batch.size();
+    integrations_start_shell_set(
+        std::move(batch), true,
+        L"Set " + std::to_wstring(count) + L" shell menu entries to the Windows default.",
+        L"Could not set the Windows default shell menu.");
 }
 
 void MainWindow::integrations_restore_shell_backup()
 {
+    if (int_shell_busy_)
+        return;
     if (lc_dev_mode()) {
         int_shell_status_ = L"Disabled in DEV mode.";
         set_status(int_shell_status_, false);
@@ -373,19 +445,50 @@ void MainWindow::integrations_restore_shell_backup()
         { L"Restore", L"Cancel" }, -1, 0);
     if (r != 0)
         return;
-    int restored = 0;
-    std::wstring err;
-    if (shell_entries_restore_backup(int_shell_entries_, restored, err)) {
-        int_shell_entries_ = enumerate_shell_entries();
-        int_shell_status_ = restored > 0
-                                ? L"Restored " + std::to_wstring(restored) + L" shell menu entries."
-                                : L"Shell menu already matches the saved state.";
-    } else {
-        int_shell_status_ = err.empty() ? L"Could not restore the shell menu." : err;
-    }
-    int_shell_has_backup_ = shell_backup_exists();
-    set_status(int_shell_status_, false);
-    integrations_rebuild_view();
+    auto shared = std::make_shared<IntegrationsShellJobShared>();
+    int_shell_job_ = shared;
+    int_shell_busy_ = true;
+    int_shell_live_.clear();
+    int_shell_status_.clear();
+    std::vector<ShellEntry> snapshot = int_shell_entries_;
+    if (hwnd_)
+        SetTimer(hwnd_, 8, 120, nullptr);
+    HWND hwnd = hwnd_;
+    std::thread([shared, hwnd, snapshot = std::move(snapshot)]() mutable {
+        auto report = [&](const std::wstring& s) {
+            std::lock_guard<std::mutex> lk(shared->m);
+            shared->live = s;
+        };
+        report(L"Restoring previous shell menu...");
+        int restored = 0;
+        std::wstring err;
+        const bool ok = shell_entries_restore_backup(
+            snapshot, restored, err,
+            [&](int done, int total, const std::wstring& label) {
+                report(L"Restoring " + std::to_wstring(done) + L" of " +
+                       std::to_wstring(total) + L" \u00B7 " + label);
+            });
+        report(L"Refreshing shell menu...");
+        std::vector<ShellEntry> updated = enumerate_shell_entries();
+        const bool has_backup = shell_backup_exists();
+        {
+            std::lock_guard<std::mutex> lk(shared->m);
+            shared->ok = ok;
+            if (ok)
+                shared->status = restored > 0
+                                     ? L"Restored " + std::to_wstring(restored) +
+                                           L" shell menu entries."
+                                     : L"Shell menu already matches the saved state.";
+            else
+                shared->status = err.empty() ? L"Could not restore the shell menu." : err;
+            shared->entries = std::move(updated);
+            shared->has_backup = has_backup;
+            shared->done = true;
+        }
+        if (hwnd)
+            PostMessageW(hwnd, MainWindow::WM_APP_INT_SHELL, 0, 0);
+    }).detach();
+    relayout();
     if (hwnd_)
         InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -465,10 +568,18 @@ void MainWindow::integrations_start_apply(AppCategory category, const DefaultApp
     int_cat_note_kind_[static_cast<int>(category)] = 0;
     int_defaults_status_.clear();
     int_defaults_status_kind_ = 0;
+    int_live_shown_.clear();
     ++int_apply_seq_;
+    if (hwnd_)
+        SetTimer(hwnd_, 8, 120, nullptr);
     HWND hwnd = hwnd_;
     std::thread([shared, hwnd, category, app]() {
-        CategoryApplyResult res = apply_default_app_category(category, app);
+        auto report = [&](const std::wstring& s) {
+            std::lock_guard<std::mutex> lk(shared->m);
+            shared->live = s;
+        };
+        CategoryApplyResult res = apply_default_app_category(category, app, report);
+        report(L"Refreshing installed apps...");
         DefaultAppsSnapshot snap = enumerate_default_apps();
         {
             std::lock_guard<std::mutex> lk(shared->m);
@@ -512,13 +623,21 @@ void MainWindow::integrations_restore_defaults()
     int_restoring_ = true;
     int_defaults_status_ = L"Restoring previous defaults...";
     int_defaults_status_kind_ = 0;
+    int_live_shown_.clear();
     ++int_apply_seq_;
+    if (hwnd_)
+        SetTimer(hwnd_, 8, 120, nullptr);
     HWND hwnd = hwnd_;
     std::thread([shared, hwnd]() {
+        auto report = [&](const std::wstring& s) {
+            std::lock_guard<std::mutex> lk(shared->m);
+            shared->live = s;
+        };
         std::wstring summary;
         int restored = 0;
         int failed = 0;
-        const bool ok = restore_previous_defaults(summary, restored, failed);
+        const bool ok = restore_previous_defaults(summary, restored, failed, report);
+        report(L"Refreshing installed apps...");
         DefaultAppsSnapshot snap = enumerate_default_apps();
         {
             std::lock_guard<std::mutex> lk(shared->m);
@@ -563,7 +682,8 @@ void MainWindow::integrations_wait_for_tests()
 {
     for (int i = 0; i < 3000; ++i) {
         integrations_poll();
-        if (!int_shell_loading_ && !int_defaults_loading_ && !int_defaults_busy_ && !int_restoring_)
+        if (!int_shell_loading_ && !int_defaults_loading_ && !int_defaults_busy_ &&
+            !int_restoring_ && !int_shell_busy_ && !int_shell_job_ && !int_apply_shared_)
             break;
         Sleep(2);
     }
@@ -642,11 +762,11 @@ void MainWindow::paint_integrations_shell(Canvas& c, RECT area)
     paint_segmented(c, filter_pills, filter_labels, int_filter_, mouse_);
 
     const std::vector<std::wstring> restore_ids = shell_restore_all_ids(int_shell_entries_);
-    const bool defaults_disabled = restore_ids.empty() || int_shell_loading_;
+    const bool defaults_disabled = restore_ids.empty() || int_shell_loading_ || int_shell_busy_;
     paint_btn(c, lt_.int_btn_default_windows, L"Default Windows", ButtonKind::Neutral,
               rect_contains(lt_.int_btn_default_windows, mouse_) && !defaults_disabled,
               defaults_disabled);
-    const bool backup_disabled = !int_shell_has_backup_ || int_shell_loading_;
+    const bool backup_disabled = !int_shell_has_backup_ || int_shell_loading_ || int_shell_busy_;
     paint_btn(c, lt_.int_btn_restore, L"Restore", ButtonKind::Neutral,
               rect_contains(lt_.int_btn_restore, mouse_) && !backup_disabled, backup_disabled);
 
@@ -655,9 +775,23 @@ void MainWindow::paint_integrations_shell(Canvas& c, RECT area)
                                  std::to_wstring(int_filtered_.disabled) + L" off";
     RECT sum_r{ lt_.int_filter[2].right + s(12), lt_.int_filter[2].top,
                 lt_.int_btn_restore.left - s(12), lt_.int_filter[2].bottom };
-    if (sum_r.right > sum_r.left + s(20))
-        c.text(fonts_.small, summary, sum_r,
-               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+    if (sum_r.right > sum_r.left + s(20)) {
+        if (int_shell_busy_) {
+            const std::wstring live =
+                int_shell_live_.empty() ? L"Applying shell menu changes..." : int_shell_live_;
+            c.text(fonts_.small_strong, live, sum_r,
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                   theme_.accent);
+        } else if (!int_shell_status_.empty()) {
+            c.text(fonts_.small_strong, int_shell_status_, sum_r,
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                   theme_.text);
+        } else {
+            c.text(fonts_.small, summary, sum_r,
+                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                   theme_.text2);
+        }
+    }
 
     // List card.
     const RECT card = lt_.int_list_card;
@@ -695,15 +829,15 @@ void MainWindow::paint_integrations_shell(Canvas& c, RECT area)
     } else if (int_shell_entries_.empty()) {
         paint_empty(c, body, L"No shell menu entries found",
                     L"Nothing is registered for the scanned Explorer menus.");
-    } else if (int_groups_.empty()) {
+    } else if (int_filtered_.groups.empty()) {
         paint_empty(c, body, L"No matching entries",
                     L"Try a different search or filter.");
     } else {
         c.set_clip(body.left, body.top, body.right, body.bottom);
         int y = body.top + s(4) - int_shell_scroll_;
         size_t entry_flat = 0;
-        for (size_t gi = 0; gi < int_groups_.size(); ++gi) {
-            const ShellProgramGroup& g = int_groups_[gi];
+        for (size_t gi = 0; gi < int_filtered_.groups.size(); ++gi) {
+            const ShellProgramGroup& g = int_filtered_.groups[gi];
             // Program header row.
             RECT prow{ body.left + s(2), y, content_r, y + row_h };
             if (prow.bottom > body.top && prow.top < body.bottom) {
@@ -728,8 +862,9 @@ void MainWindow::paint_integrations_shell(Canvas& c, RECT area)
                     }
                 }
                 const RECT sw = lt_.int_prog_switch[gi];
-                const bool s_hover = can_any && rect_contains(sw, mouse_);
-                paint_toggle(c, sw, g.toggle_state(), s_hover, s_hover && mouse_pressed_, !can_any);
+                const bool s_hover = can_any && !int_shell_busy_ && rect_contains(sw, mouse_);
+                paint_toggle(c, sw, g.toggle_state(), s_hover, s_hover && mouse_pressed_,
+                             !can_any || int_shell_busy_);
             }
             y += row_h;
             for (size_t ei = 0; ei < g.entries.size(); ++ei) {
@@ -760,9 +895,9 @@ void MainWindow::paint_integrations_shell(Canvas& c, RECT area)
                            theme_.text2);
                     if (entry_flat < lt_.int_entry_switch.size()) {
                         const RECT sw = lt_.int_entry_switch[entry_flat];
-                        const bool s_hover = e.can_toggle && rect_contains(sw, mouse_);
+                        const bool s_hover = e.can_toggle && !int_shell_busy_ && rect_contains(sw, mouse_);
                         paint_toggle(c, sw, e.enabled ? 1 : 0, s_hover, s_hover && mouse_pressed_,
-                                     !e.can_toggle);
+                                     !e.can_toggle || int_shell_busy_);
                     }
                 }
                 ++entry_flat;
@@ -917,8 +1052,8 @@ bool MainWindow::mouse_integrations_down(POINT pt)
             // viewport are inert just like they are unpainted.
             const int row_h = s(32);
             int y = body.top + s(4) - int_shell_scroll_;
-            for (size_t gi = 0; gi < int_groups_.size(); ++gi) {
-                const ShellProgramGroup& g = int_groups_[gi];
+            for (size_t gi = 0; gi < int_filtered_.groups.size(); ++gi) {
+                const ShellProgramGroup& g = int_filtered_.groups[gi];
                 RECT prow{ body.left + s(2), y, body.right, y + row_h };
                 if (prow.top >= body.top && prow.bottom <= body.bottom &&
                     gi < lt_.int_prog_switch.size() &&

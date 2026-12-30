@@ -1000,6 +1000,14 @@ namespace {
 
 void notify_assoc_changed()
 {
+    // SHCNE_ASSOCCHANGED alone can update launch behavior while Explorer keeps
+    // the previous file-type icon cached for already-open folders. Broadcast
+    // the Associations setting change (shell windows re-query the default
+    // ProgID and its DefaultIcon) and flush the association notification.
+    DWORD_PTR result = 0;
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0,
+                        reinterpret_cast<LPARAM>(L"Associations"),
+                        SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 2000, &result);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, nullptr, nullptr);
 }
 
@@ -1084,6 +1092,20 @@ bool clear_default_internal(const wchar_t* ext, const std::wstring& progid, bool
         _wcsicmp(legacy.c_str(), progid.c_str()) == 0) {
         RegDeleteTreeW(HKEY_CURRENT_USER, (base + L"\\UserChoice").c_str());
         changed = true;
+    }
+    // Drop the per-user Classes fallback written by set_default_internal so the
+    // restored/cleared association does not keep resolving to progid.
+    const std::wstring classes_path = L"Software\\Classes\\" + std::wstring(ext);
+    std::wstring classes;
+    if (reg_read_sz(HKEY_CURRENT_USER, classes_path, nullptr, classes) &&
+        _wcsicmp(classes.c_str(), progid.c_str()) == 0) {
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, classes_path.c_str(), 0, KEY_SET_VALUE, &key) ==
+            ERROR_SUCCESS) {
+            if (RegDeleteValueW(key, nullptr) == ERROR_SUCCESS)
+                changed = true;
+            RegCloseKey(key);
+        }
     }
     return changed;
 }

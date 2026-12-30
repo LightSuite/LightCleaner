@@ -1017,6 +1017,7 @@ void MainWindow::on_destroy()
     KillTimer(hwnd_, 5);
     KillTimer(hwnd_, 6);
     KillTimer(hwnd_, 7);
+    KillTimer(hwnd_, 8);
     if (tray_added_) {
         tray_.remove();
         tray_added_ = false;
@@ -1522,7 +1523,7 @@ void MainWindow::relayout()
             // and hit-testing read the exact same switch boxes.
             const int row_h = s(32);
             int content_h = s(6);
-            for (const ShellProgramGroup& g : int_groups_)
+            for (const ShellProgramGroup& g : int_filtered_.groups)
                 content_h += row_h * (1 + static_cast<int>(g.entries.size()));
             content_h += s(6);
             lt_.int_shell_content_h = content_h;
@@ -1534,11 +1535,11 @@ void MainWindow::relayout()
                 int_shell_scroll_ = 0;
             const int body_r = lt_.int_list_body.right - s(kScrollContentInset);
             const int on_right = body_r;
-            lt_.int_prog_switch.assign(int_groups_.size(), RECT{});
+            lt_.int_prog_switch.assign(int_filtered_.groups.size(), RECT{});
             lt_.int_entry_switch.clear();
             int y = lt_.int_list_body.top + s(4) - int_shell_scroll_;
-            for (size_t gi = 0; gi < int_groups_.size(); ++gi) {
-                const ShellProgramGroup& g = int_groups_[gi];
+            for (size_t gi = 0; gi < int_filtered_.groups.size(); ++gi) {
+                const ShellProgramGroup& g = int_filtered_.groups[gi];
                 const int mid = y + row_h / 2;
                 lt_.int_prog_switch[gi] = RECT{ on_right - s(40), mid - s(10), on_right, mid + s(10) };
                 y += row_h;
@@ -1852,6 +1853,28 @@ void MainWindow::release_page_caches(int leaving_page, int entering_page)
             leftovers_.clear();
             uninst_shared_.reset();
             uninst_show_leftovers_ = false;
+        }
+        break;
+    case PageIntegrations:
+        // Shell/default-app snapshots can be large; drop them on leave and
+        // reload on entry (unless a worker is still running).
+        if (!int_shell_loading_ && !int_defaults_loading_ && !int_shell_busy_ &&
+            !int_defaults_busy_ && !int_restoring_ && !int_shell_job_ && !int_apply_shared_) {
+            int_shell_entries_.clear();
+            int_shell_entries_.shrink_to_fit();
+            int_filtered_ = ShellFilterResult{};
+            int_categories_.clear();
+            int_categories_.shrink_to_fit();
+            int_shell_loaded_ = false;
+            int_defaults_loaded_ = false;
+            int_shell_scroll_ = 0;
+            int_defaults_scroll_ = 0;
+            int_shell_status_.clear();
+            int_shell_live_.clear();
+            int_defaults_status_.clear();
+            int_live_shown_.clear();
+            for (int i = 0; i < kAppCategoryCount; ++i)
+                int_cat_note_[i].clear();
         }
         break;
     default:
@@ -2201,6 +2224,11 @@ void MainWindow::on_timer(UINT_PTR id)
             if (focus_ != FocusNone && IsWindowVisible(hwnd_))
                 InvalidateRect(hwnd_, nullptr, FALSE);
         }
+    } else if (id == 8) {
+        // Live progress polling while shell/default-app workers run (120 ms).
+        if (page_ == PageIntegrations || int_shell_busy_ || int_defaults_busy_ ||
+            int_restoring_ || int_shell_loading_ || int_defaults_loading_)
+            integrations_poll();
     } else if (id == 9) {
         // Coalesced hover repaint (see on_mouse_move).
         KillTimer(hwnd_, 9);

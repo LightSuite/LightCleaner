@@ -1,9 +1,13 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
 #include "../core/default_apps.h"
+
+// Live status callback for long association operations (worker thread).
+using DefaultAppProgress = std::function<void(const std::wstring& status)>;
 
 struct CategoryState {
     AppCategory category = AppCategory::Browser;
@@ -38,11 +42,13 @@ DefaultAppsSnapshot enumerate_default_apps();
 // saving the previous effective ProgIDs in assoc-backup.ini first. Blocked in
 // DEV mode.
 CategoryApplyResult apply_default_app_category(AppCategory category,
-                                               const DefaultAppCandidate& app);
+                                               const DefaultAppCandidate& app,
+                                               const DefaultAppProgress& progress = {});
 
 // Restores the ProgIDs saved in assoc-backup.ini with one batch and deletes /
 // prunes the backup. Blocked in DEV mode.
-bool restore_previous_defaults(std::wstring& summary, int& restored, int& failed);
+bool restore_previous_defaults(std::wstring& summary, int& restored, int& failed,
+                               const DefaultAppProgress& progress = {});
 
 bool has_previous_defaults();
 

@@ -247,6 +247,8 @@ const VersionStrings& version_info_for(const std::wstring& raw_path)
             }
         }
     }
+    if (cache.size() >= 1024)
+        cache.clear(); // bound long-session memory for rare/removed binaries
     return cache.emplace(key, std::move(info)).first->second;
 }
 
@@ -492,7 +494,7 @@ bool apply_shell_entry_change(const ShellEntry& entry, bool target, bool& any_ch
 } // namespace
 
 bool shell_entries_set_enabled(const std::vector<ShellEntry>& entries, bool enabled,
-                               std::wstring& error)
+                               std::wstring& error, const ShellProgress& progress)
 {
     error.clear();
     if (lc_dev_mode()) {
@@ -503,11 +505,16 @@ bool shell_entries_set_enabled(const std::vector<ShellEntry>& entries, bool enab
         return true;
     bool any_changed = false;
     bool failed = false;
-    for (const ShellEntry& entry : entries)
+    const int total = static_cast<int>(entries.size());
+    for (int i = 0; i < total; ++i) {
+        const ShellEntry& entry = entries[static_cast<size_t>(i)];
         if (!apply_shell_entry_change(entry, enabled, any_changed, error))
             failed = true;
+        if (progress)
+            progress(i + 1, total, entry.entry_name);
+    }
     if (any_changed)
-        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, nullptr, nullptr);
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return !failed;
 }
 
@@ -582,7 +589,7 @@ bool shell_backup_save_if_missing(const std::vector<ShellEntry>& entries)
 }
 
 bool shell_entries_restore_backup(const std::vector<ShellEntry>& entries, int& restored,
-                                  std::wstring& error)
+                                  std::wstring& error, const ShellProgress& progress)
 {
     restored = 0;
     error.clear();
@@ -612,14 +619,19 @@ bool shell_entries_restore_backup(const std::vector<ShellEntry>& entries, int& r
     }
     bool any_changed = false;
     bool failed = false;
-    for (size_t i = 0; i < batch.size(); ++i)
-        if (!apply_shell_entry_change(batch[i], targets[i], any_changed, error))
+    const int total = static_cast<int>(batch.size());
+    for (int i = 0; i < total; ++i) {
+        if (!apply_shell_entry_change(batch[static_cast<size_t>(i)], targets[static_cast<size_t>(i)],
+                                      any_changed, error))
             failed = true;
+        if (progress)
+            progress(i + 1, total, batch[static_cast<size_t>(i)].entry_name);
+    }
     if (any_changed)
-        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, nullptr, nullptr);
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     if (failed)
         return false;
-    restored = static_cast<int>(batch.size());
+    restored = total;
     delete_path_any(shell_backup_path());
     return true;
 }

@@ -80,11 +80,22 @@ struct IntegrationsApplyShared {
     CategoryApplyResult result;
     DefaultAppsSnapshot snapshot;
     bool done = false;
+    std::wstring live; // latest live progress while busy
     std::wstring summary; // restore summary
     int restored = 0;
     int failed = 0;
     bool restore = false;
     bool restore_ok = false;
+};
+
+struct IntegrationsShellJobShared {
+    std::mutex m;
+    bool done = false;
+    bool ok = false;
+    std::wstring status;
+    std::wstring live;
+    std::vector<ShellEntry> entries;
+    bool has_backup = false;
 };
 
 enum class ButtonKind { Neutral, Accent, Link, Danger, Ghost };
@@ -242,7 +253,7 @@ public:
         RECT int_list_head{};
         RECT int_list_body{};
         RECT int_list_scroll{};
-        std::vector<RECT> int_prog_switch{};  // indexed like int_groups_
+        std::vector<RECT> int_prog_switch{};  // indexed like int_filtered_.groups
         std::vector<RECT> int_entry_switch{}; // flattened visible entry rows
         int int_shell_content_h = 0;
         RECT int_defaults_scroll{};
@@ -510,6 +521,8 @@ public:
     void integrations_show_section(int section);
     void integrations_toggle_entry(const std::wstring& id);
     void integrations_toggle_program(size_t group_index);
+    void integrations_start_shell_set(std::vector<ShellEntry> batch, bool enable,
+                                      std::wstring done_status, std::wstring fail_status);
     void integrations_reset_shell_defaults();
     void integrations_restore_shell_backup();
     void integrations_open_app_menu(AppCategory category, RECT anchor);
@@ -517,7 +530,7 @@ public:
     void integrations_start_apply(AppCategory category, const DefaultAppCandidate& app);
     void integrations_restore_defaults();
     void integrations_open_settings();
-    void integrations_apply_snapshot(const DefaultAppsSnapshot& snap);
+    void integrations_apply_snapshot(DefaultAppsSnapshot snap);
     void paint_toggle(Canvas& c, RECT r, int state, bool hovered, bool pressed, bool disabled);
     void paint_integrations(Canvas& c);
     void paint_integrations_shell(Canvas& c, RECT area);
@@ -762,11 +775,13 @@ public:
     bool int_shell_loading_ = false;
     bool int_shell_loaded_ = false;
     bool int_shell_has_backup_ = false;
+    bool int_shell_busy_ = false;
+    std::wstring int_shell_live_;
     std::wstring int_shell_status_;
     std::vector<ShellEntry> int_shell_entries_;
-    std::vector<ShellProgramGroup> int_groups_;
     ShellFilterResult int_filtered_;
     std::shared_ptr<IntegrationsShellShared> int_shell_shared_;
+    std::shared_ptr<IntegrationsShellJobShared> int_shell_job_;
     unsigned int int_shell_seq_ = 0;
     int int_defaults_scroll_ = 0;
     bool int_defaults_loading_ = false;
@@ -776,6 +791,7 @@ public:
     int int_busy_category_ = -1;
     bool int_has_prev_defaults_ = false;
     std::wstring int_defaults_status_;
+    std::wstring int_live_shown_;
     int int_defaults_status_kind_ = 0;
     std::wstring int_cat_note_[kAppCategoryCount];
     int int_cat_note_kind_[kAppCategoryCount] = {};

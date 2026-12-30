@@ -295,6 +295,8 @@ const ExeInfo& exe_info_for(const std::wstring& raw_path)
             }
         }
     }
+    if (cache.size() >= 1024)
+        cache.clear(); // bound long-session memory for rare/removed binaries
     return cache.emplace(key, std::move(info)).first->second;
 }
 
@@ -534,6 +536,15 @@ void ensure_progid_registered(const std::wstring& progid, const std::wstring& ap
         reg_set_sz(HKEY_CURRENT_USER, classes_key + L"\\shell\\open\\command", nullptr,
                    L"\"" + exe_path + L"\" \"%1\"");
     }
+    // Without a DefaultIcon the shell cannot show the chosen app's icon for
+    // the extension (or keeps the stale icon from the previous handler).
+    const std::wstring icon_key = classes_key + L"\\DefaultIcon";
+    std::wstring icon;
+    if (!reg_get_sz(HKEY_CLASSES_ROOT, progid + L"\\DefaultIcon", nullptr, icon) &&
+        !reg_get_sz(HKEY_CURRENT_USER, icon_key, nullptr, icon) &&
+        !exe_path.empty() && file_exists(exe_path)) {
+        reg_set_sz(HKEY_CURRENT_USER, icon_key, nullptr, L"\"" + exe_path + L"\",0");
+    }
 }
 
 } // namespace
@@ -642,8 +653,14 @@ DefaultAppsSnapshot enumerate_default_apps()
 }
 
 CategoryApplyResult apply_default_app_category(AppCategory category,
-                                               const DefaultAppCandidate& app)
+                                               const DefaultAppCandidate& app,
+                                               const DefaultAppProgress& progress)
 {
+    auto report = [&](const std::wstring& s) {
+        if (progress)
+            progress(s);
+    };
+    report(L"Saving previous defaults...");
     CategoryApplyResult res;
     if (lc_dev_mode()) {
         res.error = L"Disabled in DEV mode.";
@@ -679,6 +696,7 @@ CategoryApplyResult apply_default_app_category(AppCategory category,
         if (ensured.insert(shell_ascii_lower(progid)).second)
             ensure_progid_registered(progid, app.name, app.exe_path);
     }
+    report(L"Applying " + std::to_wstring(plan.assocs.size()) + L" file types...");
 
     std::vector<assoc_hash::DefaultRequest> requests;
     requests.reserve(plan.assocs.size());
@@ -717,11 +735,14 @@ CategoryApplyResult apply_default_app_category(AppCategory category,
     return res;
 }
 
-bool restore_previous_defaults(std::wstring& summary, int& restored, int& failed)
+bool restore_previous_defaults(std::wstring& summary, int& restored, int& failed,
+                               const DefaultAppProgress& progress)
 {
     restored = 0;
     failed = 0;
     summary.clear();
+    if (progress)
+        progress(L"Restoring previous defaults...");
     if (lc_dev_mode()) {
         summary = L"Disabled in DEV mode.";
         return false;
@@ -762,6 +783,8 @@ bool restore_previous_defaults(std::wstring& summary, int& restored, int& failed
         delete_path_any(assoc_backup_path());
         return true;
     }
+    if (progress)
+        progress(L"Applying " + std::to_wstring(requests.size()) + L" previous associations...");
     std::vector<bool> results;
     assoc_hash::apply_defaults_batch(requests, results, true);
     std::map<std::wstring, std::wstring> remaining;

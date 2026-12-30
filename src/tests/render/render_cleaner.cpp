@@ -898,14 +898,16 @@ std::vector<ShellEntry> fake_enumerate_shell_entries()
     return g_fx.shell_entries;
 }
 bool fake_shell_entries_set_enabled(const std::vector<ShellEntry>& entries, bool enabled,
-                                    std::wstring& error)
+                                    std::wstring& error, const ShellProgress& progress)
 {
     ++g_fx.shell_toggle_calls;
     if (g_fx.int_shell_fail) {
         error = g_fx.int_shell_error.empty() ? L"fake shell error" : g_fx.int_shell_error;
         return false;
     }
-    for (const ShellEntry& e : entries) {
+    const int total = static_cast<int>(entries.size());
+    for (int i = 0; i < total; ++i) {
+        const ShellEntry& e = entries[static_cast<size_t>(i)];
         g_fx.shell_toggled_ids.push_back(e.id);
         for (ShellEntry& x : g_fx.shell_entries) {
             if (x.id == e.id) {
@@ -914,6 +916,8 @@ bool fake_shell_entries_set_enabled(const std::vector<ShellEntry>& entries, bool
                     x.system_blocked = false;
             }
         }
+        if (progress)
+            progress(i + 1, total, e.entry_name);
     }
     ++g_fx.shell_notify_calls; // one SHChangeNotify per batch
     return true;
@@ -930,15 +934,25 @@ bool fake_shell_backup_save_if_missing(const std::vector<ShellEntry>& entries)
     return true;
 }
 bool fake_shell_entries_restore_backup(const std::vector<ShellEntry>& entries, int& restored,
-                                       std::wstring& error)
+                                       std::wstring& error, const ShellProgress& progress)
 {
     if (!g_fx.shell_backup) {
         error = L"No previous shell menu state saved.";
         return false;
     }
     restored = 0;
+    int changed = 0;
+    for (const ShellEntry& e : entries)
+        if (e.can_toggle && g_fx.shell_backup_states.count(e.id))
+            ++changed;
+    int done = 0;
     for (const ShellEntry& e : entries) {
         auto it = g_fx.shell_backup_states.find(e.id);
+        if (e.can_toggle && it != g_fx.shell_backup_states.end()) {
+            ++done;
+            if (progress)
+                progress(done, changed > 0 ? changed : 1, e.entry_name);
+        }
         if (!e.can_toggle || it == g_fx.shell_backup_states.end() || it->second == e.enabled)
             continue;
         for (ShellEntry& x : g_fx.shell_entries)
@@ -959,8 +973,11 @@ DefaultAppsSnapshot fake_enumerate_default_apps()
     return s;
 }
 CategoryApplyResult fake_apply_default_app_category(AppCategory cat,
-                                                    const DefaultAppCandidate& app)
+                                                    const DefaultAppCandidate& app,
+                                                    const DefaultAppProgress& progress)
 {
+    if (progress)
+        progress(L"Applying fake associations...");
     CategoryApplyResult res;
     const AssocApplyPlan plan = plan_category_apply(app, cat);
     ++g_fx.apply_batch_calls;
@@ -997,8 +1014,11 @@ CategoryApplyResult fake_apply_default_app_category(AppCategory cat,
     g_fx.default_has_backup = true;
     return res;
 }
-bool fake_restore_previous_defaults(std::wstring& summary, int& restored, int& failed)
+bool fake_restore_previous_defaults(std::wstring& summary, int& restored, int& failed,
+                                    const DefaultAppProgress& progress)
 {
+    if (progress)
+        progress(L"Restoring previous defaults...");
     ++g_fx.restore_calls;
     restored = 4;
     failed = 0;
@@ -1851,7 +1871,7 @@ void apply_main_case(RenderWindow& ctx, const wchar_t* screen, const wchar_t* na
         } else if (wcscmp(name, L"empty") == 0) {
             w.int_shell_loaded_ = true;
             w.int_shell_entries_.clear();
-            w.int_groups_.clear();
+            w.int_filtered_.groups.clear();
             w.int_filtered_ = ShellFilterResult{};
         } else if (wcscmp(name, L"filtered") == 0) {
             w.int_shell_loaded_ = true;
@@ -2493,7 +2513,7 @@ static void ux_reset_window_state(UxCtx& ux)
     w.int_shell_loaded_ = false;
     w.int_shell_status_.clear();
     w.int_shell_entries_.clear();
-    w.int_groups_.clear();
+    w.int_filtered_.groups.clear();
     w.int_filtered_ = ShellFilterResult{};
     w.int_shell_shared_.reset();
     w.int_shell_seq_ = 0;
@@ -4007,17 +4027,17 @@ static bool ux_flow_integrations(UxCtx& ux)
     w.relayout();
 
     // 1. Open page (worker fakes loaded both sections), search + filter.
-    const bool loaded = w.int_shell_loaded_ && !w.int_groups_.empty() &&
+    const bool loaded = w.int_shell_loaded_ && !w.int_filtered_.groups.empty() &&
                         w.int_defaults_loaded_ &&
                         w.int_categories_.size() == static_cast<size_t>(kAppCategoryCount) &&
                         g_fx.shell_enum_calls >= 1 && g_fx.default_enum_calls >= 1;
     ux_click(w, w.lt_.int_search);
     ux_type(w, L"aimp");
-    bool search_ok = w.int_groups_.size() == 1 && w.int_groups_[0].program_name == L"AIMP";
+    bool search_ok = w.int_filtered_.groups.size() == 1 && w.int_filtered_.groups[0].program_name == L"AIMP";
     w.int_search_edit_.clear();
     w.integrations_set_filter(2);
-    bool filter_ok = !w.int_groups_.empty();
-    for (const ShellProgramGroup& g : w.int_groups_) {
+    bool filter_ok = !w.int_filtered_.groups.empty();
+    for (const ShellProgramGroup& g : w.int_filtered_.groups) {
         if (g.entries.empty())
             filter_ok = false;
         for (const ShellEntry& e : g.entries)
@@ -4027,24 +4047,24 @@ static bool ux_flow_integrations(UxCtx& ux)
     w.integrations_set_filter(0);
     w.relayout();
     ux_check(ux, flow, n, "open-search-filter", loaded && search_ok && filter_ok,
-             std::string("groups=") + std::to_string(w.int_groups_.size()) +
+             std::string("groups=") + std::to_string(w.int_filtered_.groups.size()) +
                  " enum=" + std::to_string(g_fx.shell_enum_calls) + "/" +
                  std::to_string(g_fx.default_enum_calls));
 
     // 2. Per-entry toggle through the shared switch rect, then program master
     // toggle on Dropbox (now all enabled -> turns both entries off in ONE batch
     // call with one notify).
-    size_t dropbox_gi = w.int_groups_.size();
-    for (size_t gi = 0; gi < w.int_groups_.size(); ++gi)
-        if (w.int_groups_[gi].program_name == L"Dropbox")
+    size_t dropbox_gi = w.int_filtered_.groups.size();
+    for (size_t gi = 0; gi < w.int_filtered_.groups.size(); ++gi)
+        if (w.int_filtered_.groups[gi].program_name == L"Dropbox")
             dropbox_gi = gi;
     size_t flat = 0;
     size_t folder_flat = static_cast<size_t>(-1);
-    if (dropbox_gi < w.int_groups_.size()) {
+    if (dropbox_gi < w.int_filtered_.groups.size()) {
         for (size_t gi = 0; gi < dropbox_gi; ++gi)
-            flat += w.int_groups_[gi].entries.size();
-        for (size_t ei = 0; ei < w.int_groups_[dropbox_gi].entries.size(); ++ei) {
-            if (w.int_groups_[dropbox_gi].entries[ei].scope == L"Folder")
+            flat += w.int_filtered_.groups[gi].entries.size();
+        for (size_t ei = 0; ei < w.int_filtered_.groups[dropbox_gi].entries.size(); ++ei) {
+            if (w.int_filtered_.groups[dropbox_gi].entries[ei].scope == L"Folder")
                 folder_flat = flat + ei;
         }
     }
@@ -4053,17 +4073,21 @@ static bool ux_flow_integrations(UxCtx& ux)
     bool entry_toggled = false;
     if (folder_flat < w.lt_.int_entry_switch.size()) {
         ux_click(w, w.lt_.int_entry_switch[folder_flat]);
+        w.integrations_wait_for_tests();
+        w.relayout();
         const ShellEntry* e = shell_find_entry(w.int_shell_entries_, L"com|Directory|{DROPBOX}");
         entry_toggled = e && e->enabled && g_fx.shell_toggle_calls == toggle_before + 1 &&
                         g_fx.shell_notify_calls == notify_before + 1;
     }
-    dropbox_gi = w.int_groups_.size();
-    for (size_t gi = 0; gi < w.int_groups_.size(); ++gi)
-        if (w.int_groups_[gi].program_name == L"Dropbox")
+    dropbox_gi = w.int_filtered_.groups.size();
+    for (size_t gi = 0; gi < w.int_filtered_.groups.size(); ++gi)
+        if (w.int_filtered_.groups[gi].program_name == L"Dropbox")
             dropbox_gi = gi;
     bool master_ok = false;
     if (dropbox_gi < w.lt_.int_prog_switch.size()) {
         ux_click(w, w.lt_.int_prog_switch[dropbox_gi]);
+        w.integrations_wait_for_tests();
+        w.relayout();
         bool all_off = true;
         for (const ShellEntry& e : w.int_shell_entries_)
             if (e.program_name == L"Dropbox" && e.enabled)
@@ -4081,13 +4105,15 @@ static bool ux_flow_integrations(UxCtx& ux)
     // snapshot saved before the first LightCleaner change.
     g_fx.dialog_answers = { 0 };
     ux_click(w, w.lt_.int_btn_default_windows);
+    w.integrations_wait_for_tests();
     w.relayout();
-    bool default_win_ok = w.int_shell_has_backup_;
+    bool default_win_ok = w.int_shell_has_backup_ && !w.int_shell_status_.empty();
     for (const ShellEntry& e : w.int_shell_entries_)
         if (e.program_name == L"Dropbox" && !e.enabled)
             default_win_ok = false;
     g_fx.dialog_answers = { 0 };
     ux_click(w, w.lt_.int_btn_restore);
+    w.integrations_wait_for_tests();
     w.relayout();
     bool restore_shell_ok = !w.int_shell_has_backup_;
     for (const ShellEntry& e : w.int_shell_entries_) {
