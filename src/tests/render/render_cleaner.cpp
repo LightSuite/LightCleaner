@@ -100,6 +100,7 @@ void clipboard_set_text(const std::wstring& text);
 #define startup_delete_entry fake_startup_delete_entry
 #define startup_resolve_command_path fake_startup_resolve_command_path
 #define startup_self_set_enabled fake_startup_self_set_enabled
+#define startup_self_is_enabled fake_startup_self_is_enabled
 #define enumerate_installed_programs fake_enumerate_installed_programs
 #define run_program_uninstaller fake_run_program_uninstaller
 #define capture_trace_snapshot fake_capture_trace_snapshot
@@ -107,8 +108,13 @@ void clipboard_set_text(const std::wstring& text);
 #define remove_leftovers fake_remove_leftovers
 #define desktop_shortcut_exists fake_desktop_shortcut_exists
 #define start_menu_shortcut_exists fake_start_menu_shortcut_exists
+#define create_desktop_shortcut fake_create_desktop_shortcut
+#define remove_desktop_shortcut fake_remove_desktop_shortcut
+#define create_start_menu_shortcut fake_create_start_menu_shortcut
+#define remove_start_menu_shortcut fake_remove_start_menu_shortcut
 #define create_app_shortcuts fake_create_app_shortcuts
 #define remove_app_shortcuts fake_remove_app_shortcuts
+#define open_external_url fake_open_external_url
 #define GetOpenFileNameW fake_get_open_file_name
 #define save_settings fake_save_settings
 #define reload_rules fake_reload_rules
@@ -167,6 +173,7 @@ void clipboard_set_text(const std::wstring& text);
 #undef startup_delete_entry
 #undef startup_resolve_command_path
 #undef startup_self_set_enabled
+#undef startup_self_is_enabled
 #undef enumerate_installed_programs
 #undef run_program_uninstaller
 #undef capture_trace_snapshot
@@ -174,8 +181,13 @@ void clipboard_set_text(const std::wstring& text);
 #undef remove_leftovers
 #undef desktop_shortcut_exists
 #undef start_menu_shortcut_exists
+#undef create_desktop_shortcut
+#undef remove_desktop_shortcut
+#undef create_start_menu_shortcut
+#undef remove_start_menu_shortcut
 #undef create_app_shortcuts
 #undef remove_app_shortcuts
+#undef open_external_url
 #undef GetOpenFileNameW
 #undef save_settings
 #undef reload_rules
@@ -251,6 +263,9 @@ struct UxFakes {
     bool startmenu_shortcut = false;
     int create_shortcut_calls = 0;
     int remove_shortcut_calls = 0;
+    int external_open_calls = 0;
+    std::vector<std::wstring> opened_urls;
+    bool external_open_fail = false;
     // task scheduler
     std::map<std::wstring, TaskInfo> tasks;
     bool task_fail = false;
@@ -539,6 +554,11 @@ bool fake_startup_self_set_enabled(bool enable, std::wstring& error)
     g_fx.startup_self_enabled = enable;
     return true;
 }
+bool fake_startup_self_is_enabled(std::wstring& exe_out)
+{
+    exe_out = L"C:\\FakeApps\\LightCleaner\\LightCleaner.exe";
+    return g_fx.startup_self_enabled;
+}
 
 std::vector<InstalledProgram> fake_enumerate_installed_programs() { return g_fx.programs; }
 bool fake_run_program_uninstaller(const InstalledProgram& program, std::wstring& error)
@@ -589,6 +609,30 @@ CleanReport fake_remove_leftovers(const std::vector<LeftoverItem>& items, bool r
 
 bool fake_desktop_shortcut_exists() { return g_fx.desktop_shortcut; }
 bool fake_start_menu_shortcut_exists() { return g_fx.startmenu_shortcut; }
+bool fake_create_desktop_shortcut()
+{
+    ++g_fx.create_shortcut_calls;
+    g_fx.desktop_shortcut = true;
+    return true;
+}
+bool fake_remove_desktop_shortcut()
+{
+    ++g_fx.remove_shortcut_calls;
+    g_fx.desktop_shortcut = false;
+    return true;
+}
+bool fake_create_start_menu_shortcut()
+{
+    ++g_fx.create_shortcut_calls;
+    g_fx.startmenu_shortcut = true;
+    return true;
+}
+bool fake_remove_start_menu_shortcut()
+{
+    ++g_fx.remove_shortcut_calls;
+    g_fx.startmenu_shortcut = false;
+    return true;
+}
 bool fake_create_app_shortcuts()
 {
     ++g_fx.create_shortcut_calls;
@@ -601,6 +645,20 @@ bool fake_remove_app_shortcuts()
     ++g_fx.remove_shortcut_calls;
     g_fx.desktop_shortcut = false;
     g_fx.startmenu_shortcut = false;
+    return true;
+}
+bool fake_open_external_url(const std::wstring& url, std::wstring& error)
+{
+    if (lc_dev_mode()) {
+        error = L"Links are disabled in DEV mode.";
+        return false;
+    }
+    if (g_fx.external_open_fail) {
+        error = L"fake open error";
+        return false;
+    }
+    ++g_fx.external_open_calls;
+    g_fx.opened_urls.push_back(url);
     return true;
 }
 BOOL fake_get_open_file_name(LPOPENFILENAMEW ofn)
@@ -1741,7 +1799,7 @@ void apply_main_case(RenderWindow& ctx, const wchar_t* screen, const wchar_t* na
         st.shortcuts_prompted = true;
         st.log_keep_days = 90;
         if (wcscmp(name, L"scrolled") == 0)
-            w.settings_scroll_ = scale_px(520, ctx.dpi);
+            w.settings_scroll_ = scale_px(100000, ctx.dpi); // clamped to the bottom (About & credits visible)
         return;
     }
     if (wcscmp(screen, L"integrations-shell") == 0) {
@@ -2079,7 +2137,7 @@ bool render_setup(RenderWindow& ctx, const wchar_t* name, DibDC& d)
     } else {
         return false;
     }
-    const int sw = scale_px(560, ctx.dpi), sh = scale_px(396, ctx.dpi);
+    const int sw = scale_px(560, ctx.dpi), sh = scale_px(432, ctx.dpi);
     if (!d.create(sw, sh, st.theme.bg))
         return false;
     paint_setup(st, d.mem, sw, sh);
@@ -2222,6 +2280,9 @@ static void ux_reset_fakes()
     g_fx.startmenu_shortcut = false;
     g_fx.create_shortcut_calls = 0;
     g_fx.remove_shortcut_calls = 0;
+    g_fx.external_open_calls = 0;
+    g_fx.opened_urls.clear();
+    g_fx.external_open_fail = false;
     g_fx.tasks.clear();
     g_fx.task_fail = false;
     g_fx.task_error.clear();
@@ -3193,12 +3254,36 @@ static bool ux_flow_settings(UxCtx& ux)
     const bool autostart_ok = w.model_.settings.autostart && g_fx.startup_self_enabled;
     ux_check(ux, flow, n, "toggle-autostart", autostart_ok,
              std::string("autostart=")+(w.model_.settings.autostart?"1":"0")+" fake_calls="+std::to_string((int)g_fx.startup_self_enabled));
-    ux_click(w, w.lt_.set_shortcuts);
-    const bool shortcuts_ok = g_fx.create_shortcut_calls == 1 && g_fx.desktop_shortcut && g_fx.startmenu_shortcut;
-    ux_click(w, w.lt_.set_shortcuts);
-    const bool shortcuts_remove_ok = g_fx.remove_shortcut_calls == 1 && !g_fx.desktop_shortcut && !g_fx.startmenu_shortcut;
-    ux_check(ux, flow, n, "toggle-shortcuts", shortcuts_ok && shortcuts_remove_ok,
+    g_fx.desktop_shortcut = false;
+    g_fx.startmenu_shortcut = false;
+    g_fx.create_shortcut_calls = 0;
+    g_fx.remove_shortcut_calls = 0;
+    ux_click(w, w.lt_.set_shortcut_desktop);
+    const bool desktop_only = g_fx.create_shortcut_calls == 1 && g_fx.desktop_shortcut && !g_fx.startmenu_shortcut;
+    ux_click(w, w.lt_.set_shortcut_startmenu);
+    const bool both_added = g_fx.create_shortcut_calls == 2 && g_fx.desktop_shortcut && g_fx.startmenu_shortcut;
+    ux_click(w, w.lt_.set_shortcut_desktop);
+    const bool desktop_removed = g_fx.remove_shortcut_calls == 1 && !g_fx.desktop_shortcut && g_fx.startmenu_shortcut;
+    ux_click(w, w.lt_.set_shortcut_startmenu);
+    const bool both_removed = g_fx.remove_shortcut_calls == 2 && !g_fx.desktop_shortcut && !g_fx.startmenu_shortcut;
+    ux_check(ux, flow, n, "toggle-shortcuts", desktop_only && both_added && desktop_removed && both_removed,
              std::string("create=")+std::to_string(g_fx.create_shortcut_calls)+" remove="+std::to_string(g_fx.remove_shortcut_calls));
+
+    // About/Credits product button opens only on explicit click and is blocked in DEV.
+    reveal(w.lt_.set_card_about);
+    g_fx.external_open_calls = 0;
+    g_fx.opened_urls.clear();
+    ux_click(w, w.lt_.set_repo_link);
+    const bool links_ok = g_fx.opened_urls.size() == 1 &&
+                          g_fx.opened_urls[0] == L"https://github.com/LightSuite/LightCleaner";
+    lc_set_dev_mode(true);
+    ux_click(w, w.lt_.set_repo_link);
+    const bool dev_blocked = g_fx.opened_urls.size() == 1 &&
+                             w.status_.find(L"DEV") != std::wstring::npos;
+    lc_set_dev_mode(false);
+    ux_check(ux, flow, n, "about-credits-link", links_ok && dev_blocked,
+             std::string("opened=") + std::to_string(g_fx.opened_urls.size()) +
+                 " dev_blocked=" + (dev_blocked ? "1" : "0"));
 
     // Log days stepper.
     reveal(w.lt_.set_card_cleaning);
@@ -4189,7 +4274,7 @@ static bool ux_flow_setup_render(UxCtx& ux)
     for (const wchar_t* name : names) {
         DibDC d;
         const bool painted = render_setup(ux.rw, name, d);
-        ux_check_dib(ux, flow, n, ux_ascii(name), painted && d.w == scale_px(560, ux.dpi) && d.h == scale_px(396, ux.dpi),
+        ux_check_dib(ux, flow, n, ux_ascii(name), painted && d.w == scale_px(560, ux.dpi) && d.h == scale_px(432, ux.dpi),
                      "setup render only (HWND click-through not driven)", d);
         d.destroy();
     }

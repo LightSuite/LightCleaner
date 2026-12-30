@@ -3,6 +3,7 @@
 #include <objbase.h>
 #include <initguid.h>
 #include <knownfolders.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <vector>
@@ -107,19 +108,70 @@ bool start_menu_shortcut_exists()
     return file_exists(start_menu_shortcut_path());
 }
 
-bool create_app_shortcuts()
+namespace {
+
+bool create_one_shortcut(const std::wstring& lnk_path)
 {
     if (lc_dev_mode())
         return false;
     const std::wstring exe = exe_path();
     if (exe.empty())
         return false;
-    const std::wstring dir = exe_dir();
-    const bool a = create_shell_link(desktop_shortcut_path(), exe, L"", dir,
-                                     L"LightCleaner - safe, fast Windows cleaner", exe, 0);
-    const bool b = create_shell_link(start_menu_shortcut_path(), exe, L"", dir,
-                                     L"LightCleaner - safe, fast Windows cleaner", exe, 0);
-    return a && b;
+    return create_shell_link(lnk_path, exe, L"", exe_dir(),
+                             L"LightCleaner - safe, fast Windows cleaner", exe, 0);
+}
+
+} // namespace
+
+bool open_external_url(const std::wstring& url, std::wstring& error)
+{
+    error.clear();
+    if (lc_dev_mode()) {
+        error = L"Links are disabled in DEV mode.";
+        return false;
+    }
+    if (url.empty()) {
+        error = L"The link is empty.";
+        return false;
+    }
+    const HINSTANCE r = ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(r) <= 32) {
+        error = L"Could not open the link in the default browser.";
+        return false;
+    }
+    return true;
+}
+
+bool create_desktop_shortcut()
+{
+    return create_one_shortcut(desktop_shortcut_path());
+}
+
+bool remove_desktop_shortcut()
+{
+    if (lc_dev_mode())
+        return false;
+    return delete_shortcut(desktop_shortcut_path());
+}
+
+bool create_start_menu_shortcut()
+{
+    return create_one_shortcut(start_menu_shortcut_path());
+}
+
+bool remove_start_menu_shortcut()
+{
+    if (lc_dev_mode())
+        return false;
+    return delete_shortcut(start_menu_shortcut_path());
+}
+
+bool create_app_shortcuts()
+{
+    if (lc_dev_mode())
+        return false;
+    return create_one_shortcut(desktop_shortcut_path()) &&
+           create_one_shortcut(start_menu_shortcut_path());
 }
 
 bool remove_app_shortcuts()

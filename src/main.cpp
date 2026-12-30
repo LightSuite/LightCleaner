@@ -63,7 +63,8 @@ bool wants_setup_mode()
                         a == L"--unattended" || a == L"--elevated" ||
                         a == L"--no-system" || a == L"--no-shortcuts" ||
                         a == L"--no-desktop" || a == L"--no-startmenu" ||
-                        a == L"--no-launch" || a == L"--remove-data" ||
+                        a == L"--no-launch" || a == L"--startup" ||
+                        a == L"--no-startup" || a == L"--remove-data" ||
                         a == L"--auto" || a == L"--dir";
         }
         LocalFree(argv);
@@ -156,6 +157,22 @@ void show_alert(const std::wstring& message, const std::wstring& title, bool war
     if (FAILED(TaskDialogIndirect(&cfg, nullptr, nullptr, nullptr)))
         MessageBoxW(nullptr, message.c_str(), title.c_str(),
                     (warning ? MB_ICONWARNING : MB_ICONERROR) | MB_OK);
+}
+
+// Hands foreground permission from this (usually medium-IL launcher) process
+// to the already-running instance and asks it to restore/show its window.
+// start_minimized/start_silent launches only ensure the instance exists.
+void activate_existing(HWND existing, bool start_minimized, bool start_silent)
+{
+    if (!existing || start_minimized || start_silent)
+        return;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(existing, &pid);
+    if (pid)
+        AllowSetForegroundWindow(pid);
+    if (IsIconic(existing))
+        ShowWindow(existing, SW_RESTORE);
+    PostMessageW(existing, MainWindow::WM_APP_SHOW, 0, 0);
 }
 
 // Relaunches this production GUI process elevated via the standard UAC "runas"
@@ -322,6 +339,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         return run_auto_clean_cli(profile_name, quiet);
     }
 
+    // Activate an existing main window before doing any elevation work: a
+    // second launch from Start Menu/desktop must reuse the running instance
+    // (including a tray-only one) instead of spawning another elevated copy.
+    {
+        HWND existing = FindWindowW(MainWindow::class_name(), nullptr);
+        if (existing) {
+            activate_existing(existing, start_minimized, start_silent);
+            return 0;
+        }
+    }
+
     // Production GUI runs elevated by default so machine-wide cleaning,
     // schedules and Optimize tweaks are usable without manual "Run as
     // administrator". The installer registers an on-demand elevated launch
@@ -342,11 +370,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
                 return 0;
             HWND existing = FindWindowW(MainWindow::class_name(), nullptr);
             if (existing) {
-                if (!start_silent) {
-                    if (IsIconic(existing))
-                        ShowWindow(existing, SW_RESTORE);
-                    PostMessageW(existing, MainWindow::WM_APP_SHOW, 0, 0);
-                }
+                activate_existing(existing, start_minimized, start_silent);
                 return 0;
             }
             if (relaunch_elevated(start_minimized, start_silent))
@@ -355,11 +379,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         }
         HWND existing = FindWindowW(MainWindow::class_name(), nullptr);
         if (existing) {
-            if (!start_silent) {
-                if (IsIconic(existing))
-                    ShowWindow(existing, SW_RESTORE);
-                PostMessageW(existing, MainWindow::WM_APP_SHOW, 0, 0);
-            }
+            activate_existing(existing, start_minimized, start_silent);
             return 0;
         }
     }
@@ -375,11 +395,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     }
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND existing = FindWindowW(MainWindow::class_name(), nullptr);
-        if (existing && !start_silent) {
-            if (IsIconic(existing))
-                ShowWindow(existing, SW_RESTORE);
-            PostMessageW(existing, MainWindow::WM_APP_SHOW, 0, 0);
-        }
+        if (existing)
+            activate_existing(existing, start_minimized, start_silent);
         CloseHandle(mutex);
         return 0;
     }

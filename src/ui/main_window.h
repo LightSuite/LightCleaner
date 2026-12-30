@@ -37,6 +37,8 @@
 #include "ui_style.h"
 #include "widgets.h"
 
+inline constexpr wchar_t kAboutRepoLabel[] = L"LightCleaner on GitHub";
+
 struct CleanShared {
     std::mutex m;
     std::atomic<bool> cancel{ false };
@@ -273,7 +275,8 @@ public:
         RECT set_show_undetected{};
         RECT set_tray{};
         RECT set_autostart{};
-        RECT set_shortcuts{};
+        RECT set_shortcut_desktop{};
+        RECT set_shortcut_startmenu{};
         RECT set_log_minus{};
         RECT set_log_plus{};
         RECT set_log_val{};
@@ -281,7 +284,6 @@ public:
         RECT set_import_winapp3{};
         RECT set_open_rules{};
         RECT set_repo_link{};
-        RECT set_about_link{};
         int settings_content_h = 0;
     };
 
@@ -310,6 +312,9 @@ public:
     void on_size();
     void on_dpi_changed(int new_dpi, const RECT* suggested);
     void sync_ui_scale(const RECT* suggested, bool recenter);
+    void bring_to_front();
+    void apply_saved_placement();
+    void capture_window_placement();
     void on_theme_changed();
     void on_mouse_move(POINT pt);
     void on_lbutton_down(POINT pt);
@@ -534,6 +539,7 @@ public:
     bool wheel_settings(int delta, POINT pt);
     void settings_toggle_option(int which);
     void settings_import_rules(bool winapp3);
+    void settings_open_link(const wchar_t* url);
     void settings_open_rules_folder();
     void settings_update_action();
     void settings_start_update_check();

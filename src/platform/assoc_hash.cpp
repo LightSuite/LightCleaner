@@ -1035,6 +1035,20 @@ bool set_default_internal(const wchar_t* ext, const std::wstring& progid,
 {
     if (!ext || !*ext || progid.empty() || !ctx.valid)
         return false;
+    // Skip no-op writes: only rewrite UserChoice/Classes when the effective
+    // default (or the per-user Classes fallback) still differs from the target.
+    const std::wstring base = assoc_root_path(ext, is_url);
+    std::wstring latest, legacy, classes;
+    if (!reg_read_sz(HKEY_CURRENT_USER, base + L"\\UserChoiceLatest\\ProgId", L"ProgId", latest))
+        reg_read_sz(HKEY_CURRENT_USER, base + L"\\UserChoiceLatest", L"ProgId", latest);
+    reg_read_sz(HKEY_CURRENT_USER, base + L"\\UserChoice", L"ProgId", legacy);
+    reg_read_sz(HKEY_CURRENT_USER, L"Software\\Classes\\" + std::wstring(ext), nullptr, classes);
+    const bool has_choice = !latest.empty() || !legacy.empty();
+    const bool latest_ok = latest.empty() || _wcsicmp(latest.c_str(), progid.c_str()) == 0;
+    const bool legacy_ok = legacy.empty() || _wcsicmp(legacy.c_str(), progid.c_str()) == 0;
+    const bool classes_ok = _wcsicmp(classes.c_str(), progid.c_str()) == 0;
+    if (has_choice && latest_ok && legacy_ok && classes_ok)
+        return true;
     bool ok = false;
     if (ctx.version >= 1) {
         ok = write_ucl(ext, progid, ctx.sid, ctx.machine_id, is_url);

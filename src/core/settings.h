@@ -34,6 +34,13 @@ struct AppSettings {
     int log_keep_days = 30;
     int last_page = 0;
     int nav_version = 1; // 2 = Boost, 3 = Optimize, 4 = Debloat, 5 = Integrations inserted
+    // Window placement (physical outer rect of the normal/restored window).
+    // A zero width/height means no placement has been saved yet.
+    bool window_maximized = false;
+    int window_x = 0;
+    int window_y = 0;
+    int window_w = 0;
+    int window_h = 0;
 
     std::vector<std::wstring> enabled_rule_ids; // checked rules (persisted)
     std::vector<std::wstring> exclusions;       // user exclusion lines

@@ -15,6 +15,7 @@
 #include "../core/schedule.h"
 #include "../core/session_guard.h"
 #include "../core/ui_scale.h"
+#include "../core/window_placement.h"
 #include "../platform/debloat.h"
 #include "../platform/lightlink.h"
 #include "../platform/process_state.h"
@@ -567,12 +568,66 @@ bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_sil
             *error = create_error_.empty() ? L"Could not load the rule database." : create_error_;
         return false;
     }
+    apply_saved_placement();
     if (!start_minimized_ && !silent_) {
-        ShowWindow(hwnd_, SW_SHOW);
+        ShowWindow(hwnd_, model_.settings.window_maximized ? SW_SHOWMAXIMIZED : SW_SHOW);
         UpdateWindow(hwnd_);
+        bring_to_front();
         maybe_offer_shortcuts();
     }
     return true;
+}
+
+void MainWindow::apply_saved_placement()
+{
+    if (!hwnd_ || !model_ok_)
+        return;
+    const AppSettings& st = model_.settings;
+    if (st.window_w <= 0 || st.window_h <= 0)
+        return;
+    RECT saved{ st.window_x, st.window_y, st.window_x + st.window_w, st.window_y + st.window_h };
+    RECT work = work_area_for_window(hwnd_);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    const HMONITOR mon = MonitorFromRect(&saved, MONITOR_DEFAULTTONEAREST);
+    if (mon && GetMonitorInfoW(mon, &mi))
+        work = mi.rcWork;
+    int x = st.window_x, y = st.window_y, w = st.window_w, h = st.window_h;
+    window_placement_clamp(x, y, w, h, work.left, work.top, work.right, work.bottom, s(1000), s(640),
+                           s(kMainLogicalWidth), s(kMainLogicalHeight));
+    adjusting_window_ = true;
+    SetWindowPos(hwnd_, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    adjusting_window_ = false;
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    client_w_ = rc.right - rc.left;
+    client_h_ = rc.bottom - rc.top;
+    relayout();
+}
+
+void MainWindow::capture_window_placement()
+{
+    if (!hwnd_ || !model_ok_ || adjusting_window_)
+        return;
+    if (IsIconic(hwnd_))
+        return; // keep the last normal rect and maximized state
+    AppSettings& st = model_.settings;
+    if (IsZoomed(hwnd_)) {
+        st.window_maximized = true;
+        return;
+    }
+    RECT rc{};
+    if (!GetWindowRect(hwnd_, &rc))
+        return;
+    const int w = rc.right - rc.left;
+    const int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0)
+        return;
+    st.window_maximized = false;
+    st.window_x = rc.left;
+    st.window_y = rc.top;
+    st.window_w = w;
+    st.window_h = h;
 }
 
 void MainWindow::maybe_offer_shortcuts()
@@ -602,6 +657,30 @@ void MainWindow::destroy()
     }
 }
 
+void MainWindow::bring_to_front()
+{
+    if (!hwnd_)
+        return;
+    HWND fg = GetForegroundWindow();
+    const DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    const DWORD self_tid = GetCurrentThreadId();
+    const bool attached = fg_tid && fg_tid != self_tid &&
+                          AttachThreadInput(self_tid, fg_tid, TRUE) != FALSE;
+    BringWindowToTop(hwnd_);
+    SetForegroundWindow(hwnd_);
+    SetActiveWindow(hwnd_);
+    if (attached)
+        AttachThreadInput(self_tid, fg_tid, FALSE);
+    if (GetForegroundWindow() != hwnd_) {
+        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetForegroundWindow(hwnd_);
+    }
+    if (GetForegroundWindow() != hwnd_)
+        SwitchToThisWindow(hwnd_, TRUE);
+    SetFocus(hwnd_);
+}
+
 void MainWindow::open_show()
 {
     if (!hwnd_)
@@ -614,9 +693,11 @@ void MainWindow::open_show()
     }
     if (IsIconic(hwnd_))
         ShowWindow(hwnd_, SW_RESTORE);
+    else if (model_.settings.window_maximized)
+        ShowWindow(hwnd_, SW_SHOWMAXIMIZED);
     else
         ShowWindow(hwnd_, SW_SHOW);
-    SetForegroundWindow(hwnd_);
+    bring_to_front();
     publish_link_state();
 }
 
@@ -661,6 +742,7 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
         client_w_ = LOWORD(lparam);
         client_h_ = HIWORD(lparam);
         on_size();
+        capture_window_placement();
         return 0;
     case WM_DPICHANGED: {
         int nd = HIWORD(wparam);
@@ -677,6 +759,7 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
             if (monitor && monitor != last_monitor_)
                 sync_ui_scale(nullptr, false);
         }
+        capture_window_placement();
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
@@ -788,6 +871,8 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
         return 0;
     case WM_CLOSE:
         if (model_.settings.tray_on_close && tray_added_ && !closing_) {
+            capture_window_placement();
+            persist_settings();
             ShowWindow(hwnd_, SW_HIDE);
             return 0;
         }
@@ -802,6 +887,10 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
 bool MainWindow::on_create(HINSTANCE instance)
 {
     instance_ = instance;
+    // Allow an unelevated launcher/second instance to wake or quit this
+    // elevated instance (--quit and the single-instance show path).
+    ChangeWindowMessageFilterEx(hwnd_, WM_APP_SHOW, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(hwnd_, WM_APP_QUIT, MSGFLT_ALLOW, nullptr);
     if (!lc_dev_mode())
         startup_self_migrate_legacy();
     if (!model_.load(create_error_))
@@ -834,6 +923,10 @@ bool MainWindow::on_create(HINSTANCE instance)
     page_ = model_.settings.last_page;
     if (page_ < 0 || page_ >= kNavCount)
         page_ = PageClean;
+    if (!lc_dev_mode() && page_ == PageSettings) {
+        std::wstring autostart_exe;
+        model_.settings.autostart = startup_self_is_enabled(autostart_exe);
+    }
 
     rebuild_fonts();
     refresh_enabled_set();
@@ -894,6 +987,9 @@ bool MainWindow::on_create(HINSTANCE instance)
 
 void MainWindow::on_destroy()
 {
+    capture_window_placement();
+    if (model_ok_)
+        persist_settings();
     closing_ = true;
     pool_.stop();
     KillTimer(hwnd_, 1);
@@ -1489,10 +1585,10 @@ void MainWindow::relayout()
         const int card_gap = s(10);
         const int card_safety_h = head_h + 4 * row_h + s(10);
         const int card_cleaning_h = head_h + 2 * row_h + s(10);
-        const int card_apps_h = head_h + 3 * row_h + s(10);
+        const int card_apps_h = head_h + 4 * row_h + s(10);
         const int card_db_h = head_h + s(44) + 3 * s(34) + s(12);
         const int card_update_h = head_h + row_h + s(10);
-        const int card_about_h = head_h + s(134);
+        const int card_about_h = head_h + s(146);
         const int content_h = s(14) + card_safety_h + card_gap + card_cleaning_h + card_gap + card_apps_h +
                               card_gap + card_db_h + card_gap + card_update_h + card_gap + card_about_h +
                               s(14);
@@ -1508,8 +1604,10 @@ void MainWindow::relayout()
                                cx1 - s(kScrollTrackInset), bottom - s(4) };
         const int card_r = cx1 - s(kScrollContentInset);
         const int bx = cx0 + s(18);
+        const int toggle_r = card_r - s(18);
         auto place_check = [&](RECT& box, int row_top) {
-            box = RECT{ bx, row_top + s(18), bx + s(20), row_top + s(38) };
+            const int ty = row_top + (row_h - s(20)) / 2;
+            box = RECT{ toggle_r - s(40), ty, toggle_r, ty + s(20) };
         };
         int y = top + s(14) - settings_scroll_;
         lt_.set_card_update = RECT{ cx0, y, card_r, y + card_update_h };
@@ -1545,7 +1643,8 @@ void MainWindow::relayout()
         ry = lt_.set_card_apps.top + head_h;
         place_check(lt_.set_tray, ry);
         place_check(lt_.set_autostart, ry + row_h);
-        place_check(lt_.set_shortcuts, ry + 2 * row_h);
+        place_check(lt_.set_shortcut_desktop, ry + 2 * row_h);
+        place_check(lt_.set_shortcut_startmenu, ry + 3 * row_h);
         y = lt_.set_card_apps.bottom + card_gap;
 
         lt_.set_card_db = RECT{ cx0, y, card_r, y + card_db_h };
@@ -1561,10 +1660,19 @@ void MainWindow::relayout()
 
         lt_.set_card_about = RECT{ cx0, y, card_r, y + card_about_h };
         {
-            const int link_y = lt_.set_card_about.top + head_h + s(22) + s(22) + s(24);
-            lt_.set_repo_link = RECT{ bx, link_y, bx + s(176), link_y + s(30) };
-            lt_.set_about_link = RECT{ lt_.set_repo_link.right + s(8), link_y,
-                                       lt_.set_repo_link.right + s(8) + s(176), link_y + s(30) };
+            int text_w = s(96) - s(24);
+            Canvas c;
+            HDC screen = GetDC(nullptr);
+            if (c.begin(screen, s(400), s(32), theme_.bg, dpi_)) {
+                text_w = static_cast<int>(c.text_size(fonts_.button, kAboutRepoLabel).cx);
+                c.discard();
+            }
+            ReleaseDC(nullptr, screen);
+            const int bw = std::max(s(96), text_w + s(24));
+            const int bh = s(32);
+            const int right = card_r - s(18);
+            const int bottom = lt_.set_card_about.bottom - s(16);
+            lt_.set_repo_link = RECT{ right - bw, bottom - bh, right, bottom };
         }
     }
 }
@@ -1603,6 +1711,10 @@ void MainWindow::switch_page(int page)
         integrations_ensure_loaded();
     } else if (page == PageSettings) {
         settings_scroll_ = 0;
+        if (!lc_dev_mode()) {
+            std::wstring autostart_exe;
+            model_.settings.autostart = startup_self_is_enabled(autostart_exe);
+        }
     }
     relayout();
     InvalidateRect(hwnd_, nullptr, FALSE);

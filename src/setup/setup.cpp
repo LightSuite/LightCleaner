@@ -62,6 +62,8 @@ struct Options {
     bool no_desktop = false;
     bool no_startmenu = false;
     bool no_launch = false;
+    bool startup = false;
+    bool startup_set = false;
     std::wstring dir_override;
     std::wstring uninstall_dir;
     bool uninstall_remove_data = false;
@@ -79,6 +81,7 @@ struct SetupState {
     bool opt_desktop = true;
     bool opt_start_menu = true;
     bool opt_launch = true;
+    bool opt_startup = false;
     bool opt_remove_data = false;
     bool installed_before = false;
     bool install_ok = false;
@@ -90,7 +93,7 @@ struct SetupState {
     UiFonts fonts;
     int dpi = 96;
     HICON icon = nullptr;
-    RECT rc_opt1{}, rc_opt2{}, rc_opt3{}, rc_primary{}, rc_secondary{};
+    RECT rc_opt1{}, rc_opt2{}, rc_opt3{}, rc_opt4{}, rc_primary{}, rc_secondary{};
     bool hover_primary = false, hover_secondary = false;
     int s(int v) const { return MulDiv(v, dpi, 96); }
 };
@@ -98,7 +101,7 @@ struct SetupState {
 #ifdef LIGHTCLEANER_UX_HARNESS
 // Tests-only seams (render/UX harness; never compiled into the app). When set,
 // they replace the real install / uninstall / launch side effects.
-bool (*g_ux_setup_install)(SetupState&, const std::wstring&, bool, bool, bool, std::wstring&, bool&) = nullptr;
+bool (*g_ux_setup_install)(SetupState&, const std::wstring&, bool, bool, bool, bool, std::wstring&, bool&) = nullptr;
 bool (*g_ux_setup_uninstall)(SetupState&) = nullptr;
 void (*g_ux_setup_launch)(const std::wstring&) = nullptr;
 #endif
@@ -460,8 +463,222 @@ bool ensure_launch_task(const std::wstring& exe, const std::wstring& workdir)
     return finish(SUCCEEDED(hr));
 }
 
+bool autostart_task_exists()
+{
+    ITaskService* service = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_TaskScheduler, nullptr, CLSCTX_INPROC_SERVER, IID_ITaskService,
+                                  reinterpret_cast<void**>(&service));
+    if (FAILED(hr) || !service)
+        return false;
+    VARIANT empty;
+    VariantInit(&empty);
+    hr = service->Connect(empty, empty, empty, empty);
+    ITaskFolder* folder = nullptr;
+    if (SUCCEEDED(hr)) {
+        BSTR root = SysAllocString(L"\\");
+        if (root) {
+            hr = service->GetFolder(root, &folder);
+            SysFreeString(root);
+        }
+    }
+    service->Release();
+    if (FAILED(hr) || !folder)
+        return false;
+    BSTR name = SysAllocString(L"LightCleaner Autostart");
+    IRegisteredTask* task = nullptr;
+    hr = name ? folder->GetTask(name, &task) : E_OUTOFMEMORY;
+    if (name)
+        SysFreeString(name);
+    if (task)
+        task->Release();
+    folder->Release();
+    return SUCCEEDED(hr) && task != nullptr;
+}
+
+bool ensure_autostart_task(bool enable, const std::wstring& exe, const std::wstring& workdir)
+{
+    ITaskService* service = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_TaskScheduler, nullptr, CLSCTX_INPROC_SERVER, IID_ITaskService,
+                                  reinterpret_cast<void**>(&service));
+    if (FAILED(hr) || !service)
+        return false;
+    VARIANT empty;
+    VariantInit(&empty);
+    hr = service->Connect(empty, empty, empty, empty);
+    if (FAILED(hr)) {
+        service->Release();
+        return false;
+    }
+    ITaskFolder* folder = nullptr;
+    BSTR root_path = SysAllocString(L"\\");
+    hr = root_path ? service->GetFolder(root_path, &folder) : E_OUTOFMEMORY;
+    if (root_path)
+        SysFreeString(root_path);
+    if (FAILED(hr) || !folder) {
+        service->Release();
+        return false;
+    }
+    BSTR task_name = SysAllocString(L"LightCleaner Autostart");
+    if (!task_name) {
+        service->Release();
+        folder->Release();
+        return false;
+    }
+    if (!enable) {
+        hr = folder->DeleteTask(task_name, 0);
+        const bool ok = SUCCEEDED(hr) || HRESULT_FACILITY(hr) == FACILITY_WIN32;
+        SysFreeString(task_name);
+        folder->Release();
+        service->Release();
+        return ok;
+    }
+    ITaskDefinition* def = nullptr;
+    hr = service->NewTask(0, &def);
+    service->Release();
+    if (FAILED(hr) || !def) {
+        SysFreeString(task_name);
+        folder->Release();
+        return false;
+    }
+    auto finish = [&](bool result) {
+        if (def)
+            def->Release();
+        SysFreeString(task_name);
+        folder->Release();
+        return result;
+    };
+
+    IRegistrationInfo* reg_info = nullptr;
+    if (SUCCEEDED(def->get_RegistrationInfo(&reg_info)) && reg_info) {
+        BSTR author = SysAllocString(L"LightCleaner");
+        if (author) {
+            reg_info->put_Author(author);
+            SysFreeString(author);
+        }
+        BSTR desc = SysAllocString(L"Start LightCleaner minimized in the tray at sign-in.");
+        if (desc) {
+            reg_info->put_Description(desc);
+            SysFreeString(desc);
+        }
+        reg_info->Release();
+    }
+    IPrincipal* principal = nullptr;
+    if (SUCCEEDED(def->get_Principal(&principal)) && principal) {
+        principal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN);
+        principal->put_RunLevel(TASK_RUNLEVEL_HIGHEST);
+        principal->Release();
+    }
+    ITaskSettings* settings = nullptr;
+    if (SUCCEEDED(def->get_Settings(&settings)) && settings) {
+        settings->put_Enabled(VARIANT_TRUE);
+        settings->put_AllowDemandStart(VARIANT_TRUE);
+        settings->put_DisallowStartIfOnBatteries(VARIANT_FALSE);
+        settings->put_StopIfGoingOnBatteries(VARIANT_FALSE);
+        settings->put_StartWhenAvailable(VARIANT_TRUE);
+        settings->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW);
+        BSTR no_limit = SysAllocString(L"PT0S");
+        if (no_limit) {
+            settings->put_ExecutionTimeLimit(no_limit);
+            SysFreeString(no_limit);
+        }
+        settings->Release();
+    }
+    ITriggerCollection* triggers = nullptr;
+    if (FAILED(def->get_Triggers(&triggers)) || !triggers)
+        return finish(false);
+    ITrigger* trigger = nullptr;
+    hr = triggers->Create(TASK_TRIGGER_LOGON, &trigger);
+    triggers->Release();
+    if (FAILED(hr) || !trigger)
+        return finish(false);
+    ILogonTrigger* logon = nullptr;
+    hr = trigger->QueryInterface(IID_ILogonTrigger, reinterpret_cast<void**>(&logon));
+    trigger->Release();
+    if (FAILED(hr) || !logon)
+        return finish(false);
+    wchar_t user_buf[256] = L"";
+    DWORD user_len = 256;
+    if (GetUserNameW(user_buf, &user_len)) {
+        BSTR user = SysAllocString(user_buf);
+        if (user) {
+            logon->put_UserId(user);
+            SysFreeString(user);
+        }
+    }
+    BSTR delay = SysAllocString(L"PT5S");
+    if (delay) {
+        logon->put_Delay(delay);
+        SysFreeString(delay);
+    }
+    logon->Release();
+    IActionCollection* actions = nullptr;
+    if (FAILED(def->get_Actions(&actions)) || !actions)
+        return finish(false);
+    IAction* action = nullptr;
+    hr = actions->Create(TASK_ACTION_EXEC, &action);
+    actions->Release();
+    if (FAILED(hr) || !action)
+        return finish(false);
+    IExecAction* exec = nullptr;
+    hr = action->QueryInterface(IID_IExecAction, reinterpret_cast<void**>(&exec));
+    action->Release();
+    if (FAILED(hr) || !exec)
+        return finish(false);
+    BSTR path = SysAllocString(exe.c_str());
+    if (path) {
+        exec->put_Path(path);
+        SysFreeString(path);
+    }
+    BSTR args = SysAllocString(L"--minimized");
+    if (args) {
+        exec->put_Arguments(args);
+        SysFreeString(args);
+    }
+    if (!workdir.empty()) {
+        BSTR wd = SysAllocString(workdir.c_str());
+        if (wd) {
+            exec->put_WorkingDirectory(wd);
+            SysFreeString(wd);
+        }
+    }
+    exec->Release();
+
+    folder->DeleteTask(task_name, 0);
+    VARIANT user;
+    VARIANT password;
+    VARIANT sddl;
+    VariantInit(&user);
+    VariantInit(&password);
+    VariantInit(&sddl);
+    IRegisteredTask* registered = nullptr;
+    hr = folder->RegisterTaskDefinition(task_name, def, TASK_CREATE_OR_UPDATE, user, password,
+                                        TASK_LOGON_INTERACTIVE_TOKEN, sddl, &registered);
+    if (FAILED(hr)) {
+        wchar_t user_buf[256] = L"";
+        DWORD user_len = 256;
+        if (GetUserNameW(user_buf, &user_len)) {
+            VARIANT named_user;
+            VariantInit(&named_user);
+            named_user.vt = VT_BSTR;
+            named_user.bstrVal = SysAllocString(user_buf);
+            if (named_user.bstrVal) {
+                VariantInit(&password);
+                VariantInit(&sddl);
+                hr = folder->RegisterTaskDefinition(task_name, def, TASK_CREATE_OR_UPDATE, named_user,
+                                                    password, TASK_LOGON_INTERACTIVE_TOKEN, sddl,
+                                                    &registered);
+                VariantClear(&named_user);
+            }
+        }
+    }
+    if (registered)
+        registered->Release();
+    return finish(SUCCEEDED(hr));
+}
+
 bool install_product(const std::wstring& dir, bool create_desktop, bool create_startmenu,
-                     bool elevated_allowed_system, std::wstring& status, bool& error)
+                     bool start_with_windows, bool elevated_allowed_system, std::wstring& status,
+                     bool& error)
 {
     error = false;
     auto fail = [&](const std::wstring& msg) {
@@ -501,6 +718,7 @@ bool install_product(const std::wstring& dir, bool create_desktop, bool create_s
     }
     if (elevated_allowed_system) {
         ensure_launch_task(exe, dir);
+        ensure_autostart_task(start_with_windows, exe, dir);
         wchar_t date[16] = L"";
         SYSTEMTIME st{};
         GetLocalTime(&st);
@@ -948,6 +1166,9 @@ void paint_setup(SetupState& st, HDC dc, int w, int h)
     y += st.s(30);
     st.rc_opt3 = RECT{ left, y, right, y + st.s(26) };
     checkbox(st.rc_opt3, L"Launch LightCleaner after installing", st.opt_launch);
+    y += st.s(30);
+    st.rc_opt4 = RECT{ left, y, right, y + st.s(26) };
+    checkbox(st.rc_opt4, L"Start with Windows (minimized to tray)", st.opt_startup);
     y += st.s(34);
     if (!st.status.empty()) {
         draw_wrapped(c, st.fonts.small_strong, st.status, RECT{ left, y, right, y + st.s(44) },
@@ -974,7 +1195,7 @@ void do_install(SetupState& st)
 #ifdef LIGHTCLEANER_UX_HARNESS
     if (g_ux_setup_install) {
         const bool fake_ok = g_ux_setup_install(st, st.install_dir, st.opt_desktop, st.opt_start_menu,
-                                                st.opt_launch, st.status, st.status_error);
+                                                st.opt_launch, st.opt_startup, st.status, st.status_error);
         st.install_ok = fake_ok;
         st.stage = SetupState::Stage::Done;
         InvalidateRect(st.hwnd, nullptr, FALSE);
@@ -982,8 +1203,8 @@ void do_install(SetupState& st)
     }
 #endif
     const bool system = !g_opt.no_system && g_opt.elevated;
-    const bool ok = install_product(st.install_dir, st.opt_desktop, st.opt_start_menu, system, st.status,
-                                    st.status_error);
+    const bool ok = install_product(st.install_dir, st.opt_desktop, st.opt_start_menu, st.opt_startup,
+                                    system, st.status, st.status_error);
     st.install_ok = ok;
     st.stage = SetupState::Stage::Done;
     InvalidateRect(st.hwnd, nullptr, FALSE);
@@ -1105,6 +1326,11 @@ LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
             }
+            if (in_row(st->rc_opt4)) {
+                st->opt_startup = !st->opt_startup;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             if (in(st->rc_primary)) {
                 if (!g_opt.elevated && !g_opt.no_system) {
                     std::wstring extra;
@@ -1114,6 +1340,7 @@ LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                         extra += L" --no-startmenu";
                     if (!st->opt_launch)
                         extra += L" --no-launch";
+                    extra += st->opt_startup ? L" --startup" : L" --no-startup";
                     if (!g_opt.dir_override.empty())
                         extra += L" --dir \"" + g_opt.dir_override + L"\"";
                     extra += L" --auto";
@@ -1193,7 +1420,13 @@ Options parse_options()
             o.no_startmenu = true;
         else if (a == L"--no-launch")
             o.no_launch = true;
-        else if (a == L"--remove-data")
+        else if (a == L"--startup") {
+            o.startup = true;
+            o.startup_set = true;
+        } else if (a == L"--no-startup") {
+            o.startup = false;
+            o.startup_set = true;
+        } else if (a == L"--remove-data")
             o.uninstall_remove_data = true;
         else if (a == L"--auto")
             o.auto_go = true;
@@ -1251,8 +1484,11 @@ int WINAPI setup_entry(HINSTANCE instance, HINSTANCE, PWSTR, int)
         const std::wstring dir = g_opt.dir_override.empty() ? default_install_dir() : g_opt.dir_override;
         std::wstring status;
         bool error = false;
+        const bool start_with_windows =
+            g_opt.startup_set ? g_opt.startup : autostart_task_exists();
         const bool ok = install_product(dir, !g_opt.no_shortcuts, !g_opt.no_shortcuts,
-                                        !g_opt.no_system && g_opt.elevated, status, error);
+                                        start_with_windows, !g_opt.no_system && g_opt.elevated,
+                                        status, error);
         if (ok && !g_opt.no_launch)
             launch_app_after_install(join_ws(dir, L"LightCleaner.exe"));
         return ok ? 0 : 1;
@@ -1282,6 +1518,8 @@ int WINAPI setup_entry(HINSTANCE instance, HINSTANCE, PWSTR, int)
         st->opt_desktop = !g_opt.no_desktop && !g_opt.no_shortcuts;
         st->opt_start_menu = !g_opt.no_startmenu && !g_opt.no_shortcuts;
         st->opt_launch = !g_opt.no_launch;
+        st->opt_startup = g_opt.startup_set ? g_opt.startup
+                                            : (st->installed_before && autostart_task_exists());
     }
     st->opt_remove_data = g_opt.uninstall_remove_data;
 
@@ -1296,7 +1534,7 @@ int WINAPI setup_entry(HINSTANCE instance, HINSTANCE, PWSTR, int)
     wc.lpszClassName = L"LightCleaner.Setup";
     RegisterClassExW(&wc);
 
-    const int cw = st->s(560), ch = st->s(396);
+    const int cw = st->s(560), ch = st->s(432);
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;

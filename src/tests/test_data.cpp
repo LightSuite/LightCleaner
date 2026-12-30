@@ -13,6 +13,7 @@
 #include "test_util.h"
 #include "uninstall_logic.h"
 #include "update.h"
+#include "window_placement.h"
 
 namespace {
 
@@ -308,6 +309,43 @@ void test_settings()
     ex.id = L"daily-2";
     existing.push_back(ex);
     CHECK(make_profile_id(L"Daily", existing) == L"daily-3");
+
+    // Window placement persistence round-trip + malformed placement reset.
+    AppSettings wp;
+    wp.window_maximized = true;
+    wp.window_x = -120;
+    wp.window_y = 40;
+    wp.window_w = 1180;
+    wp.window_h = 760;
+    const std::wstring wp_ini = settings_to_ini(wp);
+    CHECK(wp_ini.find(L"window_maximized=1") != std::wstring::npos);
+    CHECK(wp_ini.find(L"window_w=1180") != std::wstring::npos);
+    const AppSettings wpr = settings_from_ini(wp_ini);
+    CHECK(wpr.window_maximized);
+    CHECK(wpr.window_x == -120 && wpr.window_y == 40);
+    CHECK(wpr.window_w == 1180 && wpr.window_h == 760);
+    const AppSettings wp_bad = settings_from_ini(L"[settings]\nwindow_x=100\nwindow_y=100\nwindow_w=0\nwindow_h=500\n");
+    CHECK(wp_bad.window_x == 0 && wp_bad.window_y == 0);
+    CHECK(wp_bad.window_w == 0 && wp_bad.window_h == 0);
+    CHECK(!wp_bad.window_maximized);
+
+    // Pure clamp helper: off-screen, oversized, undersized and default rects.
+    int x = 5000, y = -3000, w = 1180, h = 760;
+    window_placement_clamp(x, y, w, h, 0, 0, 1920, 1040, 1000, 640, 1180, 760);
+    CHECK(x == 740 && y == 0 && w == 1180 && h == 760);
+    x = 100; y = 100; w = 4000; h = 3000;
+    window_placement_clamp(x, y, w, h, 0, 0, 1920, 1040, 1000, 640, 1180, 760);
+    CHECK(x == 0 && y == 0 && w == 1920 && h == 1040);
+    x = 10; y = 20; w = 200; h = 100;
+    window_placement_clamp(x, y, w, h, 100, 50, 2020, 1090, 1000, 640, 1180, 760);
+    CHECK(x == 100 && y == 50 && w == 1000 && h == 640);
+    x = 300; y = 400; w = 0; h = 0;
+    window_placement_clamp(x, y, w, h, 0, 0, 1920, 1040, 1000, 640, 1180, 760);
+    CHECK(x == 300 && y == 280 && w == 1180 && h == 760);
+    // Work area smaller than the minimum: fill the work area, never overflow.
+    x = -50; y = -50; w = 1500; h = 900;
+    window_placement_clamp(x, y, w, h, 0, 0, 800, 600, 1000, 640, 1180, 760);
+    CHECK(x == 0 && y == 0 && w == 800 && h == 600);
 }
 
 void test_schedule()

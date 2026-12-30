@@ -240,6 +240,10 @@ void test_dev()
     CHECK(!task_run_now(profile.name, err));
     CHECK(err == L"Disabled in DEV mode.");
 
+    CHECK(!create_desktop_shortcut());
+    CHECK(!remove_desktop_shortcut());
+    CHECK(!create_start_menu_shortcut());
+    CHECK(!remove_start_menu_shortcut());
     CHECK(!create_app_shortcuts());
     CHECK(!remove_app_shortcuts());
     CHECK(!create_shell_link(L"C:\\Fake\\devtest.lnk", L"C:\\Fake\\devtest.exe", L"", L"", L"", L""));

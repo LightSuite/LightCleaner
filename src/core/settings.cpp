@@ -131,6 +131,11 @@ std::wstring settings_to_ini(const AppSettings& s)
     append_kv(out, L"log_keep_days", s.log_keep_days);
     append_kv(out, L"last_page", s.last_page);
     append_kv(out, L"nav_version", s.nav_version < 2 ? 2 : s.nav_version);
+    append_kv(out, L"window_maximized", s.window_maximized);
+    append_kv(out, L"window_x", s.window_x);
+    append_kv(out, L"window_y", s.window_y);
+    append_kv(out, L"window_w", s.window_w);
+    append_kv(out, L"window_h", s.window_h);
 
     out += L"[enabled]\n";
     for (const std::wstring& id : s.enabled_rule_ids) {
@@ -283,6 +288,16 @@ AppSettings settings_from_ini(const std::wstring& text, bool* ok)
                 parse_int_clamped(value, 0, 9, s.last_page);
             } else if (key == L"nav_version") {
                 parse_int_clamped(value, 1, 5, s.nav_version);
+            } else if (key == L"window_maximized") {
+                parse_bool(value, s.window_maximized);
+            } else if (key == L"window_x") {
+                parse_int_clamped(value, -100000, 100000, s.window_x);
+            } else if (key == L"window_y") {
+                parse_int_clamped(value, -100000, 100000, s.window_y);
+            } else if (key == L"window_w") {
+                parse_int_clamped(value, 0, 100000, s.window_w);
+            } else if (key == L"window_h") {
+                parse_int_clamped(value, 0, 100000, s.window_h);
             }
         } else if (section == Section::Enabled) {
             if (key == L"rule" && !value.empty())
@@ -326,6 +341,14 @@ AppSettings settings_from_ini(const std::wstring& text, bool* ok)
         }
     }
     flush_profile();
+
+    // A placement is only usable when both dimensions were parsed.
+    if (s.window_w <= 0 || s.window_h <= 0) {
+        s.window_x = 0;
+        s.window_y = 0;
+        s.window_w = 0;
+        s.window_h = 0;
+    }
 
     if (ok)
         *ok = true;

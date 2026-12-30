@@ -75,13 +75,26 @@ void MainWindow::settings_toggle_option(int which)
             set_status(L"Disabled in DEV mode.");
             break;
         }
-        const bool have_both = desktop_shortcut_exists() && start_menu_shortcut_exists();
-        if (have_both) {
-            set_status(remove_app_shortcuts() ? L"Desktop and Start Menu shortcuts removed."
-                                              : L"Could not remove the shortcuts.");
+        if (desktop_shortcut_exists()) {
+            set_status(remove_desktop_shortcut() ? L"Desktop shortcut removed."
+                                                 : L"Could not remove the desktop shortcut.");
         } else {
-            set_status(create_app_shortcuts() ? L"Desktop and Start Menu shortcuts created."
-                                              : L"Could not create the shortcuts.");
+            set_status(create_desktop_shortcut() ? L"Desktop shortcut created."
+                                                 : L"Could not create the desktop shortcut.");
+        }
+        break;
+    }
+    case 8: {
+        if (lc_dev_mode()) {
+            set_status(L"Disabled in DEV mode.");
+            break;
+        }
+        if (start_menu_shortcut_exists()) {
+            set_status(remove_start_menu_shortcut() ? L"Start Menu shortcut removed."
+                                                    : L"Could not remove the Start Menu shortcut.");
+        } else {
+            set_status(create_start_menu_shortcut() ? L"Start Menu shortcut created."
+                                                    : L"Could not create the Start Menu shortcut.");
         }
         break;
     }
@@ -236,6 +249,13 @@ void MainWindow::settings_import_rules(bool winapp3)
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void MainWindow::settings_open_link(const wchar_t* url)
+{
+    std::wstring error;
+    if (!open_external_url(url, error))
+        set_status(error.empty() ? L"Could not open the link." : error);
+}
+
 void MainWindow::settings_open_rules_folder()
 {
     std::wstring path = custom_rules_path();
@@ -274,12 +294,14 @@ void MainWindow::paint_settings(Canvas& c)
         const bool hover = rect_contains(row, mouse_);
         if (hover)
             c.round_fill(row.left, row.top + s(1), row.right, row.bottom - s(1), s(6), style_hover_card(theme_));
-        paint_check(c, box, checked, checked_is_tri, false, hover);
+        paint_toggle(c, box, checked ? 1 : (checked_is_tri ? 2 : 0), hover, hover && mouse_pressed_, false);
+        const int text_l = card.left + pad_x;
+        const int text_r = box.left - s(12);
         c.text(fonts_.body_strong, title,
-               RECT{ box.right + s(12), row_top + s(9), card.right - pad_x, row_top + s(29) },
+               RECT{ text_l, row_top + s(9), text_r, row_top + s(29) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
         c.text(fonts_.small, desc,
-               RECT{ box.right + s(12), row_top + s(28), card.right - pad_x, row_top + s(47) },
+               RECT{ text_l, row_top + s(28), text_r, row_top + s(47) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
     };
 
@@ -318,10 +340,10 @@ void MainWindow::paint_settings(Canvas& c)
         if (hover)
             c.round_fill(row.left, row.top + s(1), row.right, row.bottom - s(1), s(6), style_hover_card(theme_));
         c.text(fonts_.body_strong, L"Log & backup retention",
-               RECT{ lt_.set_session_guard.right + s(12), row_top + s(9), lt_.set_log_minus.left - s(12), row_top + s(29) },
+               RECT{ lt_.set_card_cleaning.left + pad_x, row_top + s(9), lt_.set_log_minus.left - s(12), row_top + s(29) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
         c.text(fonts_.small, L"Days of CSV clean logs and registry backups to keep (0 = keep all).",
-               RECT{ lt_.set_session_guard.right + s(12), row_top + s(28), lt_.set_log_minus.left - s(12), row_top + s(47) },
+               RECT{ lt_.set_card_cleaning.left + pad_x, row_top + s(28), lt_.set_log_minus.left - s(12), row_top + s(47) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
         paint_stepper(c, lt_.set_log_minus, lt_.set_log_val, lt_.set_log_plus, std::to_wstring(st.log_keep_days), mouse_);
         c.text(fonts_.small, L"days", RECT{ lt_.set_log_plus.right + s(8), lt_.set_log_plus.top, lt_.set_card_cleaning.right - pad_x, lt_.set_log_plus.bottom },
@@ -334,11 +356,15 @@ void MainWindow::paint_settings(Canvas& c)
                    L"Closing the window keeps LightCleaner running in the notification area.", st.tray_on_close);
         row_divider(lt_.set_card_apps, lt_.set_tray);
         option_row(lt_.set_card_apps, lt_.set_autostart, L"Start with Windows",
-                   L"Launch LightCleaner minimized in the tray at sign-in (current-user Run key).", st.autostart);
+                   L"Launch LightCleaner minimized in the tray at sign-in.", st.autostart);
         row_divider(lt_.set_card_apps, lt_.set_autostart);
-        option_row(lt_.set_card_apps, lt_.set_shortcuts, L"Desktop & Start Menu shortcuts",
-                   L"Create shortcuts for the current user pointing at this LightCleaner.exe (kept up to date on updates).",
-                   desktop_shortcut_exists() && start_menu_shortcut_exists());
+        option_row(lt_.set_card_apps, lt_.set_shortcut_desktop, L"Desktop shortcut",
+                   L"Create a desktop shortcut for the current user (kept up to date on updates).",
+                   desktop_shortcut_exists());
+        row_divider(lt_.set_card_apps, lt_.set_shortcut_desktop);
+        option_row(lt_.set_card_apps, lt_.set_shortcut_startmenu, L"Start Menu shortcut",
+                   L"Create a Start Menu shortcut for the current user (kept up to date on updates).",
+                   start_menu_shortcut_exists());
     }
 
     // ---- Rule database ----------------------------------------------------
@@ -436,14 +462,12 @@ void MainWindow::paint_settings(Canvas& c)
         c.text(fonts_.small_strong, L"Created by Daniel Khadour",
                RECT{ tx, ty + s(44), tx1, ty + s(62) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.accent);
-        paint_btn(c, lt_.set_repo_link, L"GitHub repository", ButtonKind::Link,
-                  rect_contains(lt_.set_repo_link, mouse_));
-        paint_btn(c, lt_.set_about_link, L"Winapp2.ini project", ButtonKind::Link,
-                  rect_contains(lt_.set_about_link, mouse_));
         c.text(fonts_.small,
-               L"Winapp2.ini snapshot from MoscaDotTo/Winapp2 (CC-BY-SA-4.0). LightCleaner is MIT licensed.",
-               RECT{ tx, lt_.set_repo_link.bottom + s(8), tx1, lt_.set_repo_link.bottom + s(26) },
+               L"LightCleaner is MIT licensed. Winapp2.ini snapshot from MoscaDotTo/Winapp2 (CC-BY-SA-4.0).",
+               RECT{ tx, ty + s(70), tx1, ty + s(86) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+        paint_btn(c, lt_.set_repo_link, kAboutRepoLabel, ButtonKind::Neutral,
+                  rect_contains(lt_.set_repo_link, mouse_));
     }
 
     // ---- Scrollbar --------------------------------------------------------
@@ -511,8 +535,12 @@ bool MainWindow::mouse_settings_down(POINT pt)
         settings_toggle_option(5);
         return true;
     }
-    if (hit_row(lt_.set_card_apps, lt_.set_shortcuts)) {
+    if (hit_row(lt_.set_card_apps, lt_.set_shortcut_desktop)) {
         settings_toggle_option(6);
+        return true;
+    }
+    if (hit_row(lt_.set_card_apps, lt_.set_shortcut_startmenu)) {
+        settings_toggle_option(8);
         return true;
     }
     if (card_visible(lt_.set_card_cleaning) && rect_contains(lt_.set_log_minus, pt)) {
@@ -544,11 +572,7 @@ bool MainWindow::mouse_settings_down(POINT pt)
         return true;
     }
     if (card_visible(lt_.set_card_about) && rect_contains(lt_.set_repo_link, pt)) {
-        ShellExecuteW(hwnd_, L"open", L"https://github.com/LightSuite/LightCleaner", nullptr, nullptr, SW_SHOWNORMAL);
-        return true;
-    }
-    if (card_visible(lt_.set_card_about) && rect_contains(lt_.set_about_link, pt)) {
-        ShellExecuteW(hwnd_, L"open", L"https://github.com/MoscaDotTo/Winapp2", nullptr, nullptr, SW_SHOWNORMAL);
+        settings_open_link(L"https://github.com/LightSuite/LightCleaner");
         return true;
     }
     return false;
