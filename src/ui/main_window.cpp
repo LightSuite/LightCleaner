@@ -530,7 +530,9 @@ const wchar_t* MainWindow::class_name()
 
 std::wstring MainWindow::window_title()
 {
-    return lc_app_title(lc_dev_mode());
+    // The product name lives in the integrated caption only; the version is
+    // shown once, in Settings > About/Updates.
+    return lc_dev_mode() ? std::wstring(L"LightCleaner (DEV)") : std::wstring(L"LightCleaner");
 }
 
 bool MainWindow::create(HINSTANCE instance, bool start_minimized, bool start_silent, std::wstring* error)
@@ -1158,24 +1160,25 @@ void MainWindow::relayout()
 {
     const int W = client_w_, H = client_h_;
     lt_ = Layout{};
-    lt_.sidebar = RECT{ 0, 0, s(204), H };
-    const int cx0 = s(204) + s(16);
-    const int cx1 = W - s(16);
+    // Mica navigation pane + rounded content layer (Windows 11 Settings).
+    lt_.sidebar = RECT{ 0, 0, s(220), H };
+    const int cx0 = s(220) + s(24);
+    const int cx1 = W - s(24);
     lt_.content = RECT{ cx0, 0, cx1, H };
-    lt_.title = RECT{ cx0, s(12), cx1, s(36) };
-    lt_.subtitle = RECT{ cx0, s(38), cx1, s(56) };
+    lt_.title = RECT{ cx0, s(12), cx1, s(48) };
+    lt_.subtitle = RECT{ cx0, s(48), cx1, s(68) };
 
-    const int btn_w = s(124), btn_h = s(32), by = s(14);
+    const int btn_w = s(124), btn_h = s(32), by = s(16);
     lt_.btn_primary = RECT{ cx1 - btn_w, by, cx1, by + btn_h };
-    const int seg_w = s(78), seg_h = s(32), seg_y = by;
+    const int seg_w = s(92), seg_h = s(32), seg_y = by;
     lt_.seg_expert = RECT{ cx1 - btn_w - s(8) - seg_w, seg_y, cx1 - btn_w - s(8), seg_y + seg_h };
     lt_.seg_std = RECT{ lt_.seg_expert.left - seg_w, seg_y, lt_.seg_expert.left, seg_y + seg_h };
-    const int search_w = s(230);
+    const int search_w = s(240);
     lt_.search = RECT{ lt_.seg_std.left - s(12) - search_w, seg_y, lt_.seg_std.left - s(12), seg_y + seg_h };
     lt_.btn_stop = RECT{ lt_.btn_primary.left - s(8) - s(92), by, lt_.btn_primary.left - s(8), by + btn_h };
 
-    const int top = s(72);
-    const int bottom = H - s(16);
+    const int top = s(80);
+    const int bottom = H - s(24);
 
     if (page_ == PageBoost) {
         const int card_h = std::min(s(330), std::max(s(280), bottom - top));
@@ -1337,7 +1340,7 @@ void MainWindow::relayout()
         bx = lt_.deb_btn_standard.left - s(8);
         lt_.deb_btn_safe = RECT{ bx - s(130), btn_y, bx, btn_y + s(32) };
     } else if (page_ == PageClean) {
-        lt_.footer = RECT{ cx0, H - s(16) - s(48), cx1, H - s(16) };
+        lt_.footer = RECT{ cx0, H - s(24) - s(48), cx1, H - s(24) };
         lt_.footer_action = RECT{ lt_.footer.right - s(16) - s(132), lt_.footer.top + s(8), lt_.footer.right - s(16),
                                   lt_.footer.bottom - s(8) };
         lt_.footer_link = RECT{ lt_.footer_action.left - s(8) - s(92), lt_.footer.top + s(8),
@@ -1612,7 +1615,7 @@ void MainWindow::relayout()
         // hit-testing always agree.
         const int head_h = s(36);
         const int row_h = s(56);
-        const int card_gap = s(10);
+        const int card_gap = s(12);
         const int card_safety_h = head_h + 4 * row_h + s(10);
         const int card_cleaning_h = head_h + 2 * row_h + s(10);
         const int card_apps_h = head_h + 4 * row_h + s(10);
@@ -1633,8 +1636,8 @@ void MainWindow::relayout()
         lt_.set_scroll = RECT{ cx1 - s(kScrollTrackInset + kScrollTrackWidth), top + s(4),
                                cx1 - s(kScrollTrackInset), bottom - s(4) };
         const int card_r = cx1 - s(kScrollContentInset);
-        const int bx = cx0 + s(18);
-        const int toggle_r = card_r - s(18);
+        const int bx = cx0 + s(16);
+        const int toggle_r = card_r - s(16);
         auto place_check = [&](RECT& box, int row_top) {
             const int ty = row_top + (row_h - s(20)) / 2;
             box = RECT{ toggle_r - s(40), ty, toggle_r, ty + s(20) };
@@ -1644,7 +1647,7 @@ void MainWindow::relayout()
         {
             const int bw = s(190), bh = s(32);
             const int by = lt_.set_card_update.top + head_h + (row_h - bh) / 2;
-            lt_.set_update_btn = RECT{ card_r - s(18) - bw, by, card_r - s(18), by + bh };
+            lt_.set_update_btn = RECT{ card_r - s(16) - bw, by, card_r - s(16), by + bh };
         }
         y = lt_.set_card_update.bottom + card_gap;
 
@@ -1661,7 +1664,7 @@ void MainWindow::relayout()
         place_check(lt_.set_show_undetected, ry);
         {
             const int st_w = s(28), st_val = s(52);
-            const int sx = card_r - s(20) - (st_w * 2 + st_val);
+            const int sx = card_r - s(16) - (st_w * 2 + st_val);
             const int sy = ry + row_h + s(16);
             lt_.set_log_minus = RECT{ sx, sy, sx + st_w, sy + s(28) };
             lt_.set_log_val = RECT{ sx + st_w, sy, sx + st_w + st_val, sy + s(28) };
@@ -1700,7 +1703,7 @@ void MainWindow::relayout()
             ReleaseDC(nullptr, screen);
             const int bw = std::max(s(96), text_w + s(24));
             const int bh = s(32);
-            const int right = card_r - s(18);
+            const int right = card_r - s(16);
             const int bottom = lt_.set_card_about.bottom - s(16);
             lt_.set_repo_link = RECT{ right - bw, bottom - bh, right, bottom };
         }
@@ -1888,19 +1891,36 @@ void MainWindow::rebuild_clean_lists()
 {
     std_groups_ = model_.standard_groups();
     std_flat_.clear();
+    auto lower_ci = [](const std::wstring& value) {
+        std::wstring out = value;
+        for (wchar_t& ch : out)
+            if (ch >= L'A' && ch <= L'Z')
+                ch = static_cast<wchar_t>(ch - L'A' + L'a');
+        return out;
+    };
     std::wstring last_cat;
-    for (size_t i = 0; i < std_groups_.size(); ++i) {
-        if (std_groups_[i].category != last_cat) {
-            last_cat = std_groups_[i].category;
+    size_t i = 0;
+    while (i < std_groups_.size()) {
+        size_t run_end = i + 1;
+        while (run_end < std_groups_.size() && std_groups_[run_end].category == std_groups_[i].category)
+            ++run_end;
+        const std::wstring& cat = std_groups_[i].category;
+        // Flatten a category that has a single child with the same name
+        // (WINDOWS > Windows, GAMES > Games).
+        const bool flat = (run_end - i == 1) && lower_ci(std_groups_[i].name) == lower_ci(cat);
+        if (!flat && cat != last_cat) {
             StdRow h;
             h.header = true;
-            h.label = last_cat;
+            h.label = cat;
             std_flat_.push_back(h);
         }
-        StdRow r;
-        r.header = false;
-        r.group_index = i;
-        std_flat_.push_back(r);
+        last_cat = cat;
+        for (; i < run_end; ++i) {
+            StdRow r;
+            r.header = false;
+            r.group_index = i;
+            std_flat_.push_back(r);
+        }
     }
     // Expert rows are only built in Expert mode; in Standard mode they stay
     // empty instead of quoting every rule at startup / on each rebuild.
@@ -2523,21 +2543,23 @@ void MainWindow::on_paint(HDC dc, const RECT* dirty)
 
 void MainWindow::draw_frame(Canvas& c)
 {
-    draw_sidebar(c);
-    draw_header(c);
-
     const int W = client_w_, H = client_h_;
-    // 1px divider between sidebar and content.
-    int sx = lt_.sidebar.right - 1;
-    c.fill_rect(sx, 0, sx + 1, H, theme_.border);
+    // Mica fallback fills the client; the navigation pane stays transparent
+    // over it and the content surface is a rounded #80FFFFFF layer.
+    draw_sidebar(c);
+    if (!theme_.high_contrast)
+        c.round_fill(lt_.sidebar.right, 0, W + s(8), H + s(8), s(8), theme_.content);
+    else
+        c.fill_rect(lt_.sidebar.right, 0, W, H, theme_.content);
+    draw_header(c);
 
     // Status toast (bottom-right, above the content edge) for non-clean pages.
     if (!status_.empty() && page_ != PageClean) {
-        int pad = s(10);
+        int pad = s(12);
         SIZE ts = c.text_size(fonts_.small, status_);
-        int tw = std::min(static_cast<int>(ts.cx) + pad * 2, W - s(32));
-        RECT r{ W - s(20) - tw, H - s(16) - s(30), W - s(20), H - s(16) };
-        c.boxed(r.left, r.top, r.right, r.bottom, s(6), theme_.card, theme_.border);
+        int tw = std::min(static_cast<int>(ts.cx) + pad * 2, W - s(48));
+        RECT r{ W - s(24) - tw, H - s(24) - s(32), W - s(24), H - s(24) };
+        c.boxed(r.left, r.top, r.right, r.bottom, s(4), theme_.card, theme_.border);
         c.text(fonts_.small, status_, RECT{ r.left + pad, r.top, r.right - pad, r.bottom },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
     }
@@ -2546,38 +2568,25 @@ void MainWindow::draw_frame(Canvas& c)
 void MainWindow::draw_sidebar(Canvas& c)
 {
     const int left = s(12), right = lt_.sidebar.right - s(12);
-    // Wordmark: accent tile at its exact pixel size (crisp at any DPI).
-    if (icon_sidebar_) {
-        DrawIconEx(c.dc(), s(20) - c.origin_x(), s(18) - c.origin_y(), icon_sidebar_, s(24), s(24), 0, nullptr, DI_NORMAL);
-    }
-    c.text(fonts_.wordmark, L"LightCleaner", RECT{ s(52), s(15), lt_.sidebar.right - s(8), s(45) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
-
-    // Section label with breathing room below the wordmark.
-    c.text(fonts_.section, L"TOOLKIT", RECT{ s(20), s(58), right, s(72) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
-
+    // NavigationView: no repeated wordmark/version; the name lives once in the
+    // integrated caption and the version only in Settings.
     for (int i = 0; i < kNavCount; ++i) {
-        RECT r{ left, s(84) + i * s(40), right, s(84) + i * s(40) + s(36) };
+        RECT r{ left, s(24) + i * s(40), right, s(24) + i * s(40) + s(36) };
         bool selected = (page_ == i);
         bool hover = rect_contains(r, mouse_);
-        if (selected) {
-            c.round_fill(r.left, r.top, r.right, r.bottom, s(7), style_selected_side(theme_));
-            c.round_fill(r.left, r.top + s(8), r.left + s(3), r.bottom - s(8), s(1), theme_.accent);
-        } else if (hover) {
-            c.round_fill(r.left, r.top, r.right, r.bottom, s(7), style_hover_fill(theme_));
-        }
+        if (selected)
+            c.round_fill(r.left, r.top, r.right, r.bottom, s(4), theme_.nav_selected);
+        else if (hover)
+            c.round_fill(r.left, r.top, r.right, r.bottom, s(4), theme_.nav_hover);
+        if (selected)
+            c.round_fill(r.left, r.top + s(10), r.left + s(3), r.top + s(26), s(1), theme_.accent);
         COLORREF fg = selected ? theme_.text : (hover ? theme_.text : theme_.text2);
-        c.text(fonts_.icons, kNavGlyphs[i], RECT{ r.left + s(12), r.top, r.left + s(36), r.bottom },
+        c.text(fonts_.icons, kNavGlyphs[i], RECT{ r.left + s(12), r.top, r.left + s(40), r.bottom },
                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, selected ? theme_.accent : fg);
         c.text(selected ? fonts_.body_strong : fonts_.body, kNavLabels[i],
-               RECT{ r.left + s(44), r.top, r.right - s(8), r.bottom },
+               RECT{ r.left + s(48), r.top, r.right - s(8), r.bottom },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
     }
-
-    // Version footer.
-    c.text(fonts_.small, L"v" LIGHTCLEANER_VERSION_WIDE, RECT{ s(20), lt_.sidebar.bottom - s(34), right, lt_.sidebar.bottom - s(16) },
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
 }
 
 void MainWindow::draw_header(Canvas& c)
@@ -2589,7 +2598,7 @@ void MainWindow::draw_header(Canvas& c)
     else
         subtitle = kOtherSubtitles[page_];
 
-    c.text(fonts_.title, kPageTitles[page_], lt_.title,
+    c.text(fonts_.page_title, kPageTitles[page_], lt_.title,
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
     // Reserve right side for header buttons: clip subtitle to the free width.
     int sub_right = lt_.subtitle.right;
@@ -2597,7 +2606,7 @@ void MainWindow::draw_header(Canvas& c)
         sub_right = (expert ? lt_.search.left : lt_.seg_std.left) - s(12);
     else if (page_ == PageStartup || page_ == PageUninstaller)
         sub_right = lt_.btn_primary.left - s(12);
-    c.text(fonts_.small, subtitle,
+    c.text(fonts_.body, subtitle,
            RECT{ lt_.subtitle.left, lt_.subtitle.top, std::max(static_cast<int>(lt_.subtitle.left) + s(40), sub_right), lt_.subtitle.bottom },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
 }
@@ -2608,47 +2617,66 @@ void MainWindow::paint_focus_ring(Canvas& c, RECT r, int radius, COLORREF fill, 
         c.ring(r.left, r.top, r.right, r.bottom, radius, std::max(1, s(2)), edge, fill);
 }
 
+void MainWindow::paint_button_surface(Canvas& c, RECT r, int radius, COLORREF fill, COLORREF border,
+                                      COLORREF bottom)
+{
+    if (r.right <= r.left || r.bottom <= r.top)
+        return;
+    c.ring(r.left, r.top, r.right, r.bottom, radius, 1, border, fill);
+    if (bottom != 0 && r.bottom - r.top > s(4)) {
+        const int inset = std::min(radius, std::max(0, static_cast<int>(r.right - r.left) / 2));
+        c.fill_rect(r.left + inset, r.bottom - 1, r.right - inset, r.bottom, bottom);
+    }
+}
+
 void MainWindow::paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonKind kind, bool hovered,
                            bool disabled)
 {
     if (disabled)
         hovered = false;
     const bool pressed = hovered && mouse_pressed_;
-    COLORREF fill = theme_.control, edge = style_button_border(theme_), fg = theme_.text;
+    const int radius = s(4);
+    COLORREF fill = theme_.control, edge = theme_.button_border, bottom = theme_.button_bottom, fg = theme_.text;
     switch (kind) {
     case ButtonKind::Accent:
+        fill = pressed ? style_accent_pressed(theme_) : (hovered ? style_accent_hover(theme_) : theme_.accent);
+        edge = fill;
+        bottom = pressed ? fill : blend_color(theme_.accent, RGB(0, 0, 0), theme_.dark ? 0.10 : 0.16);
+        fg = theme_.on_accent;
+        break;
     case ButtonKind::Neutral:
-        // Action buttons all share the Analyze look: white fill + soft outline.
         fill = pressed ? theme_.pressed : (hovered ? theme_.hover : theme_.control);
-        edge = style_button_border(theme_);
+        bottom = pressed ? theme_.button_border : theme_.button_bottom;
         fg = theme_.text;
         break;
     case ButtonKind::Danger:
         fill = pressed ? blend_color(theme_.bad, theme_.text, 0.22)
                        : (hovered ? blend_color(theme_.bad, theme_.text, 0.12) : theme_.bad);
         edge = fill;
+        bottom = blend_color(theme_.bad, RGB(0, 0, 0), 0.20);
         fg = theme_.on_accent;
         break;
     case ButtonKind::Link:
         if (hovered)
-            c.round_fill(r.left, r.top, r.right, r.bottom, s(6),
-                         pressed ? style_press_fill(theme_) : style_hover_fill(theme_));
+            c.round_fill(r.left, r.top, r.right, r.bottom, radius,
+                         pressed ? theme_.row_pressed : theme_.row_hover);
         c.text(fonts_.button, label, inset_rect(r, s(6), 0), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                disabled ? style_disabled(theme_) : theme_.accent);
         return;
     case ButtonKind::Ghost:
-        fill = pressed ? style_press_fill(theme_) : (hovered ? style_hover_fill(theme_) : theme_.control);
-        edge = style_button_border(theme_);
+        fill = pressed ? theme_.pressed : (hovered ? theme_.hover : theme_.control);
+        bottom = pressed ? theme_.button_border : theme_.button_bottom;
         fg = theme_.text2;
         break;
     }
     if (disabled) {
-        fill = theme_.control;
-        edge = style_button_border(theme_);
+        fill = theme_.control_disabled;
+        edge = theme_.button_border;
+        bottom = 0;
         fg = style_disabled(theme_);
     }
-    c.boxed(r.left, r.top, r.right, r.bottom, s(6), fill, edge);
-    c.text(fonts_.button, label, inset_rect(r, s(6), 0), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
+    paint_button_surface(c, r, radius, fill, edge, bottom);
+    c.text(fonts_.button, label, inset_rect(r, s(8), 0), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
 }
 
 void MainWindow::paint_check(Canvas& c, RECT box, bool checked, bool tri_mid, bool disabled, bool hovered,
@@ -2737,33 +2765,95 @@ void MainWindow::paint_risk_badge(Canvas& c, int right_x, int mid_y, const Rule&
 void MainWindow::paint_segmented(Canvas& c, const std::vector<RECT>& pills, const std::vector<std::wstring>& labels,
                                  int active_idx, POINT mouse_pt)
 {
+    if (pills.empty())
+        return;
+    const RECT group{ pills.front().left, pills.front().top, pills.back().right, pills.back().bottom };
+    paint_button_surface(c, group, s(4), theme_.control, theme_.button_border, theme_.button_bottom);
     for (size_t i = 0; i < pills.size() && i < labels.size(); ++i) {
         RECT r = pills[i];
         bool active = static_cast<int>(i) == active_idx;
         bool hover = rect_contains(r, mouse_pt);
         bool pressed = hover && mouse_pressed_;
-        COLORREF fill = active ? (pressed ? style_accent_pressed(theme_) : theme_.accent)
-                               : (pressed ? style_press_fill(theme_) : (hover ? style_hover_fill(theme_) : theme_.control));
-        COLORREF edge = active ? theme_.accent : style_button_border(theme_);
+        if (active)
+            paint_button_surface(c, r, s(4), pressed ? style_accent_pressed(theme_) : theme_.accent,
+                                 theme_.accent, blend_color(theme_.accent, RGB(0, 0, 0), theme_.dark ? 0.10 : 0.16));
+        else if (hover || pressed)
+            c.round_fill(r.left + s(1), r.top + s(1), r.right - s(1), r.bottom - s(1), s(3),
+                         pressed ? theme_.row_pressed : theme_.row_hover);
         COLORREF fg = active ? theme_.on_accent : theme_.text;
-        c.boxed(r.left, r.top, r.right, r.bottom, s(6), fill, edge);
-        c.text(active ? fonts_.small_strong : fonts_.small, labels[i], inset_rect(r, s(4), 0),
+        c.text(active ? fonts_.small_strong : fonts_.small, labels[i], inset_rect(r, s(3), 0),
                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
     }
+}
+
+void MainWindow::paint_selector_bar(Canvas& c, RECT first, RECT second, bool second_active)
+{
+    const RECT rects[2] = { first, second };
+    const wchar_t* labels[2] = { L"Standard", L"Expert" };
+    for (int i = 0; i < 2; ++i) {
+        const RECT r = rects[i];
+        const bool active = (i == 1) == second_active;
+        const bool hover = rect_contains(r, mouse_);
+        if (hover)
+            c.round_fill(r.left + s(2), r.top, r.right - s(2), r.bottom, s(4),
+                         mouse_pressed_ ? theme_.row_pressed : theme_.row_hover);
+        c.text(active ? fonts_.body_strong : fonts_.body, labels[i], r,
+               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+               active ? theme_.text : (hover ? theme_.text : theme_.text2));
+        if (active) {
+            const int ux0 = r.left + s(14);
+            const int ux1 = r.right - s(14);
+            if (ux1 > ux0)
+                c.round_fill(ux0, r.bottom - s(4), ux1, r.bottom - s(1), s(2), theme_.accent);
+        }
+    }
+}
+
+void MainWindow::paint_level_segments(Canvas& c, const std::vector<RECT>& pills, int active_idx, bool has_session,
+                                      bool enabled)
+{
+    if (pills.empty())
+        return;
+    const RECT group{ pills.front().left, pills.front().top, pills.back().right, pills.back().bottom };
+    paint_button_surface(c, group, s(4), enabled ? theme_.control : theme_.control_disabled,
+                         theme_.button_border, enabled ? theme_.button_bottom : 0);
+    static const wchar_t* kLabels[4] = { L"Off", L"1 Minimal", L"2 Standard", L"3 Full" };
+    for (size_t i = 0; i < pills.size(); ++i) {
+        const RECT r = pills[i];
+        const bool active = static_cast<int>(i) == active_idx;
+        const bool hover = enabled && rect_contains(r, mouse_);
+        const bool pressed = hover && mouse_pressed_;
+        if (active) {
+            paint_button_surface(c, r, s(4), pressed ? style_accent_pressed(theme_) : theme_.accent,
+                                 theme_.accent, blend_color(theme_.accent, RGB(0, 0, 0), theme_.dark ? 0.10 : 0.16));
+        } else if (hover || pressed) {
+            c.round_fill(r.left + s(1), r.top + s(1), r.right - s(1), r.bottom - s(1), s(3),
+                         pressed ? theme_.pressed : theme_.hover);
+        }
+        const wchar_t* label = i < 4 ? kLabels[i] : L"";
+        COLORREF fg = active ? theme_.on_accent : (enabled ? theme_.text : theme_.disabled);
+        if (!enabled && active)
+            fg = theme_.disabled;
+        c.text(active ? fonts_.small_strong : fonts_.small, label, inset_rect(r, s(3), 0),
+               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, fg);
+    }
+    (void)has_session;
 }
 
 void MainWindow::paint_empty(Canvas& c, RECT area, const std::wstring& title, const std::wstring& hint,
                              bool strong_hint)
 {
-    int cx = (area.left + area.right) / 2;
-    int cy = (area.top + area.bottom) / 2;
-    RECT tr{ area.left + s(24), cy - s(26), area.right - s(24), cy - s(2) };
+    const int cx = (area.left + area.right) / 2;
+    const int cy = (area.top + area.bottom) / 2;
+    RECT ir{ cx - s(24), cy - s(88), cx + s(24), cy - s(40) };
+    c.text(fonts_.icons_empty, L"\uE721", ir, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+           theme_.disabled);
+    RECT tr{ area.left + s(24), cy - s(24), area.right - s(24), cy + s(2) };
     c.text(fonts_.body_strong, title, tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-           strong_hint ? theme_.text : theme_.text2);
-    RECT hr{ area.left + s(24), cy, area.right - s(24), cy + s(22) };
+           theme_.text);
+    RECT hr{ area.left + s(24), cy + s(2), area.right - s(24), cy + s(24) };
     c.text(fonts_.small, hint, hr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-           strong_hint ? theme_.text2 : style_disabled(theme_));
-    (void)cx;
+           strong_hint ? theme_.text2 : theme_.disabled);
 }
 
 void MainWindow::paint_stepper(Canvas& c, RECT minus_r, RECT val_r, RECT plus_r, const std::wstring& value,

@@ -271,7 +271,7 @@ void MainWindow::paint_settings(Canvas& c)
     const AppSettings& st = model_.settings;
     const int head_h = s(36);
     const int row_h = s(56);
-    const int pad_x = s(18);
+    const int pad_x = s(16);
     c.set_clip(view.left, view.top, view.right, view.bottom);
 
     // Cards paint their full content; the viewport clip above keeps partially

@@ -9,21 +9,23 @@
 
 // Shared font set, rebuilt by the main window whenever the DPI changes.
 struct UiFonts {
+    UiFont page_title;   // 28 display semibold (page header, Windows 11 Settings ramp)
     UiFont wordmark;     // 15 display semibold
-    UiFont title;        // 15 display semibold (pane header / empty state title)
-    UiFont subtitle;     // 12 text regular
-    UiFont section;      // 11 text semibold (uppercase sidebar headers)
-    UiFont body;         // 13 text regular
-    UiFont body_strong;  // 13 text semibold
-    UiFont small;        // 12 text regular (descriptive subtitles)
+    UiFont title;        // 15 display semibold (dialog / secondary headings)
+    UiFont subtitle;     // 14 text regular
+    UiFont section;      // 12 text semibold (uppercase card headers)
+    UiFont body;         // 14 text regular
+    UiFont body_strong;  // 14 text semibold
+    UiFont small;        // 12 text regular (secondary text)
     UiFont small_strong; // 12 text semibold
-    UiFont button;       // 12 text semibold
-    UiFont column;       // 11 text semibold
+    UiFont button;       // 14 text semibold
+    UiFont column;       // 12 text semibold
     UiFont icons;        // 14 icon font
     UiFont icons_small;  // 10 icon font
-    UiFont icons_large;  // 18 icon font (transport)
-    UiFont icons_play;   // 20 icon font (play/pause)
-    UiFont time;         // 12 text regular (transport times)
+    UiFont icons_large;  // 18 icon font
+    UiFont icons_play;   // 20 icon font
+    UiFont icons_empty;  // 32 icon font (empty states)
+    UiFont time;         // 12 text regular
 };
 
 // zoom_percent: UI zoom level, 70..130; 100 is the 1:1 size, 120 the default.
@@ -38,20 +40,22 @@ inline UiFonts make_ui_fonts(int dpi, int zoom_percent = 120)
         return std::max(6, static_cast<int>(logical * factor + 0.5));
     };
     UiFonts f;
+    f.page_title = make_ui_font(px(28), 600, display, dpi);
     f.wordmark = make_ui_font(px(15), 600, display, dpi);
     f.title = make_ui_font(px(15), 600, display, dpi);
-    f.subtitle = make_ui_font(px(12), 400, body, dpi);
-    f.section = make_ui_font(px(11), 600, body, dpi);
-    f.body = make_ui_font(px(13), 400, body, dpi);
-    f.body_strong = make_ui_font(px(13), 600, body, dpi);
+    f.subtitle = make_ui_font(px(14), 400, body, dpi);
+    f.section = make_ui_font(px(12), 600, body, dpi);
+    f.body = make_ui_font(px(14), 400, body, dpi);
+    f.body_strong = make_ui_font(px(14), 600, body, dpi);
     f.small = make_ui_font(px(12), 400, body, dpi);
     f.small_strong = make_ui_font(px(12), 600, body, dpi);
-    f.button = make_ui_font(px(12), 600, body, dpi);
-    f.column = make_ui_font(px(11), 600, body, dpi);
+    f.button = make_ui_font(px(14), 600, body, dpi);
+    f.column = make_ui_font(px(12), 600, body, dpi);
     f.icons = make_icon_font(14, dpi);
     f.icons_small = make_icon_font(10, dpi);
     f.icons_large = make_icon_font(18, dpi);
     f.icons_play = make_icon_font(20, dpi);
+    f.icons_empty = make_icon_font(32, dpi);
     f.time = make_ui_font(px(12), 400, body, dpi);
     return f;
 }
@@ -98,47 +102,47 @@ inline constexpr wchar_t kNext[] = L"\uE893";
 // Theme-derived colours shared by every custom-drawn surface.
 inline COLORREF style_hover_fill(const Theme& t)
 {
-    return blend_color(t.bg, t.text, t.dark ? 0.10 : 0.07);
+    return t.high_contrast ? t.hover : t.row_hover;
 }
 inline COLORREF style_press_fill(const Theme& t)
 {
-    return blend_color(t.bg, t.text, t.dark ? 0.17 : 0.12);
+    return t.high_contrast ? t.pressed : t.row_pressed;
 }
 inline COLORREF style_hover_card(const Theme& t)
 {
-    return blend_color(t.card, t.text, t.dark ? 0.07 : 0.05);
+    return t.high_contrast ? t.hover : t.row_hover;
 }
 inline COLORREF style_pressed_card(const Theme& t)
 {
-    return blend_color(t.card, t.text, t.dark ? 0.14 : 0.10);
+    return t.high_contrast ? t.pressed : t.row_pressed;
 }
 inline COLORREF style_selected_card(const Theme& t)
 {
-    return blend_color(t.card, t.accent, t.dark ? 0.26 : 0.14);
+    return t.high_contrast ? t.nav_selected : t.row_selected;
 }
 inline COLORREF style_selected_focus_card(const Theme& t)
 {
-    return blend_color(t.card, t.accent, t.dark ? 0.34 : 0.21);
+    return t.high_contrast ? t.nav_selected : t.row_selected;
 }
 inline COLORREF style_selected_side(const Theme& t)
 {
-    return blend_color(t.bg, t.accent, t.dark ? 0.26 : 0.14);
+    return t.nav_selected;
 }
 inline COLORREF style_current_row(const Theme& t)
 {
-    return blend_color(t.card, t.accent, t.dark ? 0.11 : 0.07);
+    return t.row_selected;
 }
 inline COLORREF style_current_side(const Theme& t)
 {
-    return blend_color(t.bg, t.accent, t.dark ? 0.15 : 0.10);
+    return t.nav_selected;
 }
 inline COLORREF style_alt_row(const Theme& t)
 {
-    return blend_color(t.card, t.bg, 0.5);
+    return t.card;
 }
 inline COLORREF style_header_bg(const Theme& t)
 {
-    return blend_color(t.card, t.bg, 0.55);
+    return t.card;
 }
 inline COLORREF style_accent_hover(const Theme& t)
 {
@@ -158,14 +162,13 @@ inline COLORREF style_chip_hover(const Theme& t)
 }
 inline COLORREF style_disabled(const Theme& t)
 {
-    return blend_color(t.bg, t.text2, 0.45);
+    return t.disabled;
 }
-// Button outline: one step stronger than the hairline card border for a
-// soft, Windows 11-style edge that still reads as a control on both the page
-// and card surfaces.
+// Button outline token: #0F000000 hairline, stronger #29000000 bottom edge
+// in rest and hover. High contrast uses the system 3D shadow color.
 inline COLORREF style_button_border(const Theme& t)
 {
-    return blend_color(t.border, t.text2, t.dark ? 0.18 : 0.14);
+    return t.button_border;
 }
 
 // Shared scrollbar gutter metrics (logical px, scale with s()): track hit zone
