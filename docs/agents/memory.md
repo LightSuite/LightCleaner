@@ -1,4 +1,8 @@
-# Agent Memory — LightCleaner
+# Agent Memory - LightCleaner
+
+2026-12-31 | Release v1.9.6 | Version bump 1.9.5→1.9.6 (header/manifest 1.9.6.0); includes themed tray menu cursor guard (WM_NCHITTEST→HTCLIENT, WM_SETCURSOR→IDC_ARROW) for LightExplorer#7; TEST_OK/BUILD_OK, release-local packaged zip+setup, installed hash==build, GitHub release v1.9.6 | pending
+
+2026-12-31 | Issue #7 tray menu cursor guard | themed_menu popup returns HTCLIENT on WM_NCHITTEST and forces IDC_ARROW on WM_SETCURSOR (matches tray flyout guards); TEST_OK 4649, release-local 1.9.5, installed hash 1438559FE4118672E474DACDA0C22D773648C75C56B2EFB043C1C39A0AFBA3FE == build, PID 16836 | pending
 
 2026-12-31 | Document local production release workflow | README documents `scripts\release-local-run.ps1` for build, install, SHA-256 verification, and launch | pending
 
