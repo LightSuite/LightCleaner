@@ -156,6 +156,15 @@ scripts\build.bat skip-tests :: iteration: compile only, fast
 scripts\check-winapp2.ps1    :: report/update the bundled Winapp2.ini snapshot
 ```
 
+To build, install, verify and launch the current production version locally:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release-local-run.ps1
+```
+
+This closes the running app, runs the local release build and tests, packages the artifacts, installs the production build (showing UAC when needed), verifies the installed executable's SHA-256, and leaves the installed app running.
+
+
 <details>
 <summary>Under the hood</summary>
 
