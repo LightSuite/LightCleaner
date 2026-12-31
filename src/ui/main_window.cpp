@@ -1829,7 +1829,9 @@ void MainWindow::release_page_caches(int leaving_page, int entering_page)
             deb_apply_queue_.clear();
             deb_apply_current_.clear();
             deb_apply_last_error_.clear();
-            debloat_clear_appx_cache();
+            // Keep the batched Appx package cache across page visits: it has a
+            // 120 s TTL, is invalidated after apply/revert, and is cleared on
+            // shutdown, so Debloat re-entry avoids a synchronous PowerShell scan.
         }
         break;
     case PageSchedule:

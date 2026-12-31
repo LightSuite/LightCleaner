@@ -23,7 +23,8 @@ void debloat_refresh_states(const std::vector<DebloatSavedTweak>& saved,
                             std::vector<int>& statuses, std::vector<bool>& available,
                             std::vector<bool>& at_default);
 
-// Frees the batched AppX package cache retained between debloat refreshes.
+// Frees the batched AppX package cache retained across debloat refreshes and
+// page visits (120 s TTL, invalidated on apply/revert, cleared on shutdown).
 void debloat_clear_appx_cache();
 
 // Apply/revert a row. With persist_state the restore record is written
