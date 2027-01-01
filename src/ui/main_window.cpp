@@ -1554,10 +1554,7 @@ void MainWindow::relayout()
             const int row_h = s(32);
             const int bottom_row_h = row_h;
             const int cards_bottom = bottom - bottom_row_h - s(12);
-            lt_.int_btn_restore_defaults = RECT{ cx0, bottom - row_h, cx0 + s(156), bottom };
-            lt_.int_btn_open_settings = RECT{ lt_.int_btn_restore_defaults.right + s(8),
-                                              bottom - row_h,
-                                              lt_.int_btn_restore_defaults.right + s(8) + s(196), bottom };
+            lt_.int_btn_open_settings = RECT{ cx0, bottom - row_h, cx0 + s(216), bottom };
             lt_.int_defaults_scroll = RECT{ cx1 - s(kScrollTrackInset + kScrollTrackWidth),
                                             section_top + s(2), cx1 - s(kScrollTrackInset),
                                             cards_bottom - s(2) };
@@ -1861,7 +1858,7 @@ void MainWindow::release_page_caches(int leaving_page, int entering_page)
         // Shell/default-app snapshots can be large; drop them on leave and
         // reload on entry (unless a worker is still running).
         if (!int_shell_loading_ && !int_defaults_loading_ && !int_shell_busy_ &&
-            !int_defaults_busy_ && !int_restoring_ && !int_shell_job_ && !int_apply_shared_) {
+            !int_defaults_busy_ && !int_shell_job_ && !int_apply_shared_) {
             int_shell_entries_.clear();
             int_shell_entries_.shrink_to_fit();
             int_filtered_ = ShellFilterResult{};
@@ -2229,7 +2226,7 @@ void MainWindow::on_timer(UINT_PTR id)
     } else if (id == 8) {
         // Live progress polling while shell/default-app workers run (120 ms).
         if (page_ == PageIntegrations || int_shell_busy_ || int_defaults_busy_ ||
-            int_restoring_ || int_shell_loading_ || int_defaults_loading_)
+            int_shell_loading_ || int_defaults_loading_)
             integrations_poll();
     } else if (id == 9) {
         // Coalesced hover repaint (see on_mouse_move).

@@ -34,3 +34,8 @@ bool shell_backup_exists();
 // fully restored. Blocked in DEV mode.
 bool shell_entries_restore_backup(const std::vector<ShellEntry>& entries, int& restored,
                                   std::wstring& error, const ShellProgress& progress = {});
+
+// Best-effort uninstall helper: enumerates entries and restores/removes the
+// saved shell-backup.ini snapshot for the current user. Returns true when no
+// snapshot remains. Blocked in DEV mode.
+bool shell_entries_restore_on_uninstall(int& restored, std::wstring& error);

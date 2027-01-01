@@ -635,3 +635,27 @@ bool shell_entries_restore_backup(const std::vector<ShellEntry>& entries, int& r
     delete_path_any(shell_backup_path());
     return true;
 }
+
+bool shell_entries_restore_on_uninstall(int& restored, std::wstring& error)
+{
+    restored = 0;
+    error.clear();
+    if (lc_dev_mode()) {
+        error = L"Disabled in DEV mode.";
+        return false;
+    }
+    if (!shell_backup_exists())
+        return true;
+    const std::vector<ShellEntry> entries = enumerate_shell_entries();
+    if (!shell_entries_restore_backup(entries, restored, error)) {
+        // A malformed/empty snapshot is not restorable; still avoid leaving it
+        // orphaned after uninstall.
+        if (error == L"No previous shell menu state saved.") {
+            delete_path_any(shell_backup_path());
+            error.clear();
+            return true;
+        }
+        return false;
+    }
+    return true;
+}

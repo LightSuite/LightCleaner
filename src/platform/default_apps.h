@@ -20,38 +20,37 @@ struct CategoryState {
 
 struct DefaultAppsSnapshot {
     std::vector<CategoryState> categories;
-    bool has_backup = false;
 };
 
+// Result of opening Windows Settings for a category/app choice. No registry
+// association writes are performed; Windows asks the user to confirm.
 struct CategoryApplyResult {
     bool ok = false;
     int requested = 0;
-    int applied = 0;
-    int failed = 0;
+    std::wstring app_name;
+    std::wstring uri;     // Windows Settings URI opened
+    std::wstring message; // confirmation note shown in the UI when ok
     std::wstring error;
-    std::vector<std::wstring> failed_assocs;
 };
 
 // Enumerates installed default-app candidates from RegisteredApplications,
 // StartMenuInternet, HKCR\Applications and OpenWithProgids (registry only) and
-// reports the effective default per category. Read-only, safe in DEV.
+// reports the effective default per category read-only (UserChoiceLatest ->
+// UserChoice -> HKCU Classes -> HKCR). Safe in DEV.
 DefaultAppsSnapshot enumerate_default_apps();
 
-// Applies app as the default for every association in category through one
-// assoc_hash::apply_defaults_batch call (one context, one SHChangeNotify),
-// saving the previous effective ProgIDs in assoc-backup.ini first. Blocked in
-// DEV mode.
-CategoryApplyResult apply_default_app_category(AppCategory category,
-                                               const DefaultAppCandidate& app,
-                                               const DefaultAppProgress& progress = {});
+// Opens Windows Settings > Default apps for the chosen app/category using the
+// documented ms-settings URI (per-app registeredAppUser filter when known,
+// generic fallback otherwise). Never writes UserChoice/UserChoiceLatest or any
+// association registry value. Blocked in DEV mode.
+CategoryApplyResult open_default_app_category_settings(
+    AppCategory category, const DefaultAppCandidate& app,
+    const DefaultAppProgress& progress = {});
 
-// Restores the ProgIDs saved in assoc-backup.ini with one batch and deletes /
-// prunes the backup. Blocked in DEV mode.
-bool restore_previous_defaults(std::wstring& summary, int& restored, int& failed,
-                               const DefaultAppProgress& progress = {});
-
-bool has_previous_defaults();
-
-// Opens Windows Settings > Default apps (explicit manual fallback). Blocked
-// in DEV mode.
+// Opens Windows Settings > Default apps (generic page). Blocked in DEV mode.
 bool open_default_apps_settings(std::wstring& error);
+
+// Removes the legacy assoc-backup.ini left by older versions (informational
+// only; protected UserChoice values are never restored or rewritten). Blocked
+// in DEV mode.
+void discard_legacy_assoc_backup();

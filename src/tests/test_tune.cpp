@@ -7,6 +7,7 @@
 
 #include "test_util.h"
 
+#include "../core/explorer_restart.h"
 #include "../core/tune.h"
 #include "../platform/registry.h"
 #include "../platform/shell_health.h"
@@ -373,6 +374,20 @@ void test_tune()
         const TuneValue current = tune_read_reg_value(svc);
         CHECK(current.kind == TuneValueKind::Dword);
         CHECK(current.number <= 4);
+    }
+
+    // --------------------------------------- Explorer restart policy/state
+    {
+        const ExplorerRestartPlan prod = explorer_restart_plan(false);
+        CHECK(prod.allow_restart && prod.fallback_to_terminate && prod.always_relaunch);
+        CHECK(prod.graceful_wait_ms > 0 && prod.force_wait_ms > 0);
+        const ExplorerRestartPlan dev = explorer_restart_plan(true);
+        CHECK(!dev.allow_restart && !dev.fallback_to_terminate && !dev.always_relaunch);
+        CHECK(decide_explorer_close_action(false, false, true) == ExplorerCloseAction::None);
+        CHECK(decide_explorer_close_action(true, false, true) == ExplorerCloseAction::Wait);
+        CHECK(decide_explorer_close_action(true, true, true) ==
+              ExplorerCloseAction::ForceTerminate);
+        CHECK(decide_explorer_close_action(true, true, false) == ExplorerCloseAction::None);
     }
 
     // --------------------------------------- platform shell walls

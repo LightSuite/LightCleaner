@@ -5,9 +5,9 @@
 #include <vector>
 
 // Pure global-default-app model: category/association lists, candidate
-// selection, per-category apply plans, current-default summaries and the
-// backup INI codec. Win32-free; the platform layer enumerates apps and talks
-// to assoc_hash.
+// selection, read-only effective-ProgID resolution, Windows Settings URI
+// selection/encoding and per-category plans. Win32-free; the platform layer
+// enumerates apps read-only and opens Windows Settings for confirmation.
 
 enum class AppCategory {
     Browser = 0,
@@ -43,6 +43,9 @@ struct DefaultAppCandidate {
     std::wstring name;      // friendly app name
     std::wstring exe_path;  // display exe path (may be empty)
     std::wstring progid;    // generic/fallback ProgID for this app
+    // RegisteredApplications value name when known (for the Settings
+    // registeredAppUser filter); empty otherwise.
+    std::wstring registered_name;
     // normalized assoc key -> ProgID declared by this app
     std::map<std::wstring, std::wstring> assoc_progids;
     int coverage = 0; // number of category assocs covered (computed by helper)
@@ -79,7 +82,27 @@ std::wstring summarize_current_default(const std::vector<std::wstring>& progids,
                                        const std::map<std::wstring, std::wstring>& progid_names,
                                        bool& mixed, int& distinct);
 
-// Backup INI codec: [Assoc] lines "<assoc>=<previous ProgID>" (empty value =
-// no previous ProgID recorded / fall back to system default).
-std::wstring serialize_assoc_backup(const std::map<std::wstring, std::wstring>& entries);
-bool parse_assoc_backup(const std::wstring& text, std::map<std::wstring, std::wstring>& out);
+// Read-only effective ProgID priority used by the probe:
+// UserChoiceLatest > UserChoice > HKCU Classes > HKCR.
+std::wstring resolve_effective_progid(const std::wstring& userchoice_latest,
+                                      const std::wstring& userchoice,
+                                      const std::wstring& hkcu_classes,
+                                      const std::wstring& hkcr);
+
+// Percent-encodes a query value as UTF-8 (unreserved: A-Z a-z 0-9 - _ . ~).
+std::wstring encode_uri_component(const std::wstring& value);
+
+// Documented Windows Settings Default apps URI. Uses the per-app filter when
+// a registered application name is known, otherwise the generic page.
+std::wstring default_apps_settings_uri(const std::wstring& registered_name);
+
+struct DefaultSettingsPlan {
+    std::wstring registered_name;
+    std::wstring uri;
+    std::vector<std::wstring> assocs; // category associations the app covers
+};
+
+// Plan for sending the user to Windows Settings to confirm app as the
+// category default. Never produces registry writes.
+DefaultSettingsPlan plan_default_app_settings(const DefaultAppCandidate& app,
+                                              AppCategory category);

@@ -1,5 +1,6 @@
 #include "shell_health.h"
 
+#include "../core/explorer_restart.h"
 #include "util.h"
 
 #include <tlhelp32.h>
@@ -14,15 +15,15 @@ DWORD current_session_id()
     return session;
 }
 
-// Terminates explorer.exe processes in the current session only. Returns the
-// number stopped, or -1 when the process snapshot could not be created.
-int stop_explorer()
+// Collects explorer.exe PIDs in the current session only. Returns false when
+// the process snapshot could not be created.
+bool enumerate_explorer_pids(std::vector<DWORD>& pids)
 {
+    pids.clear();
     const DWORD session = current_session_id();
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE)
-        return -1;
-    int stopped = 0;
+        return false;
     PROCESSENTRY32W pe{};
     pe.dwSize = sizeof(pe);
     if (Process32FirstW(snap, &pe)) {
@@ -32,18 +33,75 @@ int stop_explorer()
             DWORD sid = 0;
             if (ProcessIdToSessionId(pe.th32ProcessID, &sid) && sid != session)
                 continue;
-            HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
-            if (!h)
-                continue;
-            if (TerminateProcess(h, 0)) {
-                WaitForSingleObject(h, 5000);
-                ++stopped;
-            }
-            CloseHandle(h);
+            pids.push_back(pe.th32ProcessID);
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
-    return stopped;
+    return true;
+}
+
+// Graceful first attempt: ask the shell tray window to close (Explorer exits
+// and the shell normally restarts it automatically).
+bool request_graceful_explorer_close()
+{
+    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!tray)
+        return false;
+    return PostMessageW(tray, WM_CLOSE, 0, 0) != FALSE;
+}
+
+void terminate_explorer_pids(const std::vector<DWORD>& pids, int wait_ms)
+{
+    for (DWORD pid : pids) {
+        HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+        if (!h)
+            continue;
+        if (TerminateProcess(h, 0))
+            WaitForSingleObject(h, static_cast<DWORD>(wait_ms > 0 ? wait_ms : 0));
+        CloseHandle(h);
+    }
+}
+
+// Returns the number of explorer.exe processes stopped, or -1 when the
+// process snapshot could not be created. Graceful WM_CLOSE is tried first;
+// TerminateProcess is only a fallback after the graceful wait (and only when
+// the plan allows it -- never in DEV).
+int stop_explorer(const ExplorerRestartPlan& plan, std::wstring& error)
+{
+    error.clear();
+    std::vector<DWORD> initial;
+    if (!enumerate_explorer_pids(initial)) {
+        error = L"Could not enumerate running processes.";
+        return -1;
+    }
+    if (initial.empty())
+        return 0;
+    const bool graceful_sent = request_graceful_explorer_close();
+    const ULONGLONG start = GetTickCount64();
+    std::vector<DWORD> remaining = initial;
+    bool forced = false;
+    for (;;) {
+        std::vector<DWORD> now;
+        if (enumerate_explorer_pids(now))
+            remaining = std::move(now);
+        const bool elapsed =
+            !graceful_sent ||
+            (GetTickCount64() - start) >= static_cast<ULONGLONG>(plan.graceful_wait_ms);
+        const ExplorerCloseAction action =
+            decide_explorer_close_action(!remaining.empty(), elapsed, plan.fallback_to_terminate);
+        if (action == ExplorerCloseAction::Wait) {
+            Sleep(50);
+            continue;
+        }
+        if (action == ExplorerCloseAction::ForceTerminate) {
+            terminate_explorer_pids(remaining, plan.force_wait_ms);
+            forced = true;
+        }
+        break;
+    }
+    if (forced || remaining.empty())
+        return static_cast<int>(initial.size());
+    return 0;
 }
 
 bool start_explorer(std::wstring& error)
@@ -107,21 +165,31 @@ bool delete_cache_files(const std::wstring& dir, std::wstring& error)
 bool shell_restart_explorer(std::wstring& error)
 {
     error.clear();
-    if (lc_dev_mode()) {
+    const ExplorerRestartPlan plan = explorer_restart_plan(lc_dev_mode());
+    if (!plan.allow_restart) {
         error = L"Disabled in DEV mode.";
         return false;
     }
-    if (stop_explorer() < 0) {
-        error = L"Could not enumerate running processes.";
+    std::wstring stop_error;
+    const int stopped = stop_explorer(plan, stop_error);
+    // Always attempt relaunch, even when stopping reported a problem.
+    std::wstring start_error;
+    if (!start_explorer(start_error)) {
+        error = start_error;
         return false;
     }
-    return start_explorer(error);
+    if (stopped < 0) {
+        error = stop_error.empty() ? L"Could not enumerate running processes." : stop_error;
+        return false;
+    }
+    return true;
 }
 
 bool shell_rebuild_caches(std::wstring& error)
 {
     error.clear();
-    if (lc_dev_mode()) {
+    const ExplorerRestartPlan plan = explorer_restart_plan(lc_dev_mode());
+    if (!plan.allow_restart) {
         error = L"Disabled in DEV mode.";
         return false;
     }
@@ -130,10 +198,8 @@ bool shell_rebuild_caches(std::wstring& error)
         error = L"Refusing to touch a reparse-point cache folder.";
         return false;
     }
-    if (stop_explorer() < 0) {
-        error = L"Could not enumerate running processes.";
-        return false;
-    }
+    std::wstring stop_error;
+    const int stopped = stop_explorer(plan, stop_error);
     std::wstring delete_error;
     const bool deleted = delete_cache_files(dir, delete_error);
     std::wstring start_error;
@@ -144,6 +210,10 @@ bool shell_rebuild_caches(std::wstring& error)
     }
     if (!deleted) {
         error = delete_error;
+        return false;
+    }
+    if (stopped < 0) {
+        error = stop_error.empty() ? L"Could not enumerate running processes." : stop_error;
         return false;
     }
     return true;

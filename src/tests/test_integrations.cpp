@@ -6,7 +6,6 @@
 
 #include "../core/default_apps.h"
 #include "../core/shell_entries.h"
-#include "../platform/assoc_hash.h"
 #include "../platform/default_apps.h"
 #include "../platform/shell_entries.h"
 #include "../platform/util.h"
@@ -257,64 +256,43 @@ void test_integrations()
           L"Unknown.Prog");
     CHECK(!mixed && distinct == 1);
 
-    // Backup INI round-trip: empty value preserved, case-normalized keys,
-    // other sections ignored.
-    std::map<std::wstring, std::wstring> saved = {
-        { L".mp3", L"OldPlayer.mp3" }, { L".zip", L"" }, { L"http", L"OldBrowser.HTTP" },
-    };
-    const std::wstring ini = serialize_assoc_backup(saved);
-    std::map<std::wstring, std::wstring> parsed;
-    CHECK(parse_assoc_backup(ini, parsed));
-    CHECK(parsed.size() == 3);
-    CHECK(parsed[L".mp3"] == L"OldPlayer.mp3");
-    CHECK(parsed.count(L".zip") == 1 && parsed[L".zip"].empty());
-    CHECK(parsed[L"http"] == L"OldBrowser.HTTP");
-    std::map<std::wstring, std::wstring> parsed2;
-    CHECK(parse_assoc_backup(L"[Other]\na=b\n", parsed2) == false && parsed2.empty());
-    CHECK(parse_assoc_backup(L"[Assoc]\r\n.MP3=Old\r\n; comment\r\nbadline\r\n", parsed2));
-    CHECK(parsed2.size() == 1 && parsed2[L".mp3"] == L"Old");
+    // Read-only effective-ProgID priority: UserChoiceLatest > UserChoice >
+    // HKCU Classes > HKCR; all empty stays empty.
+    CHECK(resolve_effective_progid(L"Latest.Prog", L"UC.Prog", L"HKCU.Prog", L"HKCR.Prog") ==
+          L"Latest.Prog");
+    CHECK(resolve_effective_progid(L"", L"UC.Prog", L"HKCU.Prog", L"HKCR.Prog") == L"UC.Prog");
+    CHECK(resolve_effective_progid(L"", L"", L"HKCU.Prog", L"HKCR.Prog") == L"HKCU.Prog");
+    CHECK(resolve_effective_progid(L"", L"", L"", L"HKCR.Prog") == L"HKCR.Prog");
+    CHECK(resolve_effective_progid(L"", L"", L"", L"").empty());
 
-    // ---- portable assoc_hash engine ---------------------------------------
-    using assoc_hash::compute_legacy_hash;
-    using assoc_hash::compute_userchoice_latest_hash;
-    CHECK(compute_userchoice_latest_hash(L"abc") == std::string("zlBh77ahVSk="));
-    const std::wstring sample =
-        L".mp3s-1-5-21-3189877592-2274200890-1404665189-1001LightMusic.mp3"
-        L"01db520e5e240400d9087240-1a6f-40cc-9ea2-3349035204d6"
-        L"{3822B7CA-C2F4-4889-B8CC-4CE39A8FB81C}"
-        L"12345678-1234-1234-1234-123456789abc";
-    CHECK(compute_userchoice_latest_hash(sample) == std::string("VBnnqRaopGQ="));
-    std::wstring upper = sample;
-    for (wchar_t& c : upper) {
-        if (c >= L'a' && c <= L'z')
-            c = static_cast<wchar_t>(c - L'a' + L'A');
-    }
-    CHECK(compute_userchoice_latest_hash(upper) == std::string("VBnnqRaopGQ="));
-    const std::wstring legacy =
-        L".mp3s-1-5-21-3189877592-2274200890-1404665189-1001lightmusic.mp3"
-        L"01db520e5e24040user choice set via windows user experience "
-        L"{d18b6dd5-6124-4341-9318-804003bafa0b}";
-    CHECK(compute_legacy_hash(legacy) == std::string("U6Es7iiWOJU="));
-    CHECK(compute_legacy_hash(L"").empty());
-    CHECK(compute_legacy_hash(L"ab").empty());
+    // Settings URI selection/encoding: generic page without a registered app
+    // name; documented registeredAppUser filter with percent-encoded value.
+    CHECK(encode_uri_component(L"MSEdge") == L"MSEdge");
+    CHECK(encode_uri_component(L"Az09-_.~") == L"Az09-_.~");
+    CHECK(encode_uri_component(L"My App&Co/+") == L"My%20App%26Co%2F%2B");
+    CHECK(encode_uri_component(L"Caf\u00E9") == L"Caf%C3%A9");
+    CHECK(default_apps_settings_uri(L"") == L"ms-settings:defaultapps");
+    CHECK(default_apps_settings_uri(L"   ") == L"ms-settings:defaultapps");
+    CHECK(default_apps_settings_uri(L"MSEdge") ==
+          L"ms-settings:defaultapps?registeredAppUser=MSEdge");
+    CHECK(default_apps_settings_uri(L" My App ") ==
+          L"ms-settings:defaultapps?registeredAppUser=My%20App");
 
-    // Batch: empty list is a no-op clearing stale results; disable for a
-    // non-owned association reports no change without touching the registry.
-    {
-        std::vector<assoc_hash::DefaultRequest> reqs;
-        std::vector<bool> out{ true };
-        CHECK(!assoc_hash::apply_defaults_batch(reqs, out, false));
-        CHECK(out.empty());
-        reqs.push_back(assoc_hash::DefaultRequest{ L".lc-no-such-ext", L"LightCleaner.Nonexistent",
-                                                   false, false });
-        CHECK(!assoc_hash::apply_defaults_batch(reqs, out, false));
-        CHECK(out.size() == 1 && !out[0]);
-        reqs.clear();
-        reqs.push_back(assoc_hash::DefaultRequest{ L"lc-no-such-scheme", L"LightCleaner.Nonexistent",
-                                                   false, true });
-        CHECK(!assoc_hash::apply_defaults_batch(reqs, out, false));
-        CHECK(out.size() == 1 && !out[0]);
-    }
+    // Settings plan: per-app filter when registered, generic fallback for
+    // candidates without a RegisteredApplications name (e.g. OpenWithProgids).
+    DefaultAppCandidate edge_reg = edge;
+    edge_reg.registered_name = L"MSEdge";
+    const DefaultSettingsPlan reg_plan = plan_default_app_settings(edge_reg, AppCategory::Browser);
+    CHECK(reg_plan.registered_name == L"MSEdge");
+    CHECK(reg_plan.uri == L"ms-settings:defaultapps?registeredAppUser=MSEdge");
+    CHECK(reg_plan.assocs.size() == 4);
+    const DefaultSettingsPlan gen_plan = plan_default_app_settings(aimp, AppCategory::Music);
+    CHECK(gen_plan.registered_name.empty());
+    CHECK(gen_plan.uri == L"ms-settings:defaultapps");
+    CHECK(gen_plan.assocs.size() == 8);
+    DefaultAppCandidate no_progid2;
+    no_progid2.name = L"NoProg";
+    CHECK(plan_default_app_settings(no_progid2, AppCategory::Pdf).assocs.empty());
 
     // DEV walls: every mutation/fallback is rejected before touching the
     // registry or launching Settings; enumeration helpers stay pure.
@@ -333,13 +311,13 @@ void test_integrations()
         DefaultAppCandidate app;
         app.name = L"TestApp";
         app.progid = L"TestApp.Prog";
-        const CategoryApplyResult res = apply_default_app_category(AppCategory::Pdf, app);
+        const CategoryApplyResult res =
+            open_default_app_category_settings(AppCategory::Pdf, app);
         CHECK(!res.ok && res.error.find(L"DEV") != std::wstring::npos);
-        std::wstring summary;
         int restored = -1;
-        int failed = -1;
-        CHECK(!restore_previous_defaults(summary, restored, failed));
-        CHECK(summary.find(L"DEV") != std::wstring::npos);
+        std::wstring rerr;
+        CHECK(!shell_entries_restore_on_uninstall(restored, rerr));
+        CHECK(rerr.find(L"DEV") != std::wstring::npos);
         std::wstring oerr;
         CHECK(!open_default_apps_settings(oerr));
         CHECK(oerr.find(L"DEV") != std::wstring::npos);

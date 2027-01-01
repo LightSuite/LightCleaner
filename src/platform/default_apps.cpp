@@ -17,7 +17,6 @@
 #include <set>
 
 #include "../core/shell_entries.h"
-#include "assoc_hash.h"
 #include "storage.h"
 #include "util.h"
 
@@ -119,19 +118,6 @@ bool reg_get_sz(HKEY root, const std::wstring& sub, const wchar_t* name, std::ws
     if (expand || type == REG_EXPAND_SZ || out.find(L'%') != std::wstring::npos)
         out = expand_env(out);
     return !out.empty();
-}
-
-bool reg_set_sz(HKEY root, const std::wstring& sub, const wchar_t* name, const std::wstring& value)
-{
-    HKEY key = nullptr;
-    if (RegCreateKeyExW(root, sub.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) !=
-        ERROR_SUCCESS)
-        return false;
-    const LSTATUS st =
-        RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
-                       static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
-    RegCloseKey(key);
-    return st == ERROR_SUCCESS;
 }
 
 bool reg_enum_subkeys(HKEY root, const std::wstring& sub, std::vector<std::wstring>& names)
@@ -349,7 +335,8 @@ struct Discovery {
     }
 
     void add_mapping(const std::wstring& name_hint, const std::wstring& exe_hint,
-                     const std::wstring& assoc, const std::wstring& progid, bool is_url)
+                     const std::wstring& assoc, const std::wstring& progid, bool is_url,
+                     const std::wstring& registered_name = std::wstring())
     {
         if (progid.empty() || assoc.empty())
             return;
@@ -364,6 +351,8 @@ struct Discovery {
         }
         if (c.exe_path.empty() && !exe.empty())
             c.exe_path = exe;
+        if (c.registered_name.empty() && !registered_name.empty())
+            c.registered_name = registered_name;
         if (c.name.empty()) {
             if (!name_hint.empty())
                 c.name = name_hint;
@@ -381,16 +370,16 @@ struct Discovery {
     }
 
     void scan_capabilities(HKEY root, const std::wstring& cap_path, const std::wstring& app_name,
-                           const std::wstring& exe_hint)
+                           const std::wstring& exe_hint, const std::wstring& registered_name = {})
     {
         std::vector<std::pair<std::wstring, std::wstring>> values;
         if (reg_enum_string_values(root, join_path(cap_path, L"FileAssociations"), values)) {
             for (const auto& kv : values)
-                add_mapping(app_name, exe_hint, kv.first, kv.second, false);
+                add_mapping(app_name, exe_hint, kv.first, kv.second, false, registered_name);
         }
         if (reg_enum_string_values(root, join_path(cap_path, L"UrlAssociations"), values)) {
             for (const auto& kv : values)
-                add_mapping(app_name, exe_hint, kv.first, kv.second, true);
+                add_mapping(app_name, exe_hint, kv.first, kv.second, true, registered_name);
         }
     }
 };
@@ -415,7 +404,7 @@ void scan_registered_applications(Discovery& d)
                 app_name = resolve_display_string(app_name);
                 if (app_name.empty())
                     app_name = kv.first;
-                d.scan_capabilities(r, kv.second, app_name, L"");
+                d.scan_capabilities(r, kv.second, app_name, L"", kv.first);
                 break;
             }
         }
@@ -495,56 +484,23 @@ void scan_open_with_progids(Discovery& d)
 std::wstring effective_progid(const std::wstring& assoc, bool is_url)
 {
     const std::wstring base = std::wstring(is_url ? kUrlRoot : kFileExtsRoot) + assoc;
-    std::wstring out;
-    if (reg_get_sz(HKEY_CURRENT_USER, base + L"\\UserChoiceLatest\\ProgId", L"ProgId", out) ||
-        reg_get_sz(HKEY_CURRENT_USER, base + L"\\UserChoiceLatest", L"ProgId", out) ||
-        reg_get_sz(HKEY_CURRENT_USER, base + L"\\UserChoice", L"ProgId", out))
-        return out;
-    const std::wstring classes = L"Software\\Classes\\" + assoc;
-    if (reg_get_sz(HKEY_CURRENT_USER, classes, nullptr, out))
-        return out;
-    if (reg_get_sz(HKEY_CLASSES_ROOT, assoc, nullptr, out))
-        return out;
-    return {};
+    std::wstring latest, userchoice, hkcu_classes, hkcr;
+    if (!reg_get_sz(HKEY_CURRENT_USER, base + L"\\UserChoiceLatest\\ProgId", L"ProgId", latest))
+        reg_get_sz(HKEY_CURRENT_USER, base + L"\\UserChoiceLatest", L"ProgId", latest);
+    reg_get_sz(HKEY_CURRENT_USER, base + L"\\UserChoice", L"ProgId", userchoice);
+    reg_get_sz(HKEY_CURRENT_USER, L"Software\\Classes\\" + assoc, nullptr, hkcu_classes);
+    reg_get_sz(HKEY_CLASSES_ROOT, assoc, nullptr, hkcr);
+    return resolve_effective_progid(latest, userchoice, hkcu_classes, hkcr);
 }
 
-std::wstring assoc_backup_path()
+bool shell_open_uri(const std::wstring& uri)
 {
-    return join_path(storage_root(), L"assoc-backup.ini");
-}
-
-bool read_backup(std::map<std::wstring, std::wstring>& out)
-{
-    std::wstring text;
-    if (!read_text_file(assoc_backup_path(), text))
-        return false;
-    return parse_assoc_backup(text, out) && !out.empty();
-}
-
-void ensure_progid_registered(const std::wstring& progid, const std::wstring& app_name,
-                              const std::wstring& exe_path)
-{
-    if (progid.empty())
-        return;
-    const std::wstring classes_key = L"Software\\Classes\\" + progid;
-    std::wstring existing;
-    if (!reg_get_sz(HKEY_CLASSES_ROOT, progid, nullptr, existing) && !app_name.empty())
-        reg_set_sz(HKEY_CURRENT_USER, classes_key, nullptr, app_name);
-    std::wstring command;
-    if (!reg_get_sz(HKEY_CLASSES_ROOT, progid + L"\\shell\\open\\command", nullptr, command) &&
-        !exe_path.empty() && file_exists(exe_path)) {
-        reg_set_sz(HKEY_CURRENT_USER, classes_key + L"\\shell\\open\\command", nullptr,
-                   L"\"" + exe_path + L"\" \"%1\"");
-    }
-    // Without a DefaultIcon the shell cannot show the chosen app's icon for
-    // the extension (or keeps the stale icon from the previous handler).
-    const std::wstring icon_key = classes_key + L"\\DefaultIcon";
-    std::wstring icon;
-    if (!reg_get_sz(HKEY_CLASSES_ROOT, progid + L"\\DefaultIcon", nullptr, icon) &&
-        !reg_get_sz(HKEY_CURRENT_USER, icon_key, nullptr, icon) &&
-        !exe_path.empty() && file_exists(exe_path)) {
-        reg_set_sz(HKEY_CURRENT_USER, icon_key, nullptr, L"\"" + exe_path + L"\",0");
-    }
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const HINSTANCE r =
+        ShellExecuteW(nullptr, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (SUCCEEDED(co))
+        CoUninitialize();
+    return reinterpret_cast<INT_PTR>(r) > 32;
 }
 
 } // namespace
@@ -648,172 +604,54 @@ DefaultAppsSnapshot enumerate_default_apps()
                                                    cur_name, cur_exe, 12);
         snap.categories.push_back(std::move(st));
     }
-    snap.has_backup = has_previous_defaults();
     return snap;
 }
 
-CategoryApplyResult apply_default_app_category(AppCategory category,
-                                               const DefaultAppCandidate& app,
-                                               const DefaultAppProgress& progress)
+CategoryApplyResult open_default_app_category_settings(AppCategory category,
+                                                       const DefaultAppCandidate& app,
+                                                       const DefaultAppProgress& progress)
 {
     auto report = [&](const std::wstring& s) {
         if (progress)
             progress(s);
     };
-    report(L"Saving previous defaults...");
     CategoryApplyResult res;
     if (lc_dev_mode()) {
         res.error = L"Disabled in DEV mode.";
         return res;
     }
-    const AssocApplyPlan plan = plan_category_apply(app, category);
+    const DefaultSettingsPlan plan = plan_default_app_settings(app, category);
     if (plan.assocs.empty()) {
         res.error = L"This app does not declare any file type or link for " +
                     std::wstring(default_app_category_name(category)) + L".";
         return res;
     }
-
-    // Save previous effective ProgIDs once before the first change.
-    std::map<std::wstring, std::wstring> backup;
-    read_backup(backup);
-    bool backup_changed = false;
-    for (size_t i = 0; i < plan.assocs.size(); ++i) {
-        const std::wstring& key = plan.assocs[i];
-        if (backup.find(key) != backup.end())
-            continue;
-        backup[key] = effective_progid(key, plan.is_url[i]);
-        backup_changed = true;
+    res.requested = static_cast<int>(plan.assocs.size());
+    res.app_name = app.name;
+    report(L"Opening Windows Settings...");
+    std::wstring uri = plan.uri;
+    bool ok = shell_open_uri(uri);
+    if (!ok && !plan.registered_name.empty()) {
+        uri = default_apps_settings_uri(L"");
+        ok = shell_open_uri(uri);
     }
-    if (backup_changed) {
-        if (!write_text_file_atomic(assoc_backup_path(), serialize_assoc_backup(backup))) {
-            res.error = L"Could not save the association backup; nothing was changed.";
-            return res;
-        }
-    }
-
-    std::set<std::wstring> ensured;
-    for (const std::wstring& progid : plan.progids) {
-        if (ensured.insert(shell_ascii_lower(progid)).second)
-            ensure_progid_registered(progid, app.name, app.exe_path);
-    }
-    report(L"Applying " + std::to_wstring(plan.assocs.size()) + L" file types...");
-
-    std::vector<assoc_hash::DefaultRequest> requests;
-    requests.reserve(plan.assocs.size());
-    for (size_t i = 0; i < plan.assocs.size(); ++i) {
-        assoc_hash::DefaultRequest r;
-        r.ext = plan.assocs[i];
-        r.progid = plan.progids[i];
-        r.enable = true;
-        r.is_url = plan.is_url[i];
-        requests.push_back(std::move(r));
-    }
-    std::vector<bool> results;
-    assoc_hash::apply_defaults_batch(requests, results, true);
-    res.requested = static_cast<int>(requests.size());
-    for (size_t i = 0; i < results.size(); ++i) {
-        if (results[i]) {
-            ++res.applied;
-        } else {
-            ++res.failed;
-            res.failed_assocs.push_back(plan.assocs[i]);
-        }
-    }
-    if (res.applied == 0) {
-        res.error = L"Windows did not accept the change (the association hash could not be "
-                    L"written); nothing was changed. Use Windows Settings > Default apps to pick "
-                    L"the app manually.";
+    if (!ok) {
+        res.error = L"Could not open Windows Settings. Open Settings > Default apps to choose " +
+                    app.name + L" manually.";
         return res;
     }
-    res.ok = res.failed == 0;
-    if (res.failed > 0) {
-        res.error = L"Applied " + std::to_wstring(res.applied) + L" of " +
-                    std::to_wstring(res.requested) + L". Windows kept the previous default for " +
-                    std::to_wstring(res.failed) +
-                    L" type(s); pick them in Settings > Default apps.";
-    }
+    res.ok = true;
+    res.uri = uri;
+    res.message = L"Windows Settings opened. Choose " + app.name +
+                  L" there to confirm; Windows protects default apps.";
     return res;
 }
 
-bool restore_previous_defaults(std::wstring& summary, int& restored, int& failed,
-                               const DefaultAppProgress& progress)
+void discard_legacy_assoc_backup()
 {
-    restored = 0;
-    failed = 0;
-    summary.clear();
-    if (progress)
-        progress(L"Restoring previous defaults...");
-    if (lc_dev_mode()) {
-        summary = L"Disabled in DEV mode.";
-        return false;
-    }
-    std::map<std::wstring, std::wstring> backup;
-    if (!read_backup(backup)) {
-        summary = L"No previous defaults saved.";
-        return true;
-    }
-    std::vector<assoc_hash::DefaultRequest> requests;
-    std::vector<std::wstring> keys;
-    for (const auto& kv : backup) {
-        const std::wstring& assoc = kv.first;
-        bool is_url = false;
-        if (const AssocDef* def = find_default_app_assoc(assoc, &is_url)) {
-            (void)def;
-        } else {
-            is_url = !assoc.empty() && assoc.front() != L'.';
-        }
-        assoc_hash::DefaultRequest r;
-        r.ext = assoc;
-        r.is_url = is_url;
-        if (!kv.second.empty()) {
-            r.progid = kv.second;
-            r.enable = true;
-        } else {
-            const std::wstring cur = effective_progid(assoc, is_url);
-            if (cur.empty())
-                continue;
-            r.progid = cur;
-            r.enable = false;
-        }
-        requests.push_back(std::move(r));
-        keys.push_back(assoc);
-    }
-    if (requests.empty()) {
-        summary = L"Nothing to restore.";
-        delete_path_any(assoc_backup_path());
-        return true;
-    }
-    if (progress)
-        progress(L"Applying " + std::to_wstring(requests.size()) + L" previous associations...");
-    std::vector<bool> results;
-    assoc_hash::apply_defaults_batch(requests, results, true);
-    std::map<std::wstring, std::wstring> remaining;
-    for (size_t i = 0; i < results.size(); ++i) {
-        if (results[i])
-            ++restored;
-        else {
-            ++failed;
-            remaining[keys[i]] = backup[keys[i]];
-        }
-    }
-    if (failed == 0) {
-        delete_path_any(assoc_backup_path());
-        summary = L"Restored " + std::to_wstring(restored) + L" previous default(s).";
-        return true;
-    }
-    if (!remaining.empty())
-        write_text_file_atomic(assoc_backup_path(), serialize_assoc_backup(remaining));
-    summary = L"Restored " + std::to_wstring(restored) + L" of " +
-              std::to_wstring(restored + failed) +
-              L" previous defaults. Windows kept " + std::to_wstring(failed) +
-              L" type(s); pick them in Settings > Default apps.";
-    return false;
-}
-
-bool has_previous_defaults()
-{
-    std::map<std::wstring, std::wstring> backup;
-    return read_backup(backup);
+    if (lc_dev_mode())
+        return;
+    delete_path_any(join_path(storage_root(), L"assoc-backup.ini"));
 }
 
 bool open_default_apps_settings(std::wstring& error)
@@ -823,9 +661,7 @@ bool open_default_apps_settings(std::wstring& error)
         error = L"Disabled in DEV mode.";
         return false;
     }
-    const HINSTANCE r = ShellExecuteW(nullptr, L"open", L"ms-settings:defaultapps", nullptr, nullptr,
-                                      SW_SHOWNORMAL);
-    if (reinterpret_cast<INT_PTR>(r) <= 32) {
+    if (!shell_open_uri(default_apps_settings_uri(L""))) {
         error = L"Could not open Windows Settings.";
         return false;
     }

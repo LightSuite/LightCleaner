@@ -1,6 +1,7 @@
 #include "default_apps.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <set>
 
 #include "shell_entries.h"
@@ -265,70 +266,83 @@ std::wstring summarize_current_default(const std::vector<std::wstring>& progids,
     return L"Mixed (" + std::to_wstring(distinct) + L" apps)";
 }
 
-std::wstring serialize_assoc_backup(const std::map<std::wstring, std::wstring>& entries)
+std::wstring resolve_effective_progid(const std::wstring& userchoice_latest,
+                                      const std::wstring& userchoice,
+                                      const std::wstring& hkcu_classes,
+                                      const std::wstring& hkcr)
 {
-    std::wstring out = L"[Assoc]\n";
-    for (const auto& kv : entries) {
-        if (kv.first.empty())
-            continue;
-        out += kv.first;
-        out += L'=';
-        std::wstring value = kv.second;
-        for (wchar_t& c : value) {
-            if (c == L'\r' || c == L'\n')
-                c = L' ';
+    if (!userchoice_latest.empty())
+        return userchoice_latest;
+    if (!userchoice.empty())
+        return userchoice;
+    if (!hkcu_classes.empty())
+        return hkcu_classes;
+    return hkcr;
+}
+
+std::wstring encode_uri_component(const std::wstring& value)
+{
+    static const wchar_t kHex[] = L"0123456789ABCDEF";
+    std::wstring out;
+    auto append_byte = [&](uint8_t b) {
+        const bool unreserved = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') ||
+                                (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' ||
+                                b == '~';
+        if (unreserved) {
+            out.push_back(static_cast<wchar_t>(b));
+        } else {
+            out.push_back(L'%');
+            out.push_back(kHex[(b >> 4) & 0xF]);
+            out.push_back(kHex[b & 0xF]);
         }
-        out += value;
-        out += L'\n';
+    };
+    for (size_t i = 0; i < value.size(); ++i) {
+        uint32_t cp = static_cast<uint16_t>(value[i]);
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < value.size()) {
+            const uint32_t lo = static_cast<uint16_t>(value[i + 1]);
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                ++i;
+            }
+        }
+        if (cp < 0x80) {
+            append_byte(static_cast<uint8_t>(cp));
+        } else if (cp < 0x800) {
+            append_byte(static_cast<uint8_t>(0xC0 | (cp >> 6)));
+            append_byte(static_cast<uint8_t>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            append_byte(static_cast<uint8_t>(0xE0 | (cp >> 12)));
+            append_byte(static_cast<uint8_t>(0x80 | ((cp >> 6) & 0x3F)));
+            append_byte(static_cast<uint8_t>(0x80 | (cp & 0x3F)));
+        } else {
+            append_byte(static_cast<uint8_t>(0xF0 | (cp >> 18)));
+            append_byte(static_cast<uint8_t>(0x80 | ((cp >> 12) & 0x3F)));
+            append_byte(static_cast<uint8_t>(0x80 | ((cp >> 6) & 0x3F)));
+            append_byte(static_cast<uint8_t>(0x80 | (cp & 0x3F)));
+        }
     }
     return out;
 }
 
-bool parse_assoc_backup(const std::wstring& text, std::map<std::wstring, std::wstring>& out)
+std::wstring default_apps_settings_uri(const std::wstring& registered_name)
 {
-    out.clear();
-    bool in_assoc = false;
-    bool saw_section = false;
-    size_t pos = 0;
-    while (pos <= text.size()) {
-        size_t end = text.find(L'\n', pos);
-        if (end == std::wstring::npos)
-            end = text.size();
-        std::wstring line = text.substr(pos, end - pos);
-        if (!line.empty() && line.back() == L'\r')
-            line.pop_back();
-        pos = end + 1;
-        while (!line.empty() && (line.front() == L' ' || line.front() == L'\t'))
-            line.erase(line.begin());
-        if (line.empty() || line[0] == L';' || line[0] == L'#')
-            continue;
-        if (line.front() == L'[') {
-            const size_t close = line.find(L']');
-            const std::wstring name = close == std::wstring::npos ? line.substr(1)
-                                                                   : line.substr(1, close - 1);
-            in_assoc = _wcsicmp(name.c_str(), L"Assoc") == 0;
-            if (in_assoc)
-                saw_section = true;
-            continue;
-        }
-        if (!in_assoc)
-            continue;
-        const size_t eq = line.find(L'=');
-        if (eq == std::wstring::npos)
-            continue;
-        std::wstring key = line.substr(0, eq);
-        std::wstring value = line.substr(eq + 1);
-        while (!key.empty() && (key.back() == L' ' || key.back() == L'\t'))
-            key.pop_back();
-        while (!value.empty() && (value.front() == L' ' || value.front() == L'\t'))
-            value.erase(value.begin());
-        while (!value.empty() && (value.back() == L' ' || value.back() == L'\t'))
-            value.pop_back();
-        if (key.empty())
-            continue;
-        out[shell_ascii_lower(key)] = value;
-        if (end == text.size())
-            break;
-    }
-    return saw_section;
+    std::wstring name = registered_name;
+    while (!name.empty() && (name.front() == L' ' || name.front() == L'\t'))
+        name.erase(name.begin());
+    while (!name.empty() && (name.back() == L' ' || name.back() == L'\t'))
+        name.pop_back();
+    if (name.empty())
+        return L"ms-settings:defaultapps";
+    return L"ms-settings:defaultapps?registeredAppUser=" + encode_uri_component(name);
+}
+
+DefaultSettingsPlan plan_default_app_settings(const DefaultAppCandidate& app,
+                                              AppCategory category)
+{
+    DefaultSettingsPlan plan;
+    plan.registered_name = app.registered_name;
+    plan.uri = default_apps_settings_uri(app.registered_name);
+    const AssocApplyPlan assoc_plan = plan_category_apply(app, category);
+    plan.assocs = assoc_plan.assocs;
+    return plan;
 }

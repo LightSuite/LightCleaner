@@ -94,7 +94,6 @@ void MainWindow::integrations_ensure_loaded(bool force_shell, bool force_default
 void MainWindow::integrations_apply_snapshot(DefaultAppsSnapshot snap)
 {
     int_categories_ = std::move(snap.categories);
-    int_has_prev_defaults_ = snap.has_backup;
 }
 
 void MainWindow::integrations_poll()
@@ -186,11 +185,6 @@ void MainWindow::integrations_poll()
             if (done) {
                 result.result = int_apply_shared_->result;
                 result.snapshot = std::move(int_apply_shared_->snapshot);
-                result.summary = std::move(int_apply_shared_->summary);
-                result.restored = int_apply_shared_->restored;
-                result.failed = int_apply_shared_->failed;
-                result.restore = int_apply_shared_->restore;
-                result.restore_ok = int_apply_shared_->restore_ok;
             } else {
                 live = int_apply_shared_->live;
             }
@@ -210,29 +204,21 @@ void MainWindow::integrations_poll()
         } else {
             const int busy_ci = int_busy_category_;
             int_live_shown_.clear();
-            int_restoring_ = false;
             int_defaults_busy_ = false;
             int_busy_category_ = -1;
-            if (result.restore) {
-                int_defaults_status_ = result.summary;
-                int_defaults_status_kind_ = result.restore_ok ? 1 : 2;
-            } else if (busy_ci >= 0 && busy_ci < kAppCategoryCount) {
+            if (busy_ci >= 0 && busy_ci < kAppCategoryCount) {
                 const CategoryApplyResult& res = result.result;
                 std::wstring note;
                 int kind = 2;
-                if (res.ok && res.applied > 0) {
-                    note = L"Applied " + std::to_wstring(res.applied) + L" of " +
-                           std::to_wstring(res.requested) + L".";
-                    kind = 1;
-                } else if (res.applied > 0) {
-                    note = res.error.empty()
-                               ? (L"Applied " + std::to_wstring(res.applied) + L" of " +
-                                  std::to_wstring(res.requested) + L".")
-                               : res.error;
-                    kind = 2;
+                if (res.ok) {
+                    note = res.message.empty()
+                               ? L"Windows Settings opened. Confirm the default app there."
+                               : res.message;
+                    kind = 0; // informational: user confirmation happens in Settings
                 } else {
-                    note = res.error.empty() ? L"Could not change the default app." : res.error;
-                    kind = 2;
+                    note = res.error.empty()
+                               ? L"Could not open Windows Settings. Open Settings > Default apps."
+                               : res.error;
                 }
                 int_cat_note_[busy_ci] = note;
                 int_cat_note_kind_[busy_ci] = kind;
@@ -247,7 +233,7 @@ void MainWindow::integrations_poll()
     }
     if (hwnd_ && !int_shell_shared_ && !int_defaults_shared_ && !int_shell_job_ &&
         !int_apply_shared_ && !int_shell_loading_ && !int_defaults_loading_ &&
-        !int_shell_busy_ && !int_defaults_busy_ && !int_restoring_)
+        !int_shell_busy_ && !int_defaults_busy_)
         KillTimer(hwnd_, 8);
     if (changed || live_changed) {
         if (changed)
@@ -495,7 +481,7 @@ void MainWindow::integrations_restore_shell_backup()
 
 void MainWindow::integrations_open_app_menu(AppCategory category, RECT anchor)
 {
-    if (int_defaults_busy_ || int_restoring_)
+    if (int_defaults_busy_)
         return;
     const CategoryState* st = nullptr;
     if (!category_state_for(int_categories_, category, &st) || !st)
@@ -535,7 +521,7 @@ void MainWindow::integrations_open_app_menu(AppCategory category, RECT anchor)
 
 void MainWindow::integrations_request_apply(AppCategory category, const DefaultAppCandidate& app)
 {
-    if (int_defaults_busy_ || int_restoring_)
+    if (int_defaults_busy_)
         return;
     if (lc_dev_mode()) {
         const int ci = static_cast<int>(category);
@@ -546,13 +532,14 @@ void MainWindow::integrations_request_apply(AppCategory category, const DefaultA
         return;
     }
     const size_t count = category_assocs(category).size();
-    const std::wstring msg = L"Set " + app.name + L" as default for " +
+    const std::wstring msg = L"Open Windows Settings to choose " + app.name + L" as the default for " +
                              default_app_category_name(category) + L" (" +
                              std::to_wstring(count) +
-                             L" file types)?\n\nPrevious defaults are saved so you can restore "
-                             L"them later.";
-    const int r = dialog_message(hwnd_, theme_, dpi_, L"Change default app", msg,
-                                 { L"Set default", L"Cancel" }, -1, 0);
+                             L" file types)?\n\nWindows protects default apps and asks you to "
+                             L"confirm the change in Settings; LightCleaner does not change "
+                             L"default apps directly.";
+    const int r = dialog_message(hwnd_, theme_, dpi_, L"Choose default app in Settings", msg,
+                                 { L"Open Settings", L"Cancel" }, -1, 0);
     if (r != 0)
         return;
     integrations_start_apply(category, app);
@@ -564,7 +551,7 @@ void MainWindow::integrations_start_apply(AppCategory category, const DefaultApp
     int_apply_shared_ = shared;
     int_defaults_busy_ = true;
     int_busy_category_ = static_cast<int>(category);
-    int_cat_note_[static_cast<int>(category)] = L"Applying...";
+    int_cat_note_[static_cast<int>(category)] = L"Opening Windows Settings...";
     int_cat_note_kind_[static_cast<int>(category)] = 0;
     int_defaults_status_.clear();
     int_defaults_status_kind_ = 0;
@@ -578,74 +565,12 @@ void MainWindow::integrations_start_apply(AppCategory category, const DefaultApp
             std::lock_guard<std::mutex> lk(shared->m);
             shared->live = s;
         };
-        CategoryApplyResult res = apply_default_app_category(category, app, report);
+        CategoryApplyResult res = open_default_app_category_settings(category, app, report);
         report(L"Refreshing installed apps...");
         DefaultAppsSnapshot snap = enumerate_default_apps();
         {
             std::lock_guard<std::mutex> lk(shared->m);
             shared->result = std::move(res);
-            shared->snapshot = std::move(snap);
-            shared->restore = false;
-            shared->done = true;
-        }
-        if (hwnd)
-            PostMessageW(hwnd, MainWindow::WM_APP_INT_APPLY, 0, 0);
-    }).detach();
-    relayout();
-    if (hwnd_)
-        InvalidateRect(hwnd_, nullptr, FALSE);
-}
-
-void MainWindow::integrations_restore_defaults()
-{
-    if (int_defaults_busy_ || int_restoring_)
-        return;
-    if (lc_dev_mode()) {
-        int_defaults_status_ = L"Disabled in DEV mode.";
-        int_defaults_status_kind_ = 2;
-        return;
-    }
-    if (!int_has_prev_defaults_) {
-        int_defaults_status_ = L"No previous defaults saved.";
-        int_defaults_status_kind_ = 0;
-        return;
-    }
-    const int r = dialog_message(
-        hwnd_, theme_, dpi_, L"Restore previous defaults",
-        L"Restore the previous default apps saved by LightCleaner?\n\nWindows may keep some "
-        L"types; you can pick them in Settings > Default apps.",
-        { L"Restore", L"Cancel" }, -1, 0);
-    if (r != 0)
-        return;
-    auto shared = std::make_shared<IntegrationsApplyShared>();
-    int_apply_shared_ = shared;
-    int_defaults_busy_ = true;
-    int_restoring_ = true;
-    int_defaults_status_ = L"Restoring previous defaults...";
-    int_defaults_status_kind_ = 0;
-    int_live_shown_.clear();
-    ++int_apply_seq_;
-    if (hwnd_)
-        SetTimer(hwnd_, 8, 120, nullptr);
-    HWND hwnd = hwnd_;
-    std::thread([shared, hwnd]() {
-        auto report = [&](const std::wstring& s) {
-            std::lock_guard<std::mutex> lk(shared->m);
-            shared->live = s;
-        };
-        std::wstring summary;
-        int restored = 0;
-        int failed = 0;
-        const bool ok = restore_previous_defaults(summary, restored, failed, report);
-        report(L"Refreshing installed apps...");
-        DefaultAppsSnapshot snap = enumerate_default_apps();
-        {
-            std::lock_guard<std::mutex> lk(shared->m);
-            shared->restore = true;
-            shared->restore_ok = ok;
-            shared->summary = std::move(summary);
-            shared->restored = restored;
-            shared->failed = failed;
             shared->snapshot = std::move(snap);
             shared->done = true;
         }
@@ -659,7 +584,7 @@ void MainWindow::integrations_restore_defaults()
 
 void MainWindow::integrations_open_settings()
 {
-    if (int_defaults_busy_ || int_restoring_)
+    if (int_defaults_busy_)
         return;
     if (lc_dev_mode()) {
         int_defaults_status_ = L"Disabled in DEV mode.";
@@ -668,8 +593,9 @@ void MainWindow::integrations_open_settings()
     }
     std::wstring err;
     if (open_default_apps_settings(err)) {
-        int_defaults_status_ = L"Opened Windows Settings > Default apps.";
-        int_defaults_status_kind_ = 1;
+        int_defaults_status_ =
+            L"Opened Windows Settings > Default apps. Confirm your default apps there.";
+        int_defaults_status_kind_ = 0;
     } else {
         int_defaults_status_ = err.empty() ? L"Could not open Windows Settings." : err;
         int_defaults_status_kind_ = 2;
@@ -683,7 +609,7 @@ void MainWindow::integrations_wait_for_tests()
     for (int i = 0; i < 3000; ++i) {
         integrations_poll();
         if (!int_shell_loading_ && !int_defaults_loading_ && !int_defaults_busy_ &&
-            !int_restoring_ && !int_shell_busy_ && !int_shell_job_ && !int_apply_shared_)
+            !int_shell_busy_ && !int_shell_job_ && !int_apply_shared_)
             break;
         Sleep(2);
     }
@@ -968,7 +894,7 @@ void MainWindow::paint_integrations_defaults(Canvas& c, RECT area)
                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, nc);
             }
             const bool no_candidates = !st || st->candidates.empty();
-            const bool btn_disabled = int_defaults_busy_ || int_restoring_ || no_candidates;
+            const bool btn_disabled = int_defaults_busy_ || no_candidates;
             paint_btn(c, btn, L"Change \u25BE", ButtonKind::Neutral,
                       rect_contains(btn, mouse_) && !btn_disabled, btn_disabled);
         }
@@ -982,23 +908,19 @@ void MainWindow::paint_integrations_defaults(Canvas& c, RECT area)
                        rect_contains(gutter, mouse_), false, theme_);
     }
 
-    const bool restore_disabled =
-        int_defaults_busy_ || int_restoring_ || !int_has_prev_defaults_;
-    paint_btn(c, lt_.int_btn_restore_defaults, L"Restore previous defaults", ButtonKind::Neutral,
-              rect_contains(lt_.int_btn_restore_defaults, mouse_) && !restore_disabled,
-              restore_disabled);
-    const bool settings_disabled = int_defaults_busy_ || int_restoring_;
+    const bool settings_disabled = int_defaults_busy_;
     paint_btn(c, lt_.int_btn_open_settings, L"Open Windows default apps", ButtonKind::Neutral,
               rect_contains(lt_.int_btn_open_settings, mouse_) && !settings_disabled,
               settings_disabled);
-    if (!int_defaults_status_.empty()) {
-        const int kind = int_defaults_status_kind_;
-        const COLORREF sc = kind == 1 ? theme_.good : (kind == 2 ? theme_.warn : theme_.text2);
-        c.text(fonts_.small_strong, int_defaults_status_,
-               RECT{ lt_.int_btn_open_settings.right + s(12), lt_.int_btn_open_settings.top,
-                     area.right, lt_.int_btn_open_settings.bottom },
-               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, sc);
-    }
+    const std::wstring status = int_defaults_status_.empty()
+                                    ? L"Windows asks you to confirm default apps in Settings."
+                                    : int_defaults_status_;
+    const int kind = int_defaults_status_.empty() ? 0 : int_defaults_status_kind_;
+    const COLORREF sc = kind == 1 ? theme_.good : (kind == 2 ? theme_.warn : theme_.text2);
+    c.text(fonts_.small_strong, status,
+           RECT{ lt_.int_btn_open_settings.right + s(12), lt_.int_btn_open_settings.top,
+                 area.right, lt_.int_btn_open_settings.bottom },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, sc);
 }
 
 bool MainWindow::mouse_integrations_down(POINT pt)
@@ -1084,7 +1006,7 @@ bool MainWindow::mouse_integrations_down(POINT pt)
 
     // Default apps section.
     const RECT cards_view{ lt_.content.left, lt_.int_seg_shell.bottom + s(12), lt_.content.right,
-                           lt_.int_btn_restore_defaults.top - s(12) };
+                           lt_.int_btn_open_settings.top - s(12) };
     const RECT gutter{ lt_.content.right - s(22), cards_view.top, lt_.content.right,
                        cards_view.bottom };
     if (rect_contains(gutter, pt) &&
@@ -1113,13 +1035,8 @@ bool MainWindow::mouse_integrations_down(POINT pt)
         }
         return true;
     }
-    if (rect_contains(lt_.int_btn_restore_defaults, pt)) {
-        if (!int_defaults_busy_ && !int_restoring_ && int_has_prev_defaults_)
-            integrations_restore_defaults();
-        return true;
-    }
     if (rect_contains(lt_.int_btn_open_settings, pt)) {
-        if (!int_defaults_busy_ && !int_restoring_)
+        if (!int_defaults_busy_)
             integrations_open_settings();
         return true;
     }
@@ -1147,7 +1064,7 @@ bool MainWindow::wheel_integrations(int delta, POINT pt)
         return true;
     }
     const RECT cards_view{ lt_.content.left, lt_.int_seg_shell.bottom + s(12), lt_.content.right,
-                           lt_.int_btn_restore_defaults.top - s(12) };
+                           lt_.int_btn_open_settings.top - s(12) };
     if (!rect_contains(cards_view, pt))
         return false;
     const int view_h = std::max(1, static_cast<int>(cards_view.bottom - cards_view.top));

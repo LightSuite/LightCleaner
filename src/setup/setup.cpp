@@ -42,6 +42,8 @@
 #include "theme.h"
 #include "ui_style.h"
 #include "widgets.h"
+#include "../platform/default_apps.h"
+#include "../platform/shell_entries.h"
 
 namespace {
 
@@ -846,6 +848,15 @@ bool delete_own_scheduled_tasks()
 bool uninstall_cleanup(const std::wstring& dir, bool remove_data, bool remove_system, std::wstring& status)
 {
     close_running_app();
+    // Best-effort: restore Integrations-managed per-user backups before
+    // removing data/install files. DEV blocks and legacy assoc backups are
+    // discarded without touching protected UserChoice keys.
+    {
+        int restored = 0;
+        std::wstring restore_error;
+        (void)shell_entries_restore_on_uninstall(restored, restore_error);
+        discard_legacy_assoc_backup();
+    }
     bool files_ok = true;
     auto remove_lnk = [&](const std::wstring& path) {
         if (path.empty())

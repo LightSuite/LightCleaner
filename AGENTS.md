@@ -23,7 +23,8 @@ Known visual gaps (seen in screenshots; some captures were mid-edit: confirm in 
 - `src/platform/`: `util` (identity/DEV), `storage`, `scan`/`fs_clean` (scan/clean, recycle,
   backup), `registry`/`reg_backup`, `process_state`, `task_scheduler`, `system_tasks`,
   `startup`, `uninstall`, `notify`, `shell_integration`, `lightlink`, `tune`, `debloat`,
-  `shell_health`, `shell_entries`, `assoc_hash`, `default_apps`.
+  `shell_health`, `shell_entries`, `default_apps`. (`assoc_hash` removed: never forge
+  UserChoice/UserChoiceLatest hashes.)
 - `src/ui/`: `theme`, `text`, `gfx`, `ui_style.h`, `app_icon`, `tray`, `themed_menu`,
   `widgets`, `dialogs`, `main_window`, and page views (`clean_view`, `optimize_view`,
   `debloat_view`, `schedule_view`, `startup_view`, `uninstall_view`, `integrations_view`,
@@ -107,6 +108,16 @@ Known visual gaps (seen in screenshots; some captures were mid-edit: confirm in 
   failure; missing services/tasks/packages are skipped, never created. No op pair may overlap
   with Optimize (ownership test); never touch Defender, Windows Update, UAC/BitLocker/VBS,
   firewall, visuals/previews or edition spoofing. All mutations are blocked in DEV.
+- Integrations: default-app enumeration is read-only (`UserChoiceLatest` -> `UserChoice` ->
+  `HKCU\Software\Classes` -> `HKCR`); "Change" opens documented `ms-settings:defaultapps`
+  (with `registeredAppUser` when known, generic fallback otherwise) and Windows asks the
+  user to confirm. Never write or forge `UserChoice`/`UserChoiceLatest` hashes or restore
+  programmatic associations. Shell menu toggles stay HKCU-only with `shell-backup.ini`
+  snapshot/restore and one non-blocking `SHChangeNotify` (`SHCNF_FLUSH` forbidden); uninstall
+  restores the shell backup best-effort and discards legacy `assoc-backup.ini`.
+- Explorer restart (`shell_restart_explorer` / cache rebuild): graceful `WM_CLOSE` to
+  `Shell_TrayWnd` first, wait, `TerminateProcess` only as fallback after the wait; always
+  attempt relaunch and report start failures clearly; never runs in DEV.
 - Version: single source `src\app_version.h`; bump also `src\app.manifest` to `X.Y.Z.0`;
   release tags `v<version>`. Setup/uninstaller is the same binary as the app (mode selected
   by filename/args), so `LightCleanerSetup.exe` is a copy of `LightCleaner.exe` with no

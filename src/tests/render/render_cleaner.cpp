@@ -136,9 +136,7 @@ void clipboard_set_text(const std::wstring& text);
 #define shell_backup_save_if_missing fake_shell_backup_save_if_missing
 #define shell_entries_restore_backup fake_shell_entries_restore_backup
 #define enumerate_default_apps fake_enumerate_default_apps
-#define apply_default_app_category fake_apply_default_app_category
-#define restore_previous_defaults fake_restore_previous_defaults
-#define has_previous_defaults fake_has_previous_defaults
+#define open_default_app_category_settings fake_open_default_app_category_settings
 #define open_default_apps_settings fake_open_default_apps_settings
 #define show_themed_menu fake_show_themed_menu
 
@@ -212,13 +210,10 @@ void clipboard_set_text(const std::wstring& text);
 #undef shell_backup_save_if_missing
 #undef shell_entries_restore_backup
 #undef enumerate_default_apps
-#undef apply_default_app_category
-#undef restore_previous_defaults
-#undef has_previous_defaults
+#undef open_default_app_category_settings
 #undef open_default_apps_settings
 #undef show_themed_menu
 
-#include "../../platform/assoc_hash.h"
 #include <algorithm>
 #include <condition_variable>
 #include <cstdint>
@@ -342,15 +337,12 @@ struct UxFakes {
     bool shell_backup = false;
     std::map<std::wstring, bool> shell_backup_states;
     std::vector<CategoryState> default_categories;
-    bool default_has_backup = false;
     int default_enum_calls = 0;
-    int apply_batch_calls = 0;
-    int apply_batch_notifies = 0;
-    std::vector<assoc_hash::DefaultRequest> apply_batch_requests;
+    int open_category_calls = 0;
+    std::wstring last_settings_uri;
+    std::wstring last_settings_app;
     bool apply_fail = false;
     std::wstring apply_error;
-    int restore_calls = 0;
-    std::wstring restore_summary;
     int open_settings_calls = 0;
     int menu_answer = 0;
     int menu_calls = 0;
@@ -969,75 +961,37 @@ DefaultAppsSnapshot fake_enumerate_default_apps()
     ++g_fx.default_enum_calls;
     DefaultAppsSnapshot s;
     s.categories = g_fx.default_categories;
-    s.has_backup = g_fx.default_has_backup;
     return s;
 }
-CategoryApplyResult fake_apply_default_app_category(AppCategory cat,
-                                                    const DefaultAppCandidate& app,
-                                                    const DefaultAppProgress& progress)
+CategoryApplyResult fake_open_default_app_category_settings(AppCategory cat,
+                                                            const DefaultAppCandidate& app,
+                                                            const DefaultAppProgress& progress)
 {
     if (progress)
-        progress(L"Applying fake associations...");
+        progress(L"Opening Windows Settings...");
     CategoryApplyResult res;
-    const AssocApplyPlan plan = plan_category_apply(app, cat);
-    ++g_fx.apply_batch_calls;
-    ++g_fx.apply_batch_notifies; // the fake batch emits one notify
-    for (size_t i = 0; i < plan.assocs.size(); ++i) {
-        assoc_hash::DefaultRequest r;
-        r.ext = plan.assocs[i];
-        r.progid = plan.progids[i];
-        r.enable = true;
-        r.is_url = plan.is_url[i];
-        g_fx.apply_batch_requests.push_back(r);
-    }
+    const DefaultSettingsPlan plan = plan_default_app_settings(app, cat);
+    ++g_fx.open_category_calls;
+    g_fx.last_settings_uri = plan.uri;
+    g_fx.last_settings_app = app.name;
     res.requested = static_cast<int>(plan.assocs.size());
+    res.app_name = app.name;
     if (g_fx.apply_fail) {
-        res.failed = res.requested;
-        res.failed_assocs = plan.assocs;
         res.error = g_fx.apply_error.empty()
-                        ? L"Applied 0 of " + std::to_wstring(res.requested) +
-                              L". Windows kept the previous defaults; pick them in Settings > "
-                              L"Default apps."
+                        ? L"Could not open Windows Settings. Open Settings > Default apps."
                         : g_fx.apply_error;
         return res;
     }
-    res.applied = res.requested;
     res.ok = res.requested > 0;
-    for (CategoryState& st : g_fx.default_categories) {
-        if (st.category == cat) {
-            st.current_progid = app.progid;
-            st.current_app = app.name;
-            st.mixed = false;
-            st.mixed_count = 1;
-        }
-    }
-    g_fx.default_has_backup = true;
+    res.uri = plan.uri;
+    res.message = L"Windows Settings opened. Choose " + app.name +
+                  L" there to confirm; Windows protects default apps.";
     return res;
 }
-bool fake_restore_previous_defaults(std::wstring& summary, int& restored, int& failed,
-                                    const DefaultAppProgress& progress)
-{
-    if (progress)
-        progress(L"Restoring previous defaults...");
-    ++g_fx.restore_calls;
-    restored = 4;
-    failed = 0;
-    summary = g_fx.restore_summary.empty() ? L"Restored 4 previous default(s)." : g_fx.restore_summary;
-    g_fx.default_has_backup = false;
-    for (CategoryState& st : g_fx.default_categories) {
-        if (st.category == AppCategory::Browser) {
-            st.current_progid = L"MSEdgeHTM";
-            st.current_app = L"Microsoft Edge";
-            st.mixed = false;
-            st.mixed_count = 1;
-        }
-    }
-    return true;
-}
-bool fake_has_previous_defaults() { return g_fx.default_has_backup; }
 bool fake_open_default_apps_settings(std::wstring& error)
 {
     ++g_fx.open_settings_calls;
+    g_fx.last_settings_uri = default_apps_settings_uri(L"");
     (void)error;
     return true;
 }
@@ -1519,6 +1473,8 @@ void seed_integrations_fakes()
         L"ChromeHTML",
         { { L"http", L"ChromeHTML" }, { L"https", L"ChromeHTML" },
           { L".html", L"ChromeHTML" }, { L".htm", L"ChromeHTML" } });
+    edge.registered_name = L"MSEdge";
+    chrome.registered_name = L"Chrome";
     DefaultAppCandidate firefox = make_default_app(
         L"Mozilla Firefox", L"C:\\Program Files\\Mozilla Firefox\\firefox.exe", L"FirefoxHTML",
         { { L"http", L"FirefoxHTML" }, { L"https", L"FirefoxHTML" },
@@ -1622,7 +1578,6 @@ void seed_integrations_fakes()
         make_category_state(AppCategory::Text, L"txtfile", L"Notepad", false, 1,
                             { notepad, npp, vscode }),
     };
-    g_fx.default_has_backup = true;
 }
 
 void apply_main_case(RenderWindow& ctx, const wchar_t* screen, const wchar_t* name)
@@ -1891,19 +1846,16 @@ void apply_main_case(RenderWindow& ctx, const wchar_t* screen, const wchar_t* na
         seed_integrations_fakes();
         w.int_section_ = 1;
         w.int_categories_ = g_fx.default_categories;
-        w.int_has_prev_defaults_ = true;
         if (wcscmp(name, L"empty") == 0) {
             w.int_categories_.clear();
-            w.int_has_prev_defaults_ = false;
         } else if (wcscmp(name, L"busy") == 0) {
             w.int_defaults_busy_ = true;
             w.int_busy_category_ = 0;
-            w.int_cat_note_[0] = L"Applying...";
+            w.int_cat_note_[0] = L"Opening Windows Settings...";
             w.int_cat_note_kind_[0] = 0;
         } else if (wcscmp(name, L"failed") == 0) {
             w.int_cat_note_[5] =
-                L"Applied 4 of 5. Windows kept the previous default for 1 type(s); pick them in "
-                L"Settings > Default apps.";
+                L"Could not open Windows Settings. Open Settings > Default apps.";
             w.int_cat_note_kind_[5] = 2;
             w.int_defaults_status_ = w.int_cat_note_[5];
             w.int_defaults_status_kind_ = 2;
@@ -2417,15 +2369,12 @@ static void ux_reset_fakes()
     g_fx.shell_backup = false;
     g_fx.shell_backup_states.clear();
     g_fx.default_categories.clear();
-    g_fx.default_has_backup = false;
     g_fx.default_enum_calls = 0;
-    g_fx.apply_batch_calls = 0;
-    g_fx.apply_batch_notifies = 0;
-    g_fx.apply_batch_requests.clear();
+    g_fx.open_category_calls = 0;
+    g_fx.last_settings_uri.clear();
+    g_fx.last_settings_app.clear();
     g_fx.apply_fail = false;
     g_fx.apply_error.clear();
-    g_fx.restore_calls = 0;
-    g_fx.restore_summary.clear();
     g_fx.open_settings_calls = 0;
     g_fx.menu_answer = 0;
     g_fx.menu_calls = 0;
@@ -2521,9 +2470,7 @@ static void ux_reset_window_state(UxCtx& ux)
     w.int_defaults_loading_ = false;
     w.int_defaults_loaded_ = false;
     w.int_defaults_busy_ = false;
-    w.int_restoring_ = false;
     w.int_busy_category_ = -1;
-    w.int_has_prev_defaults_ = false;
     w.int_defaults_status_.clear();
     w.int_defaults_status_kind_ = 0;
     for (int i = 0; i < kAppCategoryCount; ++i) {
@@ -4128,8 +4075,9 @@ static bool ux_flow_integrations(UxCtx& ux)
              std::string("default=") + (default_win_ok ? "1" : "0") +
                  " restore=" + (restore_shell_ok ? "1" : "0"));
 
-    // 3. Default apps: pick Chrome from the Browser card menu, confirm, apply
-    // through one batch with 4 association requests and one notify.
+    // 3. Default apps: pick Chrome from the Browser card menu, confirm, open
+    // Windows Settings for Chrome (per-app registered URI). No association is
+    // changed programmatically and the current default stays Edge.
     ux_click(w, w.lt_.int_seg_defaults);
     const bool section_ok = w.int_section_ == 1;
     g_fx.menu_answer = 101; // second candidate = Google Chrome
@@ -4140,48 +4088,32 @@ static bool ux_flow_integrations(UxCtx& ux)
     const bool menu_ok = g_fx.menu_calls == 1 && g_fx.last_menu.size() >= 3 &&
                          g_fx.last_menu[1].text.find(L"Google Chrome") != std::wstring::npos;
     const bool confirm_ok =
-        !g_fx.dialogs.empty() && g_fx.dialogs.back().title == L"Change default app" &&
+        !g_fx.dialogs.empty() && g_fx.dialogs.back().title == L"Choose default app in Settings" &&
         g_fx.dialogs.back().message.find(L"Google Chrome") != std::wstring::npos &&
         g_fx.dialogs.back().message.find(L"Browser") != std::wstring::npos &&
-        g_fx.dialogs.back().message.find(L"4 file types") != std::wstring::npos;
-    bool batch_ok = g_fx.apply_batch_calls == 1 && g_fx.apply_batch_requests.size() == 4 &&
-                    g_fx.apply_batch_notifies == 1;
-    if (batch_ok) {
-        batch_ok = g_fx.apply_batch_requests[0].ext == L"http" &&
-                   g_fx.apply_batch_requests[0].is_url &&
-                   g_fx.apply_batch_requests[2].ext == L".html" &&
-                   !g_fx.apply_batch_requests[2].is_url;
-    }
-    bool note_ok = false;
+        g_fx.dialogs.back().message.find(L"4 file types") != std::wstring::npos &&
+        g_fx.dialogs.back().message.find(L"Settings") != std::wstring::npos;
+    const bool open_uri_ok =
+        g_fx.open_category_calls == 1 &&
+        g_fx.last_settings_uri == L"ms-settings:defaultapps?registeredAppUser=Chrome";
+    bool note_ok = w.int_cat_note_[0].find(L"Settings") != std::wstring::npos &&
+                   w.int_cat_note_[0].find(L"confirm") != std::wstring::npos;
     for (const CategoryState& st : w.int_categories_) {
         if (st.category == AppCategory::Browser)
-            note_ok = st.current_app == L"Google Chrome";
+            note_ok = note_ok && st.current_app == L"Microsoft Edge";
     }
-    note_ok = note_ok && w.int_cat_note_[0].find(L"Applied 4 of 4") != std::wstring::npos;
-    ux_check(ux, flow, n, "apply-default-app",
-             section_ok && menu_ok && confirm_ok && batch_ok && note_ok,
-             std::string("batch=") + std::to_string(g_fx.apply_batch_calls) +
-                 " reqs=" + std::to_string(g_fx.apply_batch_requests.size()) +
-                 " notifies=" + std::to_string(g_fx.apply_batch_notifies));
+    ux_check(ux, flow, n, "open-default-app-settings",
+             section_ok && menu_ok && confirm_ok && open_uri_ok && note_ok,
+             std::string("category_calls=") + std::to_string(g_fx.open_category_calls) +
+                 " note=" + (note_ok ? "1" : "0"));
 
-    // 4. Restore previous defaults (confirm -> worker -> refresh) and the
-    // explicit Windows Settings fallback button.
-    g_fx.dialog_answers = { 0 };
-    ux_click(w, w.lt_.int_btn_restore_defaults);
-    w.integrations_wait_for_tests();
-    w.relayout();
-    bool restore_ok = g_fx.restore_calls == 1 && !w.int_has_prev_defaults_ &&
-                      w.int_defaults_status_.find(L"Restored") != std::wstring::npos;
-    for (const CategoryState& st : w.int_categories_) {
-        if (st.category == AppCategory::Browser)
-            restore_ok = restore_ok && st.current_app == L"Microsoft Edge";
-    }
+    // 4. Generic Windows Settings button; no Restore previous defaults button.
     ux_click(w, w.lt_.int_btn_open_settings);
-    const bool open_ok = g_fx.open_settings_calls == 1;
-    ux_check(ux, flow, n, "restore-previous-and-settings",
-             restore_ok && open_ok,
-             std::string("restore_calls=") + std::to_string(g_fx.restore_calls) +
-                 " open=" + std::to_string(g_fx.open_settings_calls));
+    const bool open_ok = g_fx.open_settings_calls == 1 &&
+                         g_fx.last_settings_uri == L"ms-settings:defaultapps" &&
+                         w.int_defaults_status_.find(L"Settings") != std::wstring::npos;
+    ux_check(ux, flow, n, "open-default-apps-settings", open_ok,
+             std::string("open=") + std::to_string(g_fx.open_settings_calls));
     return true;
 }
 

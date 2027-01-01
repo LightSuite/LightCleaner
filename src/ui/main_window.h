@@ -81,11 +81,6 @@ struct IntegrationsApplyShared {
     DefaultAppsSnapshot snapshot;
     bool done = false;
     std::wstring live; // latest live progress while busy
-    std::wstring summary; // restore summary
-    int restored = 0;
-    int failed = 0;
-    bool restore = false;
-    bool restore_ok = false;
 };
 
 struct IntegrationsShellJobShared {
@@ -257,7 +252,6 @@ public:
         std::vector<RECT> int_entry_switch{}; // flattened visible entry rows
         int int_shell_content_h = 0;
         RECT int_defaults_scroll{};
-        RECT int_btn_restore_defaults{};
         RECT int_btn_open_settings{};
         std::vector<RECT> int_cat_card{};   // indexed by category
         std::vector<RECT> int_cat_change{}; // indexed by category
@@ -528,7 +522,6 @@ public:
     void integrations_open_app_menu(AppCategory category, RECT anchor);
     void integrations_request_apply(AppCategory category, const DefaultAppCandidate& app);
     void integrations_start_apply(AppCategory category, const DefaultAppCandidate& app);
-    void integrations_restore_defaults();
     void integrations_open_settings();
     void integrations_apply_snapshot(DefaultAppsSnapshot snap);
     void paint_toggle(Canvas& c, RECT r, int state, bool hovered, bool pressed, bool disabled);
@@ -787,9 +780,7 @@ public:
     bool int_defaults_loading_ = false;
     bool int_defaults_loaded_ = false;
     bool int_defaults_busy_ = false;
-    bool int_restoring_ = false;
     int int_busy_category_ = -1;
-    bool int_has_prev_defaults_ = false;
     std::wstring int_defaults_status_;
     std::wstring int_live_shown_;
     int int_defaults_status_kind_ = 0;
