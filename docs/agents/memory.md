@@ -1,5 +1,7 @@
 # Agent Memory - LightCleaner
 
+2027-01-02 | Defender false-positive fix (Sabsik.EN.A!ml on v1.9.8 setup) | Removed idle RAM trim timer/timer-10 handler/`trim_idle_memory` + activity ticks, all `_heapmin` calls (app_model, clean_view, main_window), and Boost's `release_working_sets` (`SetProcessWorkingSetSize` over other processes) with its fake/field; updated Boost copy to stop claiming memory release. `TEST_OK 4740`, `BUILD_OK`; new app/setup scanned clean locally with MpCmdRun and banned API strings absent. | pending
+
 2027-01-02 | Release v1.9.8 | Version bump 1.9.7→1.9.8 (header/manifest 1.9.8.0); includes captured-popup cursor fix, RAM retention quick wins + idle RAM trim + rule DB compaction, Boost & clean rename/layout stability and optional Game boost module (9 persisted tweaks via Optimize tune engine); TEST_OK 4740, BUILD_OK, boost flows 6/0, boost renders 4/0; GitHub release v1.9.8 | pending
 
 2027-01-02 | Idle RAM trim + rule DB compaction | Idle timer 10 (5s tick) compacts heap and trims process working set after 15s without mouse/key activity while visible or 3s hidden/minimized, max once per 30s, paused while scanning/cleaning; rule DB shrinks vector/string parser slack after load/reload; DEV measured WS 38MB -> 0.4MB idle (PVT private commit 21.1MB unchanged, dominated by bundled Winapp2 rule DB); TEST_OK 4740, BUILD_OK, ui-lint 0; lazy Winapp2 rules/interning left as future bigger private-byte win | pending

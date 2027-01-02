@@ -337,7 +337,6 @@ public:
     void on_key_down(UINT vk);
     void on_char(wchar_t ch);
     void on_timer(UINT_PTR id);
-    void trim_idle_memory();
     void on_tray_event();
     void show_tray_menu(POINT screen_pt);
     void show_tray_context_menu(POINT screen_pt);
@@ -609,8 +608,6 @@ public:
     mutable bool boost_bytes_valid_ = false;
     mutable unsigned long long boost_bytes_cache_ = 0;
     ULONGLONG link_boost_temp_tick_ = 0; // last boost-temp recompute (GetTickCount64)
-    ULONGLONG last_activity_tick_ = 0;   // last mouse/key/tray interaction
-    ULONGLONG last_trim_tick_ = 0;       // last idle working-set trim
     POINT last_hover_pt_{ -1, -1 };
     ULONGLONG last_hover_paint_ms_ = 0;
     bool hover_pending_ = false;

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <malloc.h>
 
 #include "app_version.h"
 #include "core/session_guard.h"
@@ -153,7 +152,6 @@ bool AppModel::load(std::wstring& error)
         settings.autostart = startup_self_is_enabled(exe);
     }
     ensure_valid_selection();
-    _heapmin();
     return true;
 }
 
@@ -177,7 +175,6 @@ void AppModel::reload_rules()
     compact_rule_db(rules);
     meta.warnings.shrink_to_fit();
     ensure_valid_selection();
-    _heapmin();
 }
 
 std::vector<AppGroup> AppModel::standard_groups() const

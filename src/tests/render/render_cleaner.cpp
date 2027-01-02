@@ -82,7 +82,6 @@ void clipboard_set_text(const std::wstring& text);
 #define is_user_elevated fake_is_user_elevated
 #define running_process_exe_names fake_running_process_exe_names
 #define close_running_processes fake_close_running_processes
-#define release_working_sets fake_release_working_sets
 #define logs_dir fake_logs_dir
 #define make_backup_dir fake_make_backup_dir
 #define prune_logs fake_prune_logs
@@ -156,7 +155,6 @@ void clipboard_set_text(const std::wstring& text);
 #undef is_user_elevated
 #undef running_process_exe_names
 #undef close_running_processes
-#undef release_working_sets
 #undef logs_dir
 #undef make_backup_dir
 #undef prune_logs
@@ -254,7 +252,6 @@ struct UxFakes {
     std::wstring last_prompt_initial;
     std::unordered_set<std::wstring> running_processes;
     std::vector<std::wstring> closed_processes;
-    int trimmed_sets = 0;
     // storage / shell
     bool write_ok = true;
     std::vector<std::wstring> written_paths;
@@ -412,12 +409,6 @@ void fake_close_running_processes(const std::vector<std::wstring>& exe_names, in
     for (const std::wstring& e : exe_names)
         g_fx.closed_processes.push_back(e);
 }
-int fake_release_working_sets()
-{
-    ++g_fx.trimmed_sets;
-    return 1;
-}
-
 std::wstring fake_logs_dir() { return L"C:\\FakeUsers\\Tester\\AppData\\Roaming\\LightCleaner\\logs"; }
 std::wstring fake_make_backup_dir(int keep_days)
 {
@@ -2293,7 +2284,6 @@ static void ux_reset_fakes()
     g_fx.last_prompt_initial.clear();
     g_fx.running_processes.clear();
     g_fx.closed_processes.clear();
-    g_fx.trimmed_sets = 0;
     g_fx.write_ok = true;
     g_fx.written_paths.clear();
     g_fx.saves = 0;

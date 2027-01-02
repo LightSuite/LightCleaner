@@ -5,7 +5,6 @@
 #include <cstring>
 #include <cwchar>
 #include <functional>
-#include <malloc.h>
 #include <thread>
 
 #include <windowsx.h>
@@ -723,14 +722,6 @@ void MainWindow::request_auto_clean(const std::wstring& profile)
     (void)profile;
 }
 
-void MainWindow::trim_idle_memory()
-{
-    _heapmin();
-    HeapCompact(GetProcessHeap(), 0);
-    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
-    last_trim_tick_ = GetTickCount64();
-}
-
 LRESULT CALLBACK MainWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
     MainWindow* self = reinterpret_cast<MainWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -748,21 +739,6 @@ LRESULT CALLBACK MainWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM
 
 LRESULT MainWindow::handle_message(UINT msg, WPARAM wparam, LPARAM lparam)
 {
-    switch (msg) {
-    case WM_MOUSEMOVE:
-    case WM_LBUTTONDOWN:
-    case WM_LBUTTONUP:
-    case WM_RBUTTONDOWN:
-    case WM_RBUTTONUP:
-    case WM_MOUSEWHEEL:
-    case WM_KEYDOWN:
-    case WM_CHAR:
-    case WM_TRAYICON:
-        last_activity_tick_ = GetTickCount64();
-        break;
-    default:
-        break;
-    }
     switch (msg) {
     case WM_CREATE:
         return on_create(reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd_, GWLP_HINSTANCE))) ? 0 : -1;
@@ -1023,9 +999,6 @@ bool MainWindow::on_create(HINSTANCE instance)
     SetTimer(hwnd_, 1, 530, nullptr);
     caret_blink_ms_ = caret_blink_ms();
     SetTimer(hwnd_, 7, caret_blink_ms_, nullptr);
-    last_activity_tick_ = GetTickCount64();
-    last_trim_tick_ = 0;
-    SetTimer(hwnd_, 10, 5000, nullptr);
     created_ = true;
     return true;
 }
@@ -1045,7 +1018,6 @@ void MainWindow::on_destroy()
     KillTimer(hwnd_, 6);
     KillTimer(hwnd_, 7);
     KillTimer(hwnd_, 8);
-    KillTimer(hwnd_, 10);
     if (tray_added_) {
         tray_.remove();
         tray_added_ = false;
@@ -1935,8 +1907,6 @@ void MainWindow::release_page_caches(int leaving_page, int entering_page)
     default:
         break;
     }
-    if (leaving_page != PageClean && leaving_page != PageBoost)
-        _heapmin();
 }
 
 void MainWindow::rebuild_clean_lists()
@@ -2292,17 +2262,6 @@ void MainWindow::on_timer(UINT_PTR id)
             last_hover_paint_ms_ = GetTickCount64();
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
-    } else if (id == 10) {
-        // Idle footprint: once scanning/cleaning is done and the user has not
-        // interacted for a while (or the window is hidden/minimized), compact
-        // the heap and trim the working set. The page is paged back on demand.
-        const ULONGLONG now = GetTickCount64();
-        const bool hidden = !hwnd_ || !IsWindowVisible(hwnd_) || IsIconic(hwnd_);
-        const ULONGLONG quiet_ms = hidden ? 3000ULL : 15000ULL;
-        const ULONGLONG idle_ms = now - last_activity_tick_;
-        const bool busy = scanning_ || cleaning_ || clean_shared_ != nullptr;
-        if (!busy && idle_ms >= quiet_ms && now - last_trim_tick_ >= 30000ULL)
-            trim_idle_memory();
     }
 }
 

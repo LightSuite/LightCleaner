@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
-#include <malloc.h>
 #include <map>
 #include <thread>
 
@@ -975,7 +974,6 @@ void MainWindow::finish_clean()
     const bool was_boost = active_mode_ == L"boost";
     show_last_report_ = !was_boost;
     if (was_boost && !lc_dev_mode()) {
-        release_working_sets();
         const int mem_after = memory_usage_percent();
         boost_status_ = format_bytes(last_report_.bytes) + L" freed  \u00B7  memory " +
                         std::to_wstring(boost_mem_before_) + L"% \u2192 " +
@@ -988,7 +986,6 @@ void MainWindow::finish_clean()
     // Scanned items are gone now; release the scan caches and force a fresh
     // analysis before the next clean.
     release_scan_caches();
-    _heapmin();
     global_level_dirty_ = true; group_levels_dirty_ = true;
     boost_bytes_valid_ = false;
     if (was_boost)
@@ -1238,7 +1235,7 @@ void MainWindow::paint_boost(Canvas& c)
     c.text(fonts_.title, L"PC boost & clean", RECT{ x0, y, x1, y + s(28) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
     y += s(28) + s(2);
-    c.text(fonts_.small, L"Cleans Safe temporary files, releases memory and trims background working sets.",
+    c.text(fonts_.small, L"Cleans Safe temporary files.",
            RECT{ x0, y, x1, y + s(20) }, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
            theme_.text2);
     y += s(20) + s(16);
@@ -1273,7 +1270,7 @@ void MainWindow::paint_boost(Canvas& c)
     const std::wstring hint = !boost_status_.empty()
                                   ? boost_status_
                                   : (scanning_boost ? L"Scanning temporary files..."
-                                                    : L"Cleans Safe temporary files and releases memory.");
+                                                    : L"Cleans Safe temporary files.");
     c.text(fonts_.small, hint, RECT{ x0, divider_y - s(8) - s(20), x1, divider_y - s(8) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
            !boost_status_.empty() ? theme_.accent : theme_.text2);

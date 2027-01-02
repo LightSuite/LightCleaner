@@ -21,7 +21,5 @@ std::unordered_set<std::wstring> running_process_exe_names();
 // Closes running processes by exe name (graceful WM_CLOSE, then terminate if
 // still alive after wait_ms). Used only by the explicit manual pre-clean prompt.
 void close_running_processes(const std::vector<std::wstring>& exe_names, int wait_ms = 1800);
-// Physical memory load percentage (0..100) and a best-effort trim of user
-// process working sets (SetProcessWorkingSetSize(-1,-1)); returns trimmed count.
+// Physical memory load percentage (0..100).
 int memory_usage_percent();
-int release_working_sets();
