@@ -31,6 +31,16 @@ struct AppSettings {
     bool suppress_alerts = false; // skip confirmation/alert popups for rule & level changes
     bool expert_mode = false; // false = Standard (app levels), true = Expert (all rules)
     bool shortcuts_prompted = false; // first-run shortcut offer shown/answered
+    // Optional Game boost selection on the Boost page (persisted per item).
+    bool game_boost_game_mode = true;
+    bool game_boost_game_dvr = true;
+    bool game_boost_mmcss = true;
+    bool game_boost_mouse = true;
+    bool game_boost_hags = false;
+    bool game_boost_power = true;
+    bool game_boost_multimedia = true;
+    bool game_boost_priority = true;
+    bool game_boost_background = false;
     int log_keep_days = 30;
     int last_page = 0;
     int nav_version = 1; // 2 = Boost, 3 = Optimize, 4 = Debloat, 5 = Integrations inserted

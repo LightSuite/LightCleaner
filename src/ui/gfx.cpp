@@ -86,12 +86,18 @@ struct Surface {
 
     bool prepare(HDC reference, int w, int h)
     {
-        // Grow-only surface: small dirty-rect repaints reuse the existing DIB
-        // and DirectWrite render target instead of recreating them each paint.
+        // Reuse the existing DIB/render target for small dirty-rect repaints,
+        // but release it when the requested surface shrank drastically so a
+        // maximized window does not retain its full-size buffer forever.
         if (dc && width >= w && height >= h) {
-            if (!target && pixels)
-                target = text_create_render_target(dc, width, height);
-            return true;
+            const bool oversized = static_cast<long long>(w) * 2 < width ||
+                                   static_cast<long long>(h) * 2 < height;
+            if (!oversized) {
+                if (!target && pixels)
+                    target = text_create_render_target(dc, width, height);
+                return true;
+            }
+            return create(reference, w, h);
         }
         return create(reference, std::max(w, width), std::max(h, height));
     }

@@ -168,6 +168,11 @@ public:
         // boost
         RECT boost_card{};
         RECT boost_btn{};
+        RECT boost_game_card{};
+        RECT boost_game_row[9]{};
+        RECT boost_game_check[9]{};
+        RECT boost_btn_game{};
+        RECT boost_btn_all{};
         // optimize
         RECT opt_card{};
         RECT opt_scroll{};
@@ -332,6 +337,7 @@ public:
     void on_key_down(UINT vk);
     void on_char(wchar_t ch);
     void on_timer(UINT_PTR id);
+    void trim_idle_memory();
     void on_tray_event();
     void show_tray_menu(POINT screen_pt);
     void show_tray_context_menu(POINT screen_pt);
@@ -422,6 +428,7 @@ public:
     // ---- boost page (clean_view.cpp)
     void paint_boost(Canvas& c);
     bool mouse_boost_down(POINT pt);
+    int apply_game_boost();
     std::vector<size_t> safe_boost_rules() const;
     bool safe_boost_scan_ready() const;
     unsigned long long safe_boost_bytes() const;
@@ -602,6 +609,8 @@ public:
     mutable bool boost_bytes_valid_ = false;
     mutable unsigned long long boost_bytes_cache_ = 0;
     ULONGLONG link_boost_temp_tick_ = 0; // last boost-temp recompute (GetTickCount64)
+    ULONGLONG last_activity_tick_ = 0;   // last mouse/key/tray interaction
+    ULONGLONG last_trim_tick_ = 0;       // last idle working-set trim
     POINT last_hover_pt_{ -1, -1 };
     ULONGLONG last_hover_paint_ms_ = 0;
     bool hover_pending_ = false;
@@ -685,6 +694,7 @@ public:
     std::wstring last_log_path_;
     bool show_last_report_ = false;
     std::wstring boost_status_;
+    std::wstring boost_game_status_;
     int boost_mem_before_ = 0;
 
     // optimize page state

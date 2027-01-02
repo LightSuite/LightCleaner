@@ -36,3 +36,8 @@ void text_draw(IDWriteBitmapRenderTarget* target, HDC canvas_dc, int canvas_widt
                int canvas_height, const UiFont& font, const std::wstring& value,
                const RECT& rect, UINT format, COLORREF color, const RECT* clip = nullptr);
 SIZE text_measure(const UiFont& font, const std::wstring& value);
+// Measures without touching the shared measure cache (intermediate ellipsis
+// candidates must not pollute it).
+SIZE text_measure_uncached(const UiFont& font, const std::wstring& value);
+// Drops cached measurements/layouts (page leave, DPI or theme change).
+void clear_text_caches();

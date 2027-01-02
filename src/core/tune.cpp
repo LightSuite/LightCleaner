@@ -34,6 +34,8 @@ const wchar_t kGraphicsKey[] = L"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Graph
 const wchar_t kGameConfigKey[] = L"HKCU\\System\\GameConfigStore";
 const wchar_t kGameDvrKey[] = L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR";
 const wchar_t kGameDvrPolicyKey[] = L"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR";
+const wchar_t kGameBarKey[] = L"HKCU\\Software\\Microsoft\\GameBar";
+const wchar_t kMouseKey[] = L"HKCU\\Control Panel\\Mouse";
 const wchar_t kBackgroundKey[] =
     L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications";
 const wchar_t kSearchPrefsKey[] = L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search";
@@ -413,6 +415,33 @@ const std::vector<TuneTweak>& tune_catalog()
             { { kExplorerSerialize, L"StartupDelayInMSec", tune_dword(0), tune_dword(10000) } },
         },
         {
+            L"gaming.game_mode",
+            TuneCategory::Gaming,
+            L"Enable Game Mode",
+            L"Turn on Windows Game Mode (AutoGameModeEnabled, AllowAutoGameMode) so Windows prioritizes the active game and holds update/restart interruptions while playing.",
+            false,
+            false,
+            false,
+            {
+                { kGameBarKey, L"AutoGameModeEnabled", tune_dword(1), tune_dword(1) },
+                { kGameBarKey, L"AllowAutoGameMode", tune_dword(1), tune_dword(1) },
+            },
+        },
+        {
+            L"gaming.mouse_acceleration",
+            TuneCategory::Gaming,
+            L"Disable mouse acceleration",
+            L"Turn off Enhance pointer precision (MouseSpeed, MouseThreshold1/2 = 0) so mouse movement stays 1:1 in games.",
+            false,
+            false,
+            false,
+            {
+                { kMouseKey, L"MouseSpeed", tune_string(L"0"), tune_string(L"1") },
+                { kMouseKey, L"MouseThreshold1", tune_string(L"0"), tune_string(L"6") },
+                { kMouseKey, L"MouseThreshold2", tune_string(L"0"), tune_string(L"10") },
+            },
+        },
+        {
             L"gaming.mmcss_games",
             TuneCategory::Gaming,
             L"Prioritize games in MMCSS",
@@ -577,6 +606,27 @@ std::vector<const TuneTweak*> tune_standard_preset()
     for (const TuneTweak& t : tune_catalog()) {
         if (!t.ops.empty())
             out.push_back(&t);
+    }
+    return out;
+}
+
+std::vector<const TuneTweak*> game_boost_catalog()
+{
+    static const wchar_t* const kIds[] = {
+        L"gaming.game_mode",
+        L"gaming.game_dvr",
+        L"gaming.mmcss_games",
+        L"gaming.mouse_acceleration",
+        L"gaming.gpu_scheduling",
+        L"system.power_throttling",
+        L"system.multimedia",
+        L"system.priority",
+        L"services.background_apps",
+    };
+    std::vector<const TuneTweak*> out;
+    for (const wchar_t* id : kIds) {
+        if (const TuneTweak* t = find_tune(id))
+            out.push_back(t);
     }
     return out;
 }

@@ -1069,6 +1069,16 @@ bool ScanPool::get_result(size_t rule_index, RuleScanResult& out) const
     out = it->second;
     return true;
 }
+bool ScanPool::take_result(size_t rule_index, RuleScanResult& out)
+{
+    std::lock_guard<std::mutex> lk(g_pool.m);
+    auto it = g_pool.results.find(rule_index);
+    if (it == g_pool.results.end())
+        return false;
+    out = std::move(it->second);
+    g_pool.results.erase(it);
+    return true;
+}
 void ScanPool::snapshot_results(std::vector<RuleScanResult>& out) const
 {
     std::lock_guard<std::mutex> lk(g_pool.m);
@@ -2969,6 +2979,29 @@ static bool ux_flow_boost(UxCtx& ux)
     const bool preview_done = !w.scanning_ && w.safe_boost_scan_ready();
     ux_check(ux, flow, n, "preview-results", preview_done,
              std::string("preview_done=")+(preview_done?"1":"0")+" bytes="+std::to_string(w.safe_boost_bytes()));
+
+    // Game boost: checkbox toggle, apply selected tweaks (fake tune), then Boost all.
+    g_fx.elevated = true;
+    const bool mode_before = w.model_.settings.game_boost_game_mode;
+    ux_click(w, w.lt_.boost_game_check[0]);
+    const bool toggled = w.model_.settings.game_boost_game_mode != mode_before;
+    ux_click(w, w.lt_.boost_game_check[0]);
+    g_fx.tune_apply_calls = 0;
+    ux_click(w, w.lt_.boost_btn_game);
+    const bool game_applied = g_fx.tune_apply_calls >= 4 &&
+                              w.boost_game_status_.find(L"Game boost applied") != std::wstring::npos;
+    ux_check(ux, flow, n, "boost-game-toggle-apply", toggled && game_applied,
+             std::string("toggled=") + (toggled ? "1" : "0") + " apply_calls=" + std::to_string(g_fx.tune_apply_calls));
+    w.boost_status_.clear();
+    g_fx.clean_calls = 0;
+    g_fx.tune_apply_calls = 0;
+    ux_click(w, w.lt_.boost_btn_all);
+    const bool all_started = w.cleaning_ || w.clean_shared_ != nullptr;
+    const bool all_good = w.boost_game_status_.find(L"already active") != std::wstring::npos;
+    ux_check(ux, flow, n, "boost-all", all_started && all_good,
+             std::string("started=") + (all_started ? "1" : "0") + " done=" + (all_good ? "1" : "0") +
+             " game_status_len=" + std::to_string(w.boost_game_status_.size()));
+    g_fx.elevated = false;
 
     // Click the Boost button (real hit-test); no dialog for Boost.
     g_fx.dialogs.clear();
