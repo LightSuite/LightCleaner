@@ -70,10 +70,7 @@ void ScanPool::store_result(size_t rule_index, RuleScanResult&& result, size_t g
                                  ? kMaxRetainedScanItems - retained_items_
                                  : 0;
     if (result.items.size() > allowance) {
-        // Right-size copy releases the oversized buffer instead of keeping the
-        // old capacity after resize().
-        result.items = std::vector<ScanItem>(result.items.begin(),
-                                             result.items.begin() + allowance);
+        result.items.resize(allowance);
         result.warnings.push_back(L"Item list truncated to bound retained scan results.");
     }
     retained_items_ += result.items.size();
@@ -94,9 +91,6 @@ void ScanPool::reclaim_idle_workers()
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
-        // Cancel any in-flight scan_rule work so joining does not block the UI
-        // thread when stop-scan reclaims workers mid-run.
-        stop_flag_.store(true);
     }
     cv_.notify_all();
     for (std::thread& t : threads_) {
@@ -179,20 +173,6 @@ bool ScanPool::get_result(size_t rule_index, RuleScanResult& out) const
     if (it == results_.end())
         return false;
     out = it->second;
-    return true;
-}
-
-bool ScanPool::take_result(size_t rule_index, RuleScanResult& out)
-{
-    std::lock_guard<std::mutex> lock(results_mutex_);
-    if (results_generation_ != generation_.load())
-        return false;
-    auto it = results_.find(rule_index);
-    if (it == results_.end())
-        return false;
-    retained_items_ -= it->second.items.size();
-    out = std::move(it->second);
-    results_.erase(it);
     return true;
 }
 

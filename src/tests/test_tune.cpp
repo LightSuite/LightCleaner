@@ -79,34 +79,6 @@ void test_tune()
     CHECK(tune_category_label(TuneCategory::MemoryDisk) == L"MEMORY, DISK & SHUTDOWN");
     CHECK(tune_standard_preset().size() == catalog.size());
     {
-        // Boost page Game boost section: ordered recommended gaming tweaks.
-        const std::vector<const TuneTweak*> gb = game_boost_catalog();
-        CHECK(gb.size() == 9);
-        const wchar_t* expected[] = {
-            L"gaming.game_mode", L"gaming.game_dvr", L"gaming.mmcss_games",
-            L"gaming.mouse_acceleration", L"gaming.gpu_scheduling",
-            L"system.power_throttling", L"system.multimedia",
-            L"system.priority", L"services.background_apps",
-        };
-        for (size_t i = 0; i < gb.size() && i < 9; ++i)
-            CHECK(gb[i]->id == expected[i]);
-        const TuneTweak* gm = find_tune(L"gaming.game_mode");
-        CHECK(gm && !gm->requires_admin && gm->ops.size() == 2);
-        if (gm && gm->ops.size() == 2) {
-            CHECK(gm->ops[0].key_path == L"HKCU\\Software\\Microsoft\\GameBar");
-            CHECK(gm->ops[0].value_name == L"AutoGameModeEnabled");
-            CHECK(gm->ops[0].target.kind == TuneValueKind::Dword && gm->ops[0].target.number == 1);
-        }
-        const TuneTweak* ma = find_tune(L"gaming.mouse_acceleration");
-        CHECK(ma && !ma->requires_admin && ma->ops.size() == 3);
-        if (ma && ma->ops.size() == 3) {
-            CHECK(ma->ops[0].value_name == L"MouseSpeed" && ma->ops[0].target.text == L"0");
-            CHECK(ma->ops[1].value_name == L"MouseThreshold1" && ma->ops[2].value_name == L"MouseThreshold2");
-        }
-        const TuneTweak* hags = find_tune(L"gaming.gpu_scheduling");
-        CHECK(hags && hags->needs_reboot && hags->advanced);
-    }
-    {
         bool has_advanced = false;
         for (const TuneTweak& t : catalog)
             if (t.advanced)

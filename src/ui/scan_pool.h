@@ -51,9 +51,6 @@ public:
     bool has_result(size_t rule_index) const;
     // Copies the result for a rule in the current generation.
     bool get_result(size_t rule_index, RuleScanResult& out) const;
-    // Moves the result out of the pool and drops the stored entry, so the UI
-    // owns the only copy after delivery.
-    bool take_result(size_t rule_index, RuleScanResult& out);
     // Copies all finished results of the current generation (index -> result).
     void snapshot_results(std::vector<RuleScanResult>& out) const;
     // Replaces one rule result (per-item selection from the details pane).

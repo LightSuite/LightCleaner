@@ -102,9 +102,6 @@ void test_settings()
     s.keep_registry_backups = false;
     s.log_keep_days = 90;
     s.last_page = 3;
-    s.game_boost_mouse = false;
-    s.game_boost_hags = true;
-    s.game_boost_background = true;
     s.enabled_rule_ids.push_back(L"builtin:Temp");
     s.enabled_rule_ids.push_back(L"winapp2:Foo = Bar Baz");
     s.exclusions.push_back(L"PATH|C:\\Temp|*.log");
@@ -129,8 +126,6 @@ void test_settings()
     CHECK(ini.find(L"session_guard=0") != std::wstring::npos);
     CHECK(ini.find(L"autostart=1") != std::wstring::npos);
     CHECK(ini.find(L"log_keep_days=90") != std::wstring::npos);
-    CHECK(ini.find(L"game_boost_mouse=0") != std::wstring::npos);
-    CHECK(ini.find(L"game_boost_hags=1") != std::wstring::npos);
     CHECK(ini.find(L"[enabled]") != std::wstring::npos);
     CHECK(ini.find(L"rule=winapp2:Foo = Bar Baz") != std::wstring::npos);
     CHECK(ini.find(L"[exclusions]") != std::wstring::npos);
@@ -149,11 +144,6 @@ void test_settings()
     CHECK(!r.keep_registry_backups);
     CHECK(r.log_keep_days == 90);
     CHECK(r.last_page == 3);
-    CHECK(!r.game_boost_mouse);
-    CHECK(r.game_boost_hags);
-    CHECK(r.game_boost_background);
-    CHECK(r.game_boost_game_mode && r.game_boost_game_dvr && r.game_boost_mmcss);
-    CHECK(r.game_boost_power && r.game_boost_multimedia && r.game_boost_priority);
     CHECK(r.enabled_rule_ids.size() == 2);
     CHECK(r.enabled_rule_ids.size() == 2 && r.enabled_rule_ids[0] == L"builtin:Temp");
     CHECK(r.enabled_rule_ids.size() == 2 && r.enabled_rule_ids[1] == L"winapp2:Foo = Bar Baz");

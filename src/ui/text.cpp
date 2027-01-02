@@ -34,7 +34,7 @@ std::vector<FormatEntry> g_formats;
 size_t g_last_format_index = static_cast<size_t>(-1);
 
 constexpr size_t kMaxMeasureCache = 8192;
-constexpr size_t kMaxLayoutCache = 1024;
+constexpr size_t kMaxLayoutCache = 2048;
 
 struct MeasureKey {
     std::wstring face;
@@ -130,6 +130,12 @@ void evict_layout_cache_half()
         it = g_layout_cache.erase(it);
         --to_erase;
     }
+}
+
+void clear_text_caches()
+{
+    g_measure_cache.clear();
+    clear_layout_cache();
 }
 
 bool format_matches(const FormatEntry& entry, const UiFont& font, DWRITE_TEXT_ALIGNMENT horizontal,
@@ -285,41 +291,7 @@ private:
     COLORREF color_;
 };
 
-SIZE measure_layout(const UiFont& font, const std::wstring& value)
-{
-    SIZE size{ 0, 0 };
-    if (!g_factory || value.empty())
-        return size;
-    FormatEntry* entry = get_format(font, DWRITE_TEXT_ALIGNMENT_LEADING,
-                                    DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    if (!entry || !entry->format)
-        return size;
-    IDWriteTextLayout* layout = nullptr;
-    if (SUCCEEDED(g_factory->CreateTextLayout(value.c_str(), static_cast<UINT32>(value.size()),
-                                              entry->format, 4096.0f, 4096.0f, &layout)) &&
-        layout) {
-        DWRITE_TEXT_METRICS metrics{};
-        if (SUCCEEDED(layout->GetMetrics(&metrics))) {
-            size.cx = static_cast<LONG>(std::ceil(metrics.widthIncludingTrailingWhitespace));
-            size.cy = static_cast<LONG>(std::ceil(metrics.height));
-        }
-        layout->Release();
-    }
-    return size;
-}
-
 } // namespace
-
-void clear_text_caches()
-{
-    g_measure_cache.clear();
-    clear_layout_cache();
-}
-
-SIZE text_measure_uncached(const UiFont& font, const std::wstring& value)
-{
-    return measure_layout(font, value);
-}
 
 bool text_init()
 {
@@ -594,7 +566,22 @@ SIZE text_measure(const UiFont& font, const std::wstring& value)
     if (cached != g_measure_cache.end())
         return cached->second;
 
-    size = measure_layout(font, value);
+    FormatEntry* entry = get_format(font, DWRITE_TEXT_ALIGNMENT_LEADING,
+                                    DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    if (!entry || !entry->format)
+        return size;
+
+    IDWriteTextLayout* layout = nullptr;
+    if (SUCCEEDED(g_factory->CreateTextLayout(value.c_str(), static_cast<UINT32>(value.size()),
+                                              entry->format, 4096.0f, 4096.0f, &layout)) &&
+        layout) {
+        DWRITE_TEXT_METRICS metrics{};
+        if (SUCCEEDED(layout->GetMetrics(&metrics))) {
+            size.cx = static_cast<LONG>(std::ceil(metrics.widthIncludingTrailingWhitespace));
+            size.cy = static_cast<LONG>(std::ceil(metrics.height));
+        }
+        layout->Release();
+    }
     if (g_measure_cache.size() >= kMaxMeasureCache) {
         size_t to_erase = g_measure_cache.size() / 2;
         auto it = g_measure_cache.begin();

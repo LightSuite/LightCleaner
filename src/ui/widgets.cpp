@@ -375,31 +375,14 @@ std::wstring ellipsize_middle(Canvas& c, const UiFont& font, const std::wstring&
     const std::wstring ell = L"...";
     if (max_width <= c.text_size(font, ell).cx)
         return ell;
-    auto candidate_for = [&](size_t keep) {
-        const size_t head = (keep + 1) / 2;
-        const size_t tail = keep - head;
-        std::wstring candidate;
-        candidate.reserve(keep + ell.size());
-        candidate.append(text, 0, head);
-        candidate += ell;
-        candidate.append(text, text.size() - tail, tail);
-        return candidate;
-    };
-    size_t lo = 2;
-    size_t hi = text.size();
-    size_t best = 0;
-    while (lo <= hi) {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (text_measure_uncached(font, candidate_for(mid)).cx <= max_width) {
-            best = mid;
-            lo = mid + 1;
-        } else {
-            if (mid <= lo)
-                break;
-            hi = mid - 1;
-        }
+    size_t keep = text.size();
+    while (keep > 2) {
+        --keep;
+        size_t head = (keep + 1) / 2;
+        size_t tail = keep - head;
+        std::wstring candidate = text.substr(0, head) + ell + text.substr(text.size() - tail);
+        if (c.text_size(font, candidate).cx <= max_width)
+            return candidate;
     }
-    if (best >= 2)
-        return candidate_for(best);
     return ell;
 }
