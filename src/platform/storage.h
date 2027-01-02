@@ -19,7 +19,8 @@ bool write_bytes_atomic(const std::wstring& path, const void* data, size_t size)
 bool delete_path_any(const std::wstring& path); // file or empty dir, best effort
 
 // Loads an RCDATA resource as UTF-8 -> UTF-16 text (301 builtin_rules.ini,
-// 302 winapp2.ini, 303 WINAPP2-NOTICE.txt). Returns empty on failure.
+// 302 packed winapp2.ini LZNT1 blob, 303 WINAPP2-NOTICE.txt). Returns empty on
+// failure.
 std::wstring load_resource_text(int resource_id);
 
 // Creates %APPDATA%\LightCleaner\backups\registry\<timestamp>\ when called and

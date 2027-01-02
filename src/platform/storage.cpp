@@ -2,10 +2,23 @@
 #include "util.h"
 
 #include <algorithm>
+#include <cstring>
 #include <cwchar>
 #include <vector>
 
+// Raw LZNT1 buffer expansion from ntdll (linked directly; no runtime
+// GetProcAddress/LoadLibrary lookups). Returns 0 (STATUS_SUCCESS) on success.
+extern "C" LONG WINAPI RtlDecompressBuffer(USHORT compression_format,
+                                           PVOID uncompressed_buffer,
+                                           ULONG uncompressed_buffer_size,
+                                           PVOID compressed_buffer,
+                                           ULONG compressed_buffer_size,
+                                           PULONG final_uncompressed_size);
+
 namespace {
+
+constexpr unsigned char kPackedResourceMagic[8] = { 'L', 'C', 'L', 'Z', 'N', 'T', '1', 0 };
+constexpr USHORT kCompressionFormatLznt1 = 2;
 
 std::wstring add_long_prefix(const std::wstring& path)
 {
@@ -285,8 +298,25 @@ std::wstring load_resource_text(int resource_id)
     if (!handle) return L"";
     const void* ptr = LockResource(handle);
     if (!ptr) return L"";
+    const unsigned char* bytes = static_cast<const unsigned char*>(ptr);
+    std::vector<unsigned char> unpacked;
+    if (size >= 12 && memcmp(bytes, kPackedResourceMagic, sizeof(kPackedResourceMagic)) == 0) {
+        const unsigned long long original_size = static_cast<unsigned long long>(bytes[8]) |
+                                                 (static_cast<unsigned long long>(bytes[9]) << 8) |
+                                                 (static_cast<unsigned long long>(bytes[10]) << 16) |
+                                                 (static_cast<unsigned long long>(bytes[11]) << 24);
+        if (original_size == 0 || original_size > 64ULL * 1024 * 1024) return L"";
+        unpacked.resize(static_cast<size_t>(original_size));
+        ULONG final_size = 0;
+        const LONG status = RtlDecompressBuffer(
+            kCompressionFormatLznt1, unpacked.data(), static_cast<ULONG>(unpacked.size()),
+            const_cast<unsigned char*>(bytes + 12), static_cast<ULONG>(size - 12), &final_size);
+        if (status != 0 || final_size != unpacked.size()) return L"";
+        bytes = unpacked.data();
+        size = static_cast<DWORD>(unpacked.size());
+    }
     std::wstring out;
-    if (!decode_text_bytes(static_cast<const unsigned char*>(ptr), size, out)) return L"";
+    if (!decode_text_bytes(bytes, size, out)) return L"";
     return out;
 }
 

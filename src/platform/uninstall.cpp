@@ -475,26 +475,6 @@ std::wstring resolve_executable(const std::wstring& exe_in)
     return exe;
 }
 
-bool run_elevated(const std::wstring& exe, const std::wstring& args, std::wstring& error)
-{
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.lpVerb = L"runas";
-    sei.lpFile = exe.c_str();
-    sei.lpParameters = args.empty() ? nullptr : args.c_str();
-    sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei)) {
-        error = format_win_error(GetLastError()) + L": " + exe;
-        return false;
-    }
-    if (sei.hProcess) {
-        WaitForSingleObject(sei.hProcess, INFINITE);
-        CloseHandle(sei.hProcess);
-    }
-    return true;
-}
-
 // ----------------------------------------------------- permanent deletion
 
 bool delete_tree_no_follow(const std::wstring& path, int depth, std::wstring& error)
@@ -656,8 +636,10 @@ bool run_program_uninstaller(const InstalledProgram& program, std::wstring& erro
     const std::wstring resolved = resolve_executable(exe_in);
     const bool elevated = is_user_elevated();
 
-    if (program.requires_admin && !elevated)
-        return run_elevated(resolved.empty() ? exe_in : resolved, args, error);
+    if (program.requires_admin && !elevated) {
+        error = L"Administrator rights are required to uninstall " + program.display_name;
+        return false;
+    }
 
     const std::wstring exe_for_cmd = resolved.empty() ? exe_in : resolved;
     std::wstring cmdline = L"\"" + exe_for_cmd + L"\"";
@@ -674,10 +656,7 @@ bool run_program_uninstaller(const InstalledProgram& program, std::wstring& erro
                                    nullptr, nullptr, FALSE, 0, nullptr,
                                    work_dir.empty() ? nullptr : work_dir.c_str(), &si, &pi);
     if (!ok) {
-        const DWORD err = GetLastError();
-        if (err == ERROR_ELEVATION_REQUIRED || (program.requires_admin && !elevated))
-            return run_elevated(exe_for_cmd, args, error);
-        error = format_win_error(err) + L": " + exe_for_cmd;
+        error = format_win_error(GetLastError()) + L": " + exe_for_cmd;
         return false;
     }
     WaitForSingleObject(pi.hProcess, INFINITE);

@@ -128,6 +128,15 @@ std::wstring settings_to_ini(const AppSettings& s)
     append_kv(out, L"suppress_alerts", s.suppress_alerts);
     append_kv(out, L"expert_mode", s.expert_mode);
     append_kv(out, L"shortcuts_prompted", s.shortcuts_prompted);
+    append_kv(out, L"game_boost_game_mode", s.game_boost_game_mode);
+    append_kv(out, L"game_boost_game_dvr", s.game_boost_game_dvr);
+    append_kv(out, L"game_boost_mmcss", s.game_boost_mmcss);
+    append_kv(out, L"game_boost_mouse", s.game_boost_mouse);
+    append_kv(out, L"game_boost_hags", s.game_boost_hags);
+    append_kv(out, L"game_boost_power", s.game_boost_power);
+    append_kv(out, L"game_boost_multimedia", s.game_boost_multimedia);
+    append_kv(out, L"game_boost_priority", s.game_boost_priority);
+    append_kv(out, L"game_boost_background", s.game_boost_background);
     append_kv(out, L"log_keep_days", s.log_keep_days);
     append_kv(out, L"last_page", s.last_page);
     append_kv(out, L"nav_version", s.nav_version < 2 ? 2 : s.nav_version);
@@ -282,6 +291,24 @@ AppSettings settings_from_ini(const std::wstring& text, bool* ok)
                 parse_bool(value, s.expert_mode);
             } else if (key == L"shortcuts_prompted") {
                 parse_bool(value, s.shortcuts_prompted);
+            } else if (key == L"game_boost_game_mode") {
+                parse_bool(value, s.game_boost_game_mode);
+            } else if (key == L"game_boost_game_dvr") {
+                parse_bool(value, s.game_boost_game_dvr);
+            } else if (key == L"game_boost_mmcss") {
+                parse_bool(value, s.game_boost_mmcss);
+            } else if (key == L"game_boost_mouse") {
+                parse_bool(value, s.game_boost_mouse);
+            } else if (key == L"game_boost_hags") {
+                parse_bool(value, s.game_boost_hags);
+            } else if (key == L"game_boost_power") {
+                parse_bool(value, s.game_boost_power);
+            } else if (key == L"game_boost_multimedia") {
+                parse_bool(value, s.game_boost_multimedia);
+            } else if (key == L"game_boost_priority") {
+                parse_bool(value, s.game_boost_priority);
+            } else if (key == L"game_boost_background") {
+                parse_bool(value, s.game_boost_background);
             } else if (key == L"log_keep_days") {
                 parse_int_clamped(value, 0, 3650, s.log_keep_days);
             } else if (key == L"last_page") {

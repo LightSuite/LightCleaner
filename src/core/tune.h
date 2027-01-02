@@ -66,6 +66,8 @@ struct TuneTweak {
 const std::vector<TuneTweak>& tune_catalog();
 // Level 2 preset: every reversible tweak in the catalog (safe + advanced).
 std::vector<const TuneTweak*> tune_standard_preset();
+// Ordered tweaks offered by the Boost page's optional Game boost section.
+std::vector<const TuneTweak*> game_boost_catalog();
 const TuneTweak* find_tune(const std::wstring& id);
 std::wstring tune_category_label(TuneCategory category);
 bool tune_op_is_satisfied(const TuneOp& op, const TuneValue& current);

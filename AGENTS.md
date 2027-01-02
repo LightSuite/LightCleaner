@@ -46,7 +46,10 @@ Known visual gaps (seen in screenshots; some captures were mid-edit: confirm in 
   - `build\LightCleaner-render.exe --flows <out_dir> [flow]` (alias `--ux`).
   - Outputs `RENDER_DONE`, `FLOWS_DONE`, `FLOWS_NOT_COVERED`; no `--qa` flag.
 - `scripts\check-winapp2.ps1 [-Update]` is the only upstream network maintenance tool; never
-  edit `data\winapp2.ini` by hand.
+  edit `data\winapp2.ini` by hand. Build step `scripts\pack-winapp2.py` (Python stdlib +
+  ntdll, requires `python` in PATH) packs it to `build\winapp2.lznt1` (magic `LCLZNT1\0`,
+  uint32 original size, LZNT1 stream); resource 302 embeds that blob and
+  `load_resource_text` expands it at runtime. Keep the raw `data\winapp2.ini` out of the PE.
 - `scripts\release-local.ps1` kills `LightCleaner` processes, builds full, packages `dist\`;
   full GitHub release/tag/push requires explicit approval, while local release/install and
   relaunch of the installed app are part of the global delivery rule.
@@ -122,6 +125,13 @@ Known visual gaps (seen in screenshots; some captures were mid-edit: confirm in 
   release tags `v<version>`. Setup/uninstaller is the same binary as the app (mode selected
   by filename/args), so `LightCleanerSetup.exe` is a copy of `LightCleaner.exe` with no
   embedded payload.
+- Defender false-positive hardening (no feature regressions): registry backup export/import
+  is native `.reg` text via Win32 registry APIs (never spawn `reg.exe`); no runtime
+  `LoadLibrary`/`GetProcAddress` API-name lookups (link `dwmapi`, `ntdll`, `user32` directly);
+  uninstallation runs in-process and moves the running executable out of the install dir
+  before removing it (schedule that single moved file for reboot deletion; never copy the
+  exe to `%TEMP%` and spawn it hidden); Explorer restart/update/setup launch through
+  `ShellExecute`; embedded winapp2 rules stay LZNT1-packed in RCDATA.
 
 ## Docs and QA
 

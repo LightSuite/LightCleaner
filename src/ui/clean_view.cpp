@@ -15,6 +15,7 @@
 #include "../platform/process_state.h"
 #include "../platform/scan.h"
 #include "../platform/storage.h"
+#include "../platform/tune.h"
 #include "../platform/util.h"
 
 namespace {
@@ -698,8 +699,8 @@ void MainWindow::on_scan_update(size_t generation, long long rule_index)
     if (rule_index >= 0 && static_cast<size_t>(rule_index) < model_.rules.size()) {
         size_t idx = static_cast<size_t>(rule_index);
         RuleScanResult res;
-        if (pool_.get_result(idx, res)) {
-            scan_results_[idx] = res;
+        if (pool_.take_result(idx, res)) {
+            scan_results_[idx] = std::move(res);
             if (scan_result_valid_.size() != model_.rules.size())
                 scan_result_valid_.assign(model_.rules.size(), false);
             scan_result_valid_[idx] = true;
@@ -1121,9 +1122,101 @@ void MainWindow::start_boost_clean()
     start_clean();
 }
 
+int MainWindow::apply_game_boost()
+{
+    const std::vector<const TuneTweak*> tweaks = game_boost_catalog();
+    bool sel[9] = {
+        model_.settings.game_boost_game_mode,
+        model_.settings.game_boost_game_dvr,
+        model_.settings.game_boost_mmcss,
+        model_.settings.game_boost_mouse,
+        model_.settings.game_boost_hags,
+        model_.settings.game_boost_power,
+        model_.settings.game_boost_multimedia,
+        model_.settings.game_boost_priority,
+        model_.settings.game_boost_background,
+    };
+    if (lc_dev_mode()) {
+        boost_game_status_ = L"Game boost is disabled in DEV mode.";
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return 0;
+    }
+    std::vector<TuneSavedTweak> saved;
+    tune_state_load(saved);
+    int applied = 0, already = 0, failed = 0;
+    std::wstring first_error;
+    for (size_t i = 0; i < tweaks.size() && i < 9; ++i) {
+        if (!sel[i])
+            continue;
+        const TuneTweak& t = *tweaks[i];
+        std::vector<TuneValue> current;
+        tune_read_all(t, current);
+        if (tune_tweak_is_applied(t, current)) {
+            ++already;
+            continue;
+        }
+        std::wstring err;
+        if (tune_apply(t, saved, err, true))
+            ++applied;
+        else {
+            ++failed;
+            if (first_error.empty())
+                first_error = err;
+        }
+    }
+    if (applied > 0) {
+        optimize_load_state();
+        optimize_scroll_ = 0;
+    }
+    if (failed > 0) {
+        boost_game_status_ = L"Game boost: " + std::to_wstring(applied) + L" applied, " +
+                             std::to_wstring(failed) + L" failed" +
+                             (first_error.empty() ? L"" : L" \u00B7 " + first_error);
+    } else if (applied > 0) {
+        boost_game_status_ = L"Game boost applied: " + std::to_wstring(applied) +
+                             (already > 0 ? L" new, " + std::to_wstring(already) + L" already active" : L" tweak(s)");
+    } else if (already > 0) {
+        boost_game_status_ = L"Game boost already active.";
+    } else {
+        boost_game_status_ = L"Select at least one game tweak.";
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    return applied;
+}
+
 bool MainWindow::mouse_boost_down(POINT pt)
 {
     if (rect_contains(lt_.boost_btn, pt)) {
+        start_boost_clean();
+        return true;
+    }
+    for (int i = 0; i < 9; ++i) {
+        if (rect_contains(lt_.boost_game_row[i], pt)) {
+            bool* flags[9] = {
+                &model_.settings.game_boost_game_mode,
+                &model_.settings.game_boost_game_dvr,
+                &model_.settings.game_boost_mmcss,
+                &model_.settings.game_boost_mouse,
+                &model_.settings.game_boost_hags,
+                &model_.settings.game_boost_power,
+                &model_.settings.game_boost_multimedia,
+                &model_.settings.game_boost_priority,
+                &model_.settings.game_boost_background,
+            };
+            *flags[i] = !*flags[i];
+            persist_settings();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return true;
+        }
+    }
+    if (rect_contains(lt_.boost_btn_game, pt)) {
+        apply_game_boost();
+        return true;
+    }
+    if (rect_contains(lt_.boost_btn_all, pt)) {
+        if (cleaning_)
+            return true;
+        apply_game_boost();
         start_boost_clean();
         return true;
     }
@@ -1132,55 +1225,134 @@ bool MainWindow::mouse_boost_down(POINT pt)
 
 void MainWindow::paint_boost(Canvas& c)
 {
+    const int pad = s(24);
     const RECT card = lt_.boost_card;
     c.boxed(card.left, card.top, card.right, card.bottom, s(8), theme_.card, theme_.border);
-    const int pad = s(24);
     const int x0 = card.left + pad;
     const int x1 = card.right - pad;
-    int y = card.top + s(22);
+    int y = card.top + s(20);
 
-    c.text(fonts_.title, L"PC boost", RECT{ x0, y, x1, y + s(28) },
+    c.text(fonts_.title, L"PC boost & clean", RECT{ x0, y, x1, y + s(28) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
     y += s(28) + s(2);
-    c.text(fonts_.small, L"Free up resources to help your PC run faster.",
+    c.text(fonts_.small, L"Cleans Safe temporary files.",
            RECT{ x0, y, x1, y + s(20) }, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
            theme_.text2);
-    y += s(20) + s(22);
+    y += s(20) + s(16);
 
     const int mem = memory_usage_percent();
-    const int col_gap = s(24);
+    const int col_gap = s(16);
     const int col_w = std::max(s(160), (x1 - x0 - col_gap) / 2);
     const bool scanning_boost = scanning_;
     const unsigned long long boost_bytes = scanning_boost ? 0 : safe_boost_bytes();
     const std::wstring temp_text = scanning_boost ? L"Scanning..." : format_bytes(boost_bytes);
+    const int tile_h = s(84);
     auto metric = [&](int x, const std::wstring& value, const std::wstring& label, double frac) {
-        const int bar_w = s(6), bar_h = s(64);
-        c.round_fill(x, y, x + bar_w, y + bar_h, bar_w / 2,
+        c.boxed(x, y, x + col_w, y + tile_h, s(6), style_alt_row(theme_), theme_.border);
+        const int bar_x = x + s(16), bar_y = y + s(14), bar_w = s(6), bar_h = tile_h - s(28);
+        c.round_fill(bar_x, bar_y, bar_x + bar_w, bar_y + bar_h, bar_w / 2,
                      blend_color(theme_.card, theme_.border, 0.7));
         const int fill_h = std::clamp(static_cast<int>(std::lround(bar_h * frac)), 0, bar_h);
         if (fill_h > 0)
-            c.round_fill(x, y + bar_h - fill_h, x + bar_w, y + bar_h, bar_w / 2, theme_.accent);
-        const int tx = x + bar_w + s(14);
-        c.text(fonts_.title, value, RECT{ tx, y + s(4), x + col_w, y + s(38) },
+            c.round_fill(bar_x, bar_y + bar_h - fill_h, bar_x + bar_w, bar_y + bar_h, bar_w / 2,
+                         theme_.accent);
+        const int tx = bar_x + bar_w + s(14);
+        c.text(fonts_.title, value, RECT{ tx, y + s(10), x + col_w - s(12), y + s(44) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
-        c.text(fonts_.small, label, RECT{ tx, y + s(38), x + col_w, y + s(60) },
+        c.text(fonts_.small, label, RECT{ tx, y + s(46), x + col_w - s(12), y + s(68) },
                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
     };
     metric(x0, std::to_wstring(mem) + L"%", L"Memory usage", mem / 100.0);
     metric(x0 + col_w + col_gap, temp_text, L"Temporary files",
            scanning_boost ? 0.35 : (boost_bytes > 0 ? 1.0 : 0.0));
-    y += s(64) + s(24);
 
+    const int divider_y = lt_.boost_btn.top - s(12);
     const std::wstring hint = !boost_status_.empty()
                                   ? boost_status_
                                   : (scanning_boost ? L"Scanning temporary files..."
                                                     : L"Cleans Safe temporary files.");
-    c.text(fonts_.small, hint, RECT{ x0, y, x1, y + s(22) },
+    c.text(fonts_.small, hint, RECT{ x0, divider_y - s(8) - s(20), x1, divider_y - s(8) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
            !boost_status_.empty() ? theme_.accent : theme_.text2);
+    c.fill_rect(x0, divider_y, x1, divider_y + std::max(1, s(1)), theme_.border);
 
     const bool hot = rect_contains(lt_.boost_btn, mouse_) && !cleaning_;
-    paint_btn(c, lt_.boost_btn, cleaning_ ? L"Boosting..." : L"Boost", ButtonKind::Accent, hot, cleaning_);
+    paint_btn(c, lt_.boost_btn, cleaning_ ? L"Boosting..." : L"Boost & clean", ButtonKind::Accent, hot, cleaning_);
+
+    // Optional Game boost block: reversible gaming tweaks + combined Boost all.
+    const RECT gc = lt_.boost_game_card;
+    c.boxed(gc.left, gc.top, gc.right, gc.bottom, s(8), theme_.card, theme_.border);
+    const int gx0 = gc.left + pad;
+    const int gx1 = gc.right - pad;
+    int gy = gc.top + s(20);
+    c.text(fonts_.title, L"Game boost", RECT{ gx0, gy, gx1, gy + s(28) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text);
+    c.text(fonts_.small, L"Optional", RECT{ gx0, gy, gx1, gy + s(28) },
+           DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, theme_.text2);
+    gy += s(28) + s(2);
+    c.text(fonts_.small, L"Optional gaming tweaks. Reversible anytime from Optimize.",
+           RECT{ gx0, gy, gx1, gy + s(20) },
+           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+
+    static const wchar_t* kRowTitles[9] = {
+        L"Enable Game Mode",
+        L"Disable background recording",
+        L"Prioritize games in MMCSS",
+        L"Disable mouse acceleration",
+        L"Hardware GPU scheduling (HAGS)",
+        L"Disable Power Throttling",
+        L"Multimedia & network responsiveness",
+        L"Foreground CPU priority",
+        L"Block background Store apps",
+    };
+    static const wchar_t* kRowHints[9] = {
+        L"Focuses CPU/GPU on the active game; holds update/restart distractions",
+        L"Turns off Game DVR / App Capture background recording",
+        L"Higher scheduling priority for game audio and GPU work",
+        L"Raw 1:1 aim without Enhance pointer precision",
+        L"Needs a Windows restart; try off if a game stutters",
+        L"Stops Windows throttling CPU work; may reduce battery life",
+        L"Less CPU reserved for background audio; lifts network throttling",
+        L"Longer CPU time slices for the foreground game or app",
+        L"Stops Store/UWP apps in background; notifications may be delayed",
+    };
+    const bool gsel[9] = {
+        model_.settings.game_boost_game_mode,
+        model_.settings.game_boost_game_dvr,
+        model_.settings.game_boost_mmcss,
+        model_.settings.game_boost_mouse,
+        model_.settings.game_boost_hags,
+        model_.settings.game_boost_power,
+        model_.settings.game_boost_multimedia,
+        model_.settings.game_boost_priority,
+        model_.settings.game_boost_background,
+    };
+    for (int i = 0; i < 9; ++i) {
+        const RECT row = lt_.boost_game_row[i];
+        const RECT box = lt_.boost_game_check[i];
+        const bool hovered = rect_contains(row, mouse_);
+        paint_check(c, box, gsel[i], false, false, hovered, hovered && mouse_pressed_);
+        const int tx = box.right + s(10);
+        const int split = gx0 + s(280);
+        c.text(fonts_.body, kRowTitles[i], RECT{ tx, row.top, split - s(10), row.bottom },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text);
+        c.text(fonts_.small, kRowHints[i], RECT{ split, row.top, gx1, row.bottom },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX, theme_.text2);
+    }
+    const int btn_y = lt_.boost_btn_all.top;
+    const int divider_y2 = btn_y - s(10);
+    c.fill_rect(gx0, divider_y2, gx1, divider_y2 + std::max(1, s(1)), theme_.border);
+    const int status_right = lt_.boost_btn_game.left - s(12);
+    if (!boost_game_status_.empty()) {
+        const bool bad = boost_game_status_.find(L"failed") != std::wstring::npos;
+        c.text(fonts_.small, boost_game_status_, RECT{ gx0, btn_y, status_right, btn_y + s(32) },
+               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+               bad ? theme_.bad : theme_.accent);
+    }
+    const bool game_hot = rect_contains(lt_.boost_btn_game, mouse_) && !cleaning_;
+    paint_btn(c, lt_.boost_btn_game, L"Game boost", ButtonKind::Neutral, game_hot, cleaning_);
+    const bool all_hot = rect_contains(lt_.boost_btn_all, mouse_) && !cleaning_;
+    paint_btn(c, lt_.boost_btn_all, cleaning_ ? L"Boosting..." : L"Boost all", ButtonKind::Accent, all_hot, cleaning_);
 }
 
 void MainWindow::paint_clean(Canvas& c)
@@ -1870,6 +2042,7 @@ bool MainWindow::mouse_clean_down(POINT pt, bool ctrl, bool shift)
             status_.clear();
             // Drop whatever the running workers still return.
             pool_.begin_generation(model_.settings.exclusions);
+            pool_.reclaim_idle_workers();
             set_status(L"Analysis stopped.");
         } else if (show_last_report_ && !last_report_.rules.empty()) {
             show_last_report_ = false;
@@ -1984,7 +2157,6 @@ bool MainWindow::mouse_clean_down(POINT pt, bool ctrl, bool shift)
                             bytes += x.size;
                     }
                     res.bytes = bytes;
-                    pool_.set_result(idx, res);
                     return true;
                 }
             }

@@ -17,6 +17,57 @@ bool contains_id(const std::vector<std::wstring>& ids, const std::wstring& id)
     return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
 
+void compact_wstring(std::wstring& s)
+{
+    if (s.capacity() > s.size() + 1)
+        s.shrink_to_fit();
+}
+
+// The parsed rule database is intentionally long-lived (tens of thousands of
+// strings/vectors); release parser growth slack once so idle memory stays low.
+void compact_rule_db(std::vector<Rule>& rules)
+{
+    rules.shrink_to_fit();
+    for (Rule& r : rules) {
+        compact_wstring(r.id);
+        compact_wstring(r.section);
+        compact_wstring(r.display_name);
+        compact_wstring(r.description);
+        compact_wstring(r.warning);
+        compact_wstring(r.group);
+        compact_wstring(r.category);
+        compact_wstring(r.app_key);
+        compact_wstring(r.app_name);
+        compact_wstring(r.special_detect);
+        for (std::wstring& os : r.detect_os)
+            compact_wstring(os);
+        r.detect_os.shrink_to_fit();
+        r.detects.shrink_to_fit();
+        for (DetectKey& d : r.detects)
+            compact_wstring(d.target);
+        r.file_keys.shrink_to_fit();
+        for (FileKey& fk : r.file_keys) {
+            compact_wstring(fk.dir);
+            compact_wstring(fk.raw);
+            fk.patterns.shrink_to_fit();
+            for (std::wstring& pat : fk.patterns)
+                compact_wstring(pat);
+        }
+        r.reg_keys.shrink_to_fit();
+        for (RegKey& rk : r.reg_keys) {
+            compact_wstring(rk.path);
+            compact_wstring(rk.value);
+            compact_wstring(rk.raw);
+        }
+        r.excludes.shrink_to_fit();
+        for (ExcludeKey& ex : r.excludes) {
+            compact_wstring(ex.path);
+            compact_wstring(ex.pattern);
+            compact_wstring(ex.raw);
+        }
+    }
+}
+
 std::string wide_to_utf8(const std::wstring& text)
 {
     if (text.empty())
@@ -88,6 +139,8 @@ bool AppModel::load(std::wstring& error)
     sources.winapp3_entries = meta.winapp3_entries;
     // load_all_rules() already evaluated detection for every rule.
     apply_app_groups(rules);
+    compact_rule_db(rules);
+    meta.warnings.shrink_to_fit();
 
     if (first_run) {
         settings.enabled_rule_ids.clear();
@@ -119,6 +172,8 @@ void AppModel::reload_rules()
     sources.custom_entries = meta.custom_entries;
     sources.winapp3_entries = meta.winapp3_entries;
     apply_app_groups(rules);
+    compact_rule_db(rules);
+    meta.warnings.shrink_to_fit();
     ensure_valid_selection();
 }
 

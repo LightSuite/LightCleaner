@@ -59,7 +59,7 @@ bool wants_setup_mode()
     if (argv) {
         for (int i = 1; i < argc && !setup_arg; ++i) {
             const std::wstring a = argv[i];
-            setup_arg = a == L"--uninstall" || a == L"--uninstall-continue" ||
+            setup_arg = a == L"--uninstall" ||
                         a == L"--unattended" || a == L"--elevated" ||
                         a == L"--no-system" || a == L"--no-shortcuts" ||
                         a == L"--no-desktop" || a == L"--no-startmenu" ||
@@ -89,23 +89,11 @@ struct ComScope {
 
 void enable_per_monitor_dpi()
 {
-    HMODULE user32 = GetModuleHandleW(L"user32.dll");
-    if (!user32)
+    if (SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
         return;
-    using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
-    auto set_context = reinterpret_cast<SetProcessDpiAwarenessContextFn>(
-        reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDpiAwarenessContext")));
-    if (set_context) {
-        if (set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
-            return;
-        if (GetLastError() == ERROR_ACCESS_DENIED)
-            return; // Already set by the manifest.
-    }
-    using SetProcessDpiAwareFn = BOOL(WINAPI*)();
-    auto set_aware = reinterpret_cast<SetProcessDpiAwareFn>(
-        reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDPIAware")));
-    if (set_aware)
-        set_aware();
+    if (GetLastError() == ERROR_ACCESS_DENIED)
+        return; // Already set by the manifest.
+    SetProcessDPIAware();
 }
 
 void write_console_line(const std::wstring& text)

@@ -1,20 +1,13 @@
 #include "theme.h"
 
 #include <cmath>
+#include <dwmapi.h>
 
 namespace {
 
 bool dwm_set(HWND hwnd, DWORD attribute, DWORD value)
 {
-    using SetAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
-    static SetAttributeFn fn = []() -> SetAttributeFn {
-        HMODULE module = LoadLibraryW(L"dwmapi.dll");
-        if (!module)
-            return nullptr;
-        return reinterpret_cast<SetAttributeFn>(
-            reinterpret_cast<void*>(GetProcAddress(module, "DwmSetWindowAttribute")));
-    }();
-    return fn && fn(hwnd, attribute, &value, sizeof(value)) == 0;
+    return DwmSetWindowAttribute(hwnd, attribute, &value, sizeof(value)) == S_OK;
 }
 
 bool system_uses_light_theme()

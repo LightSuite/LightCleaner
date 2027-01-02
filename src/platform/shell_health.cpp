@@ -3,6 +3,7 @@
 #include "../core/explorer_restart.h"
 #include "util.h"
 
+#include <shellapi.h>
 #include <tlhelp32.h>
 #include <vector>
 
@@ -111,19 +112,12 @@ bool start_explorer(std::wstring& error)
         error = L"explorer.exe was not found.";
         return false;
     }
-    std::wstring cmd = L"\"" + exe + L"\"";
-    std::vector<wchar_t> cmdline(cmd.begin(), cmd.end());
-    cmdline.push_back(L'\0');
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(exe.c_str(), cmdline.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si,
-                        &pi)) {
+    const HINSTANCE result = ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, nullptr,
+                                           SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(result) <= 32) {
         error = L"Could not start Explorer: " + format_win_error(GetLastError());
         return false;
     }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
     return true;
 }
 

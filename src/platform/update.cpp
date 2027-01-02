@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <bcrypt.h>
+#include <shellapi.h>
 #include <winhttp.h>
 
 #include <algorithm>
@@ -394,19 +395,20 @@ bool update_launch_installer(const std::wstring& setup_path, std::wstring& error
         return false;
     }
     const std::wstring install_dir = exe_dir();
-    const std::wstring cmd = L"\"" + setup_path + L"\" --unattended --dir \"" + install_dir + L"\"";
-    std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
-    mutable_cmd.push_back(L'\0');
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(setup_path.c_str(), mutable_cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                        install_dir.empty() ? nullptr : install_dir.c_str(), &si, &pi)) {
-        error = L"Could not start the installer: " +
-                format_win_error(GetLastError());
+    const std::wstring params = L"--unattended --dir \"" + install_dir + L"\"";
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"open";
+    sei.lpFile = setup_path.c_str();
+    sei.lpParameters = params.c_str();
+    sei.lpDirectory = install_dir.empty() ? nullptr : install_dir.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei)) {
+        error = L"Could not start the installer: " + format_win_error(GetLastError());
         return false;
     }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    if (sei.hProcess)
+        CloseHandle(sei.hProcess);
     return true;
 }

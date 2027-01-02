@@ -45,7 +45,7 @@ RECT work_area_for_window(HWND hwnd)
 }
 
 constexpr int kNavCount = 10;
-const wchar_t* kNavLabels[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Integrations", L"Exclusions", L"Settings" };
+const wchar_t* kNavLabels[] = { L"Clean", L"Boost & clean", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Integrations", L"Exclusions", L"Settings" };
 
 // Caret blink period from the user's Windows setting (SPI/caret blink).
 // INFINITE or 0 means the caret stays solid; poll slowly for setting changes.
@@ -63,7 +63,7 @@ bool caret_blinks()
     return blink != 0 && blink != INFINITE;
 }
 const wchar_t* kNavGlyphs[] = { L"\uE74D", L"\uE945", L"\uE90F", L"\uE7C3", L"\uE823", L"\uE7E8", L"\uE71D", L"\uE774", L"\uE711", L"\uE713" };
-const wchar_t* kPageTitles[] = { L"Clean", L"Boost", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Integrations", L"Exclusions", L"Settings" };
+const wchar_t* kPageTitles[] = { L"Clean", L"Boost & clean", L"Optimize", L"Debloat", L"Schedule", L"Startup", L"Uninstaller", L"Integrations", L"Exclusions", L"Settings" };
 const wchar_t* kPageSubtitlesStandard[] = {
     L"Pick a cleaning level per app. Nothing that signs you out is included below level 3.",
 };
@@ -72,7 +72,7 @@ const wchar_t* kPageSubtitlesExpert[] = {
 };
 const wchar_t* kOtherSubtitles[] = {
     L"",
-    L"Free up resources to help your PC run faster: temporary files and memory.",
+    L"Free up resources: temporary files, memory and optional gaming tweaks.",
     L"Real Explorer and Windows tweaks that keep default visuals and previews.",
     L"Turn off ads, suggestions, telemetry, AI and optional apps. Every row restores its original.",
     L"Automatic cleaning through Windows Task Scheduler. Runs even when the app is closed.",
@@ -200,14 +200,14 @@ void paint_tray_menu(TrayPopupState& st, HDC target, int w, int h)
            RECT{ pad + tile + S(10), hdr_y + S(17), w - pad, hdr_y + S(33) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, st.theme.text2);
 
-    // PC boost card.
+    // Boost & clean card.
     const RECT card = st.rc_card;
     c.boxed(card.left, card.top, card.right, card.bottom, S(8), st.theme.bg, st.theme.border);
     const int cx0 = card.left + S(12), cx1 = card.right - S(12);
     int y = card.top + S(10);
     c.text(st.fonts.icons_small, L"\uE945", RECT{ cx0, y, cx0 + S(18), y + S(20) },
            DT_CENTER, st.theme.accent);
-    c.text(st.fonts.body_strong, L"PC boost", RECT{ cx0 + S(22), y, cx1, y + S(20) },
+    c.text(st.fonts.body_strong, L"Boost & clean", RECT{ cx0 + S(22), y, cx1, y + S(20) },
            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, st.theme.text);
     y += S(21);
     const std::wstring info = st.boost_requested
@@ -241,7 +241,7 @@ void paint_tray_menu(TrayPopupState& st, HDC target, int w, int h)
     const COLORREF bfill = boost_hot ? style_accent_hover(st.theme) : st.theme.accent;
     c.round_fill(st.rc_boost.left, st.rc_boost.top, st.rc_boost.right, st.rc_boost.bottom, S(6),
                  bfill);
-    c.text(st.fonts.button, st.boost_requested ? L"Boosting..." : L"Boost", st.rc_boost,
+    c.text(st.fonts.button, st.boost_requested ? L"Boosting..." : L"Boost & clean", st.rc_boost,
            DT_CENTER, st.theme.on_accent);
 
     // Rows.
@@ -490,6 +490,7 @@ int show_custom_tray_menu(HWND owner, const Theme& theme, const UiFonts& fonts, 
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
     SetCapture(hwnd);
+    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
     st.armed = true;
     SetTimer(hwnd, 2, 200, nullptr);
     if (st.boost_requested)
@@ -1101,6 +1102,7 @@ void MainWindow::sync_ui_scale(const RECT* suggested, bool recenter)
     dpi_ = new_dpi;
     last_monitor_ = monitor;
     if (scale_changed) {
+        clear_text_caches();
         rebuild_fonts();
         update_icons();
     }
@@ -1147,6 +1149,7 @@ void MainWindow::on_dpi_changed(int new_dpi, const RECT* suggested)
 
 void MainWindow::on_theme_changed()
 {
+    clear_text_caches();
     theme_ = load_theme(0);
     update_icons();
     apply_window_theme(hwnd_, theme_);
@@ -1177,11 +1180,35 @@ void MainWindow::relayout()
     const int bottom = H - s(16);
 
     if (page_ == PageBoost) {
-        const int card_h = std::min(s(330), std::max(s(280), bottom - top));
-        lt_.boost_card = RECT{ cx0, top, cx1, top + card_h };
+        const int gap = s(12);
+        const int avail = std::max(s(300), bottom - top);
+        const int pc_h = std::min(s(320), std::max(s(280), avail * 42 / 100));
+        const int game_h = std::max(s(260), avail - pc_h - gap);
+        lt_.boost_card = RECT{ cx0, top, cx1, top + pc_h };
         const int pad = s(24);
-        lt_.boost_btn = RECT{ lt_.boost_card.left + pad, lt_.boost_card.bottom - pad - s(44),
-                              lt_.boost_card.right - pad, lt_.boost_card.bottom - pad };
+        // Standard button width (text + 24 padding, min 96); right edge shares
+        // the card padding with the Game boost actions below.
+        const int boost_w = s(132);
+        const int boost_r = lt_.boost_card.right - pad;
+        lt_.boost_btn = RECT{ boost_r - boost_w, lt_.boost_card.bottom - s(18) - s(32),
+                              boost_r, lt_.boost_card.bottom - s(18) };
+        lt_.boost_game_card = RECT{ cx0, lt_.boost_card.bottom + gap, cx1,
+                                    lt_.boost_card.bottom + gap + game_h };
+        const RECT& gc = lt_.boost_game_card;
+        const int gx0 = gc.left + pad;
+        const int gx1 = gc.right - pad;
+        int gy = gc.top + s(20) + s(28) + s(2) + s(20) + s(8);
+        const int row_h = s(26);
+        for (int i = 0; i < 9; ++i) {
+            lt_.boost_game_row[i] = RECT{ gx0, gy, gx1, gy + row_h };
+            lt_.boost_game_check[i] = RECT{ gx0, gy + (row_h - s(20)) / 2,
+                                            gx0 + s(20), gy + (row_h - s(20)) / 2 + s(20) };
+            gy += row_h;
+        }
+        const int btn_y = gc.bottom - s(18) - s(32);
+        lt_.boost_btn_all = RECT{ gx1 - s(124), btn_y, gx1, btn_y + s(32) };
+        lt_.boost_btn_game = RECT{ lt_.boost_btn_all.left - s(8) - s(124), btn_y,
+                                   lt_.boost_btn_all.left - s(8), btn_y + s(32) };
     } else if (page_ == PageOptimize) {
         const auto& tweaks = tune_catalog();
         const int head_h = s(36);
@@ -1789,6 +1816,8 @@ void MainWindow::release_scan_caches()
 void MainWindow::release_page_caches(int leaving_page, int entering_page)
 {
     const bool scan_pages = entering_page == PageClean || entering_page == PageBoost;
+    if (leaving_page == PageClean || leaving_page == PageBoost)
+        clear_text_caches();
     switch (leaving_page) {
     case PageClean:
         std_groups_.clear();
@@ -2613,8 +2642,12 @@ void MainWindow::paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonK
     COLORREF fill = theme_.control, edge = style_button_border(theme_), fg = theme_.text;
     switch (kind) {
     case ButtonKind::Accent:
+        // Primary action: system accent fill with contrast text (UI standard).
+        fill = pressed ? style_accent_pressed(theme_) : (hovered ? style_accent_hover(theme_) : theme_.accent);
+        edge = fill;
+        fg = theme_.on_accent;
+        break;
     case ButtonKind::Neutral:
-        // Action buttons all share the Analyze look: white fill + soft outline.
         fill = pressed ? theme_.pressed : (hovered ? theme_.hover : theme_.control);
         edge = style_button_border(theme_);
         fg = theme_.text;
@@ -2639,7 +2672,7 @@ void MainWindow::paint_btn(Canvas& c, RECT r, const std::wstring& label, ButtonK
         break;
     }
     if (disabled) {
-        fill = theme_.control;
+        fill = kind == ButtonKind::Accent ? blend_color(theme_.control, theme_.accent, 0.12) : theme_.control;
         edge = style_button_border(theme_);
         fg = style_disabled(theme_);
     }

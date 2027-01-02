@@ -12,7 +12,8 @@ if ($running) {
 }
 
 $cxxflags = @('-std=c++17','-O2','-Wall','-Wextra','-DUNICODE','-D_UNICODE','-D_WIN32_WINNT=0x0A00','-DWINVER=0x0A00','-Isrc','-Isrc\core','-Isrc\platform','-Isrc\ui')
-$ldlibs = @('-lgdiplus','-ldwrite','-lgdi32','-luser32','-lshell32','-lshlwapi','-lcomdlg32','-lcomctl32','-lole32','-loleaut32','-luuid','-ladvapi32','-ldwmapi','-ltaskschd','-lwinhttp','-lbcrypt','-lversion')
+$ldlibs = @('-lgdiplus','-ldwrite','-lgdi32','-luser32','-lshell32','-lshlwapi','-lcomdlg32','-lcomctl32','-lole32','-loleaut32','-luuid','-ladvapi32','-ldwmapi','-ltaskschd','-lwinhttp','-lbcrypt','-lversion','-lntdll')
+$peflags = @('-Wl,--major-subsystem-version,6,--minor-subsystem-version,0')
 # Static GCC/C++ runtime *and* winpthread: a setup/portable exe must not depend on
 # MSYS2 runtime DLLs (libwinpthread-1.dll) being present on a clean Windows host.
 $ldstatic = @('-static','-static-libgcc','-static-libstdc++')
@@ -119,10 +120,29 @@ $testOnlySources = @(
     Get-ChildItem 'src\tests\*.cpp' -File
 ) | ForEach-Object { $_.FullName.Replace($root + '\', '') } | Sort-Object -Unique
 
+$packedWinapp2 = 'build\winapp2.lznt1'
+$packScript = 'scripts\pack-winapp2.py'
+$packStale = -not (Test-Path $packedWinapp2)
+if (-not $packStale) {
+    $packTime = (Get-Item $packedWinapp2).LastWriteTime
+    if (((Get-Item 'data\winapp2.ini').LastWriteTime -gt $packTime) -or
+        ((Get-Item $packScript).LastWriteTime -gt $packTime)) {
+        $packStale = $true
+    }
+}
+if ($packStale) {
+    Write-Host '  PACK data\winapp2.ini'
+    & python $packScript 'data\winapp2.ini' $packedWinapp2
+    if ($LASTEXITCODE -ne 0) {
+        throw 'winapp2 pack failed'
+    }
+    $packStale = -not (Test-Path $packedWinapp2)
+}
+
 $resObj = 'build\LightCleaner.res'
 $resInputs = @('resources\LightCleaner.rc', 'resources\lightcleaner.ico',
                'src\app_version.h', 'src\app.manifest',
-               'data\builtin_rules.ini', 'data\winapp2.ini', 'data\WINAPP2-NOTICE.txt')
+               'data\builtin_rules.ini', $packedWinapp2, 'data\WINAPP2-NOTICE.txt')
 $resStale = -not (Test-Path $resObj)
 if (-not $resStale) {
     $resTime = (Get-Item $resObj).LastWriteTime
@@ -164,7 +184,7 @@ $testObjects = $sharedObjects + $testOnlyObjects
 $exe = 'build\LightCleaner.exe'
 if ($guiOnlySources.Count -gt 0 -and (Test-NeedsLink $exe $guiObjects @('build\LightCleaner.res'))) {
     Write-Host '  LINK build\LightCleaner.exe'
-    & g++ @cxxflags -municode -mwindows "-specs=$root\scripts\no-default-manifest.specs" `
+    & g++ @cxxflags @peflags -municode -mwindows "-specs=$root\scripts\no-default-manifest.specs" `
         @ldstatic -o $exe $guiObjects 'build\LightCleaner.res' @ldlibs
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } elseif ($guiOnlySources.Count -gt 0) {
@@ -193,7 +213,7 @@ if (Test-Path $exe) {
 $testExe = 'build\LightCleaner-tests.exe'
 if ($testOnlySources.Count -gt 0 -and (Test-NeedsLink $testExe $testObjects @())) {
     Write-Host '  LINK build\LightCleaner-tests.exe'
-    & g++ @cxxflags @ldstatic -o $testExe $testObjects @ldlibs
+    & g++ @cxxflags @peflags @ldstatic -o $testExe $testObjects @ldlibs
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } elseif ($testOnlySources.Count -gt 0) {
     Write-Host 'tests up to date'
@@ -219,7 +239,7 @@ $renderObjects = $sharedObjects + $renderOnlyObjects + @((Get-ObjPath 'src\app_m
 $renderExe = 'build\LightCleaner-render.exe'
 if (Test-NeedsLink $renderExe $renderObjects @('build\LightCleaner.res')) {
     Write-Host '  LINK build\LightCleaner-render.exe'
-    & g++ @cxxflags "-specs=$root\scripts\no-default-manifest.specs" @ldstatic -o $renderExe $renderObjects 'build\LightCleaner.res' @ldlibs
+    & g++ @cxxflags @peflags "-specs=$root\scripts\no-default-manifest.specs" @ldstatic -o $renderExe $renderObjects 'build\LightCleaner.res' @ldlibs
     if ($LASTEXITCODE -ne 0) { exit 1 }
 } else {
     Write-Host 'render up to date'

@@ -54,14 +54,18 @@ Not covered by the harness (printed `FLOWS_NOT_COVERED`): modal dialog HWND loop
 |---|---|---|---|
 | Boost page entry preview scan | `clean_view.cpp:1063-1072` | probado | `boost 01,02` |
 | Boost button (no dialog, Safe-only, starts clean) | `clean_view.cpp:1097-1104, 1073-1096` | probado | `boost 03`; guard re-entry via `lc_dev_mode`/busy |
-| Boost with no safe rules -> status only | `clean_view.cpp:1073-1096` | probado | `boost 04` |
+| Boost with no safe rules -> status only | `clean_view.cpp:1073-1096` | probado | `boost 06` |
+| Primary accent button fill (Boost, Analyze/primary actions) | `main_window.cpp` `paint_btn` Accent | probado | renders light/dark 96/144 inspected (boost/optimize/settings) |
 | Memory metric 0% / 100% render | `clean_view.cpp:1106-1158` | probado | `edges 13,14`; renders `boost/mem0,mem100` |
+| Game boost checkboxes (9 optional tweaks, persisted) | `clean_view.cpp` `mouse_boost_down`, `core/settings.*`, `core/tune.*` | probado | `boost 03` (toggle), settings roundtrip `test_data.cpp`, catalog `test_tune.cpp`; real registry apply/revert covered by Optimize tests on test key |
+| Game boost apply selected tweaks (uses Optimize tune state) | `clean_view.cpp` `apply_game_boost` | probado | `boost 03` (4 selected fake applies), already-active path in `boost 04` |
+| Boost all (selected game tweaks + PC clean/memory) | `clean_view.cpp` `mouse_boost_down` | probado | `boost 04,05`; DEV wall reports Game boost disabled in DEV |
 
 ## Optimize
 
 | Control / surface | Code | Status | Evidence / gap |
 |---|---|---|---|
-| 23 tweak rows in 5 category cards (Explorer, System, Gaming, Services, Memory/Disk/Shutdown); apply/revert + original restore | `optimize_view.cpp` `optimize_toggle`, `core/tune.*`, `platform/tune.*` | probado | `optimize 02,03,05,06,12`; catalog/service-op/state checks + test-key apply/revert in `test_tune.cpp`; SCM service ops use `service_name` (read path tested) |
+| 25 tweak rows in 5 category cards (Explorer, System, Gaming, Services, Memory/Disk/Shutdown); apply/revert + original restore | `optimize_view.cpp` `optimize_toggle`, `core/tune.*`, `platform/tune.*` | probado | `optimize 02,03,05,06,12`; catalog/service-op/state checks + test-key apply/revert in `test_tune.cpp`; SCM service ops use `service_name` (read path tested) |
 | Admin guard for HKLM tweaks | `optimize_view.cpp` `optimize_toggle` | probado | `optimize 04`; platform elevation guard in `test_tune.cpp` |
 | Advanced tweak confirmation (cancel/apply) | `optimize_view.cpp` `optimize_toggle` | probado | `optimize 06` |
 | Check Safe (level 1) / Check Standard (level 2) preview (marks eligible tweaks, unmark/re-mark) then staggered Apply progress + Revert all | `optimize_view.cpp` `optimize_preset_action`, `optimize_apply_tick`, `optimize_toggle`, `optimize_revert_all`, `main_window.cpp` timer 6 | probado | `optimize 07-11`; renders `optimize-preview/applying`; standard stages all remaining tweaks (`optimize 11 check-standard-preview`) |

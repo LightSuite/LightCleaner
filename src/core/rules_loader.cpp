@@ -177,25 +177,19 @@ std::wstring extract_header_version(const std::wstring& text)
     return std::wstring();
 }
 
+extern "C" LONG WINAPI RtlGetVersion(OSVERSIONINFOW* version_info);
+
 DWORD current_windows_build()
 {
     static DWORD cached = 0;
     if (cached != 0)
         return cached;
-    typedef LONG(WINAPI * RtlGetVersionProc)(OSVERSIONINFOW*);
-    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    if (ntdll) {
-        RtlGetVersionProc fn = reinterpret_cast<RtlGetVersionProc>(
-            reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion")));
-        if (fn) {
-            OSVERSIONINFOW info;
-            ZeroMemory(&info, sizeof(info));
-            info.dwOSVersionInfoSize = sizeof(info);
-            if (fn(&info) == 0 && info.dwBuildNumber != 0) {
-                cached = info.dwBuildNumber;
-                return cached;
-            }
-        }
+    OSVERSIONINFOW info;
+    ZeroMemory(&info, sizeof(info));
+    info.dwOSVersionInfoSize = sizeof(info);
+    if (RtlGetVersion(&info) == 0 && info.dwBuildNumber != 0) {
+        cached = info.dwBuildNumber;
+        return cached;
     }
     cached = 19045;
     return cached;

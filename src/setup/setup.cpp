@@ -5,13 +5,15 @@
 //   --uninstall                   Uninstaller UI
 //   --unattended [--dir <path>] [--no-system] [--no-shortcuts]
 //                                 Silent install for QA/automation
-//   --uninstall-continue <dir> <0|1>
-//                                 Internal: cleanup step run from a temp copy
 //   --elevated                    Internal: marks the elevated relaunch
 //
 // The installer and app are the same executable: setup mode is selected by
 // a "setup"/"uninstall" file name (or setup CLI flags), and installation
 // copies this binary to LightCleaner.exe. No embedded PE payload.
+// Uninstallation runs in-process: the cleanup removes every installed file
+// directly, moves the running executable out of the install directory and
+// schedules that single moved file for deletion on reboot (no temp copy is
+// copied and launched as a hidden child process).
 
 #include <algorithm>
 #include <cstdio>
@@ -67,9 +69,7 @@ struct Options {
     bool startup = false;
     bool startup_set = false;
     std::wstring dir_override;
-    std::wstring uninstall_dir;
     bool uninstall_remove_data = false;
-    bool uninstall_continue = false;
     bool auto_go = false;
 };
 
@@ -845,6 +845,33 @@ bool delete_own_scheduled_tasks()
     return ok;
 }
 
+// A running executable cannot delete itself. Move it out of the install
+// directory (same volume) and schedule that single moved file for deletion on
+// reboot; the empty install directory can then be removed immediately.
+bool move_running_self_aside(const std::wstring& dir)
+{
+    std::wstring base = dir;
+    while (!base.empty() && (base.back() == L'\\' || base.back() == L'/'))
+        base.pop_back();
+    if (base.empty())
+        return true;
+    const std::wstring self = lower_ws(module_path());
+    if (self.rfind(lower_ws(base) + L"\\", 0) != 0)
+        return true; // running from outside the install directory
+    wchar_t tmp[MAX_PATH] = L"";
+    if (GetTempPathW(MAX_PATH, tmp) == 0)
+        return false;
+    wchar_t name[96] = L"";
+    swprintf(name, std::size(name), L"LightCleaner-removed-%lu.exe",
+             static_cast<unsigned long>(GetCurrentProcessId()));
+    const std::wstring dest = join_ws(tmp, name);
+    DeleteFileW(dest.c_str());
+    if (!MoveFileExW(module_path().c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING))
+        return false;
+    MoveFileExW(dest.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    return true;
+}
+
 bool uninstall_cleanup(const std::wstring& dir, bool remove_data, bool remove_system, std::wstring& status)
 {
     close_running_app();
@@ -883,8 +910,12 @@ bool uninstall_cleanup(const std::wstring& dir, bool remove_data, bool remove_sy
         if (!appdata.empty())
             remove_dir_recursive(join_ws(appdata, L"LightCleaner"));
     }
-    if (!dir.empty() && !remove_dir_recursive(dir))
-        files_ok = false;
+    if (!dir.empty()) {
+        if (!move_running_self_aside(dir))
+            files_ok = false;
+        if (!remove_dir_recursive(dir))
+            files_ok = false;
+    }
     if (!files_ok)
         status = L"Some files could not be removed; close LightCleaner and try again.";
     else if (!tasks_ok)
@@ -905,38 +936,6 @@ std::vector<std::wstring> split_args(const std::wstring& cmd)
         out.emplace_back(argv[i]);
     LocalFree(argv);
     return out;
-}
-
-// Starts the cleanup step from a temp copy of this exe (so the install
-// directory, including the running Uninstall.exe, can be fully deleted).
-bool spawn_temp_uninstaller(const std::wstring& dir, bool remove_data, bool no_system)
-{
-    wchar_t tmp[MAX_PATH] = L"";
-    GetTempPathW(MAX_PATH, tmp);
-    wchar_t name[64] = L"";
-    swprintf(name, std::size(name), L"LightCleanerUninstall-%lu.exe",
-             static_cast<unsigned long>(GetCurrentProcessId()));
-    const std::wstring temp_exe = join_ws(tmp, name);
-    const std::wstring self = module_path();
-    if (lower_ws(self) != lower_ws(temp_exe)) {
-        if (!CopyFileW(self.c_str(), temp_exe.c_str(), FALSE))
-            return false;
-    }
-    std::wstring args = L"--uninstall-continue \"" + dir + L"\" " + (remove_data ? L"1" : L"0");
-    if (no_system)
-        args += L" --no-system";
-    std::wstring cmd = L"\"" + temp_exe + L"\" " + args;
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
-    mutable_cmd.push_back(L'\0');
-    if (!CreateProcessW(temp_exe.c_str(), mutable_cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si,
-                        &pi))
-        return false;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
 }
 
 bool elevate_and_relaunch(const std::wstring& extra_args)
@@ -1014,52 +1013,11 @@ std::wstring parent_dir(const std::wstring& path)
     return pos == std::wstring::npos ? std::wstring() : path.substr(0, pos);
 }
 
-void allow_child_foreground(DWORD pid)
-{
-    if (pid != 0)
-        AllowSetForegroundWindow(pid);
-}
-
-bool spawn_direct(const std::wstring& exe, DWORD& pid)
-{
-    const std::wstring cmd = L"\"" + exe + L"\"";
-    std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
-    mutable_cmd.push_back(L'\0');
-    const std::wstring workdir = parent_dir(exe);
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(exe.c_str(), mutable_cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                        workdir.empty() ? nullptr : workdir.c_str(), &si, &pi))
-        return false;
-    pid = pi.dwProcessId;
-    allow_child_foreground(pid);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
-}
-
 void launch_app_after_install(const std::wstring& exe)
 {
-    DWORD pid = 0;
-    if (spawn_direct(exe, pid))
-        return;
-    wchar_t win[MAX_PATH] = L"";
-    const UINT n = GetWindowsDirectoryW(win, static_cast<UINT>(std::size(win)));
-    if (n == 0 || n >= std::size(win))
-        return;
-    const std::wstring explorer = join_ws(win, L"explorer.exe");
-    const std::wstring cmd = L"\"" + explorer + L"\" \"" + exe + L"\"";
-    std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
-    mutable_cmd.push_back(L'\0');
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (CreateProcessW(explorer.c_str(), mutable_cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                       nullptr, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
+    const std::wstring workdir = parent_dir(exe);
+    ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr,
+                  workdir.empty() ? nullptr : workdir.c_str(), SW_SHOWNORMAL);
 }
 
 // ------------------------------------------------------------------ UI ----
@@ -1248,13 +1206,13 @@ void do_uninstall(SetupState& st)
     }
     st.stage = SetupState::Stage::Busy;
     close_running_app();
-    if (!spawn_temp_uninstaller(st.install_dir, st.opt_remove_data, g_opt.no_system)) {
-        st.stage = SetupState::Stage::Idle;
-        st.status = L"Could not prepare the uninstaller.";
-        st.status_error = true;
-        return;
-    }
-    PostMessageW(st.hwnd, WM_CLOSE, 0, 0);
+    std::wstring status;
+    const bool ok = uninstall_cleanup(st.install_dir, st.opt_remove_data, !g_opt.no_system, status);
+    st.status = status;
+    st.status_error = !ok;
+    st.stage = SetupState::Stage::Done;
+    if (g_opt.auto_go)
+        PostMessageW(st.hwnd, WM_CLOSE, 0, 0);
 }
 
 LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -1389,19 +1347,11 @@ LRESULT CALLBACK setup_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
 void enable_dpi_awareness()
 {
-    using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
-    HMODULE user32 = GetModuleHandleW(L"user32.dll");
-    if (!user32)
+    if (SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
         return;
-    auto fn = reinterpret_cast<SetProcessDpiAwarenessContextFn>(
-        reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDpiAwarenessContext")));
-    if (fn && fn(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
-        return;
-    using SetProcessDPIAwareFn = BOOL(WINAPI*)();
-    auto aware = reinterpret_cast<SetProcessDPIAwareFn>(
-        reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDPIAware")));
-    if (aware)
-        aware();
+    if (GetLastError() == ERROR_ACCESS_DENIED)
+        return; // Already set by the manifest.
+    SetProcessDPIAware();
 }
 
 Options parse_options()
@@ -1442,19 +1392,12 @@ Options parse_options()
             o.uninstall_remove_data = true;
         else if (a == L"--auto")
             o.auto_go = true;
-        else if (a == L"--uninstall-continue")
-            o.uninstall_continue = true;
     }
     // Second pass with index access for value-taking flags.
     std::vector<std::wstring> args = split_args(GetCommandLineW());
     for (size_t i = 0; i < args.size(); ++i) {
         if (args[i] == L"--dir" && i + 1 < args.size())
             o.dir_override = args[++i];
-        else if (args[i] == L"--uninstall-continue" && i + 2 < args.size()) {
-            o.uninstall_continue = true;
-            o.uninstall_dir = args[++i];
-            o.uninstall_remove_data = args[++i] == L"1";
-        }
     }
     return o;
 }
@@ -1469,14 +1412,6 @@ int WINAPI setup_entry(HINSTANCE instance, HINSTANCE, PWSTR, int)
     const bool elevated_hint = g_opt.elevated;
     g_opt.elevated = is_elevated();
 
-    if (g_opt.uninstall_continue) {
-        std::wstring status;
-        const bool ok = uninstall_cleanup(g_opt.uninstall_dir, g_opt.uninstall_remove_data, !g_opt.no_system, status);
-        // Self-delete the temp copy after this process exits.
-        MoveFileExW(module_path().c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
-        return ok ? 0 : 1;
-    }
-
     if (g_opt.unattended) {
         if (!g_opt.elevated && !g_opt.no_system) {
             if (elevated_hint)
@@ -1487,11 +1422,13 @@ int WINAPI setup_entry(HINSTANCE instance, HINSTANCE, PWSTR, int)
         if (g_opt.uninstall_mode) {
             const std::wstring reg_dir = installed_dir_from_registry();
             const std::wstring dir = !g_opt.dir_override.empty() ? g_opt.dir_override
-                                      : !g_opt.uninstall_dir.empty() ? g_opt.uninstall_dir
                                       : !reg_dir.empty() ? reg_dir
                                                          : default_install_dir();
             close_running_app();
-            return spawn_temp_uninstaller(dir, g_opt.uninstall_remove_data, g_opt.no_system) ? 0 : 1;
+            std::wstring status;
+            return uninstall_cleanup(dir, g_opt.uninstall_remove_data, !g_opt.no_system, status)
+                       ? 0
+                       : 1;
         }
         const std::wstring dir = g_opt.dir_override.empty() ? default_install_dir() : g_opt.dir_override;
         std::wstring status;
