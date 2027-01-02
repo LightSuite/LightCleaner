@@ -307,6 +307,9 @@ LRESULT CALLBACK menu_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpa
         return 0;
     }
     case WM_MOUSEMOVE: {
+        // While mouse input is captured Windows skips WM_SETCURSOR, so force
+        // the arrow here to avoid inheriting a stale wait/size cursor.
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
         if (st->child_open)
             return 0;
         POINT pt{ GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam) };
@@ -516,6 +519,7 @@ UINT run_menu(HWND owner, const Theme& theme, const UiFont& label_font, const Ui
         ShowWindow(hwnd, SW_SHOWNA);
     }
     SetCapture(hwnd);
+    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
     SetFocus(hwnd);
     MSG msg{};
     while (!st.done && IsWindow(hwnd)) {
