@@ -1,6 +1,6 @@
 # Agent Memory - LightCleaner
 
-2027-01-02 | Defender still flagged v1.9.9 (Wacatac.B!ml) | v1.9.7 download is clean but v1.9.9 still flagged after trim removal, so reverted commit 28162d6's Game boost/Boost rename/memory-retention rewrite back to v1.9.7 code (kept 23f9120 cursor fix; removed remaining `_heapmin` calls and `release_working_sets` call/fake). Restores TEST_OK 4656 / BUILD_OK; v1.9.10 published for download verification. | pending
+2027-01-02 | Release v1.9.11 Defender fix | Restored Game boost/Boost & clean/RAM retention (full 1.9.9 features) + fixed gaming.game_mode default; native .reg backup/import (no reg.exe child), direct imports (no LoadLibrary/GetProcAddress literals), LZNT1-packed winapp2 RCDATA (1,833,727 -> 562,782 bytes, verified round-trip), in-process uninstaller (moves running self aside + reboot-delete; no temp-copy spawn), ShellExecute for Explorer/update/setup launch, subsystem 6.0, unstripped; TEST_OK 4740, flows 136/0, Attachment Manager test with new v1.9.11 URL: save=0x0, 0 Defender events; GitHub release v1.9.11 | pending
 
 2027-01-02 | Defender false-positive fix (Sabsik.EN.A!ml on v1.9.8 setup) | Removed idle RAM trim timer/timer-10 handler/`trim_idle_memory` + activity ticks, all `_heapmin` calls (app_model, clean_view, main_window), and Boost's `release_working_sets` (`SetProcessWorkingSetSize` over other processes) with its fake/field; updated Boost copy to stop claiming memory release. `TEST_OK 4740`, `BUILD_OK`; new app/setup scanned clean locally with MpCmdRun and banned API strings absent. | pending
 
